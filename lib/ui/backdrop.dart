@@ -1,0 +1,74 @@
+// The window's background: the current theme's wallpaper, filling the window, under black at 22%. A new wallpaper
+// fades in over the old one (opacity only, 420 ms); the old one stays fully opaque underneath until the new one is
+// in, so the picture never dips darker halfway.
+import 'package:flutter/widgets.dart';
+
+import 'motion.dart';
+import 'tokens.dart';
+
+class WallpaperBackdrop extends StatefulWidget {
+  const WallpaperBackdrop({super.key, required this.image, required this.child});
+  final ImageProvider image;
+  final Widget child;
+
+  @override
+  State<WallpaperBackdrop> createState() => _WallpaperBackdropState();
+}
+
+class _WallpaperBackdropState extends State<WallpaperBackdrop> with SingleTickerProviderStateMixin {
+  late final AnimationController _fade = AnimationController(vsync: this, value: 1);
+  late ImageProvider _current = widget.image;
+  ImageProvider? _previous;
+
+  @override
+  void didUpdateWidget(WallpaperBackdrop old) {
+    super.didUpdateWidget(old);
+    if (widget.image != old.image) _crossfadeTo(widget.image);
+  }
+
+  Future<void> _crossfadeTo(ImageProvider next) async {
+    // Decode first, so the fade starts with the picture ready instead of fading in an empty frame.
+    await precacheImage(next, context);
+    if (!mounted || next != widget.image) return;
+    setState(() {
+      _previous = _current;
+      _current = next;
+    });
+    _fade.duration = Motion.fade(context, Motion.themeCrossfade);
+    await _fade.forward(from: 0).orCancel.catchError((_) {});
+    if (mounted) setState(() => _previous = null);
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  Widget _picture(ImageProvider p) => Image(
+    image: p,
+    fit: BoxFit.cover,
+    width: double.infinity,
+    height: double.infinity,
+    filterQuality: FilterQuality.medium,
+    gaplessPlayback: true,
+    excludeFromSemantics: true,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const ColoredBox(color: Color(0xFF07080D)),
+        if (_previous != null) _picture(_previous!),
+        FadeTransition(
+          opacity: CurvedAnimation(parent: _fade, curve: Motion.curve),
+          child: _picture(_current),
+        ),
+        const ColoredBox(color: Palette.wallpaperDim),
+        widget.child,
+      ],
+    );
+  }
+}

@@ -1,0 +1,117 @@
+// The shareable theme format. A theme is manifest.json + config.json + pictures (and later fonts/), the same files the
+// launcher reads, so applying one is copying files. A .tvtheme file is a zip of exactly this folder.
+//
+// Every theme is checked before it's shown or sent: known file names only, config.json no bigger than 256 KB with only
+// known keys, wallpapers under 10 MB.
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+
+class ThemeManifest {
+  const ThemeManifest({
+    required this.id,
+    required this.name,
+    required this.description,
+    required this.format,
+    required this.minLauncher,
+    required this.licences,
+  });
+
+  final String id, name, description;
+  final int format;
+  final String minLauncher;
+
+  /// File (or folder/) to its licence and credit, e.g. "wallpaper.jpg": "MIT, drawn in code by ...".
+  final Map<String, String> licences;
+
+  static const currentFormat = 1;
+
+  factory ThemeManifest.fromJson(Map<String, dynamic> m) => ThemeManifest(
+    id: m['id'] as String,
+    name: m['name'] as String,
+    description: (m['description'] as String?) ?? '',
+    format: m['format'] as int,
+    minLauncher: (m['min_launcher'] as String?) ?? '0',
+    licences: Map<String, String>.from((m['licences'] as Map?) ?? const {}),
+  );
+}
+
+class ThemePack {
+  ThemePack(this.manifest, this.files);
+  final ThemeManifest manifest;
+
+  /// Relative path on the TV (config.json, wallpaper.jpg, wallpapers/a.jpg) to its bytes. The manifest isn't sent.
+  final Map<String, Uint8List> files;
+
+  Map<String, dynamic> get config => jsonDecode(utf8.decode(files['config.json']!)) as Map<String, dynamic>;
+
+  Map<String, String> get sums => {for (final e in files.entries) e.key: md5.convert(e.value).toString()};
+
+  int get bytes => files.values.fold(0, (a, b) => a + b.length);
+
+  /// Problems that stop the theme from being used, in words; empty when it's fine.
+  List<String> check() {
+    final problems = <String>[];
+    if (manifest.format > ThemeManifest.currentFormat) problems.add('Made for a newer version of this app.');
+    if (!RegExp(r'^[a-z0-9-]{1,40}$').hasMatch(manifest.id))
+      problems.add('Its id has characters that are not allowed.');
+    final config = files['config.json'];
+    if (config == null) {
+      problems.add('It has no config.json.');
+    } else {
+      if (config.length > 256 * 1024) problems.add('config.json is bigger than 256 KB.');
+      try {
+        final keys = (jsonDecode(utf8.decode(config)) as Map<String, dynamic>).keys;
+        final unknown = keys.where((k) => !knownKeys.contains(k)).toList();
+        if (unknown.isNotEmpty) problems.add('config.json has keys this app does not know: ${unknown.join(', ')}.');
+      } catch (_) {
+        problems.add('config.json is not valid JSON.');
+      }
+    }
+    for (final e in files.entries) {
+      if (!allowedPath.hasMatch(e.key)) problems.add('${e.key} is not a file a theme may carry.');
+      if (e.key.endsWith('.jpg') || e.key.endsWith('.png') || e.key.endsWith('.webp')) {
+        if (e.value.length > 10 * 1024 * 1024) problems.add('${e.key} is bigger than 10 MB.');
+      }
+    }
+    return problems;
+  }
+
+  /// config.json, wallpaper.jpg/.png, and pictures in lower-case folders, as the launcher's theme tools allow.
+  static final allowedPath = RegExp(
+    r'^(config\.json|wallpaper\.(jpg|png)|[a-z0-9_-]+/[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)|wallpapers/captions\.txt)$',
+  );
+
+  /// The config keys a shared theme may set: the look, not the TV's own wiring (inputs, Live TV, vendor actions).
+  static const knownKeys = {
+    'background_color',
+    'wallpaper',
+    'wallpaper_rotation_minutes',
+    'wallpaper_true_color',
+    'ambient_glow',
+    'dock_opacity',
+    'app_glow',
+    'focus_overshoot',
+    'columns',
+    'rows_below_dock',
+    'dock_title',
+    'dock_row',
+    'always_show_names',
+    'icon_only_buttons',
+    'icon_only_inputs',
+    'top_menu',
+    'show_network_pill',
+    'show_inputs_pill',
+    'wifi_status_color',
+    'reduced_motion',
+    'animations',
+    'advanced_effects',
+    'fill_dock',
+    'reorder_button',
+    'library_button',
+    'app_library',
+    'greeting_name',
+    'shamsi_date',
+  };
+}

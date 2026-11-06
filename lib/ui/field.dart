@@ -1,0 +1,90 @@
+// A text field for glass: darker than the panel, 1 px edge, white text, white caret, white focus ring.
+import 'package:flutter/material.dart'
+    show TextField, InputDecoration, InputBorder, TextSelectionTheme, TextSelectionThemeData;
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'tokens.dart';
+
+class GlassField extends StatefulWidget {
+  const GlassField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    this.onSubmitted,
+    this.keyboardType,
+    this.inputFormatters,
+    this.width,
+    this.autofocus = false,
+    this.semanticLabel,
+  });
+
+  final TextEditingController controller;
+
+  /// An example of what to type, shown in white at reduced weight; placeholder text is still white.
+  final String hint;
+  final ValueChanged<String>? onSubmitted;
+  final TextInputType? keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
+  final double? width;
+  final bool autofocus;
+  final String? semanticLabel;
+
+  @override
+  State<GlassField> createState() => _GlassFieldState();
+}
+
+class _GlassFieldState extends State<GlassField> {
+  final _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: widget.width,
+      height: Sizes.minTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Palette.cardFill,
+          borderRadius: BorderRadius.circular(Radii.field),
+          border: Border.all(
+            color: _focus.hasFocus ? Palette.white : Palette.cardBorder,
+            width: _focus.hasFocus ? 1.5 : 1,
+          ),
+        ),
+        child: TextSelectionTheme(
+          data: const TextSelectionThemeData(cursorColor: Palette.white, selectionColor: Color(0x66FFFFFF)),
+          child: TextField(
+            controller: widget.controller,
+            focusNode: _focus,
+            autofocus: widget.autofocus,
+            onSubmitted: widget.onSubmitted,
+            keyboardType: widget.keyboardType,
+            inputFormatters: widget.inputFormatters,
+            style: Type.body,
+            cursorColor: Palette.white,
+            decoration: InputDecoration(
+              isCollapsed: true,
+              border: InputBorder.none,
+              hintText: widget.hint,
+              hintStyle: Type.body.copyWith(fontVariations: const [FontVariation.weight(300)]),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              semanticCounterText: widget.semanticLabel,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

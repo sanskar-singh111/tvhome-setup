@@ -1,0 +1,107 @@
+import 'package:flutter/material.dart' show SelectableText;
+import 'package:flutter/widgets.dart';
+
+import '../../core/adb/tv_link.dart';
+import '../../ui/buttons.dart';
+import '../../ui/glass.dart';
+import '../../ui/icons.dart';
+import '../../ui/tokens.dart';
+import '../setup_controller.dart';
+import '../step_card.dart';
+
+class AllowStep extends StatelessWidget {
+  const AllowStep({super.key, required this.c});
+  final SetupController c;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = c.linkState;
+    final failed = s == LinkState.refused || s == LinkState.timedOut || s == LinkState.unreachable;
+    return StepCard(
+      title: switch (s) {
+        LinkState.refused => 'The TV said no',
+        LinkState.timedOut => 'No answer from the TV',
+        LinkState.unreachable => 'Can\'t reach the TV',
+        _ => 'Press Allow on your TV',
+      },
+      lead: switch (s) {
+        LinkState.refused => 'Allow was not chosen on the TV, or the question was closed.',
+        LinkState.timedOut => 'Nobody pressed Allow within three minutes.',
+        LinkState.unreachable =>
+          'Nothing answered at ${c.target?.address}. Check the TV is on, on the same Wi-Fi, and that debugging is on.',
+        _ => 'Your TV is asking "Allow USB debugging?". Tick Always allow from this computer, then choose Allow.',
+      },
+      actions: ButtonRow(
+        leading: AppButton.secondary(label: 'Back', icon: AppIcons.arrowLeft, onPressed: c.backToFind),
+        children: [
+          if (failed) AppButton(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
+          if (s == LinkState.awaitingAllow)
+            AppButton.secondary(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
+        ],
+      ),
+      children: [
+        GlassCard(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(AppIcons.key, color: Palette.white, size: 22),
+              const SizedBox(width: Space.m),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('The TV shows this computer\'s key', style: Type.label),
+                    const SizedBox(height: Space.xs),
+                    SelectableText(c.fingerprint ?? '', style: Type.mono),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: Space.l),
+        switch (s) {
+          LinkState.connecting => const _Status(spinner: true, text: 'Connecting to the TV'),
+          LinkState.awaitingAllow => const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Status(spinner: true, text: 'Waiting for Allow. This stays open for three minutes, so take your time.'),
+              SizedBox(height: Space.m),
+              MarkLine(
+                mark: Mark.info(),
+                title: 'A different key on the TV?',
+                detail:
+                    'Another computer asked first, and the TV shows one question at a time. '
+                    'Choose Cancel on the TV, then Ask again here.',
+              ),
+            ],
+          ),
+          LinkState.connected => const _Status(spinner: false, text: 'Allowed. Reading the TV\'s details.'),
+          _ => MarkLine(
+            mark: const Mark.info(),
+            title: 'Ask again opens one new question on the TV',
+            detail: 'Close any old question on the TV first, so Allow answers the new one.',
+          ),
+        },
+      ],
+    );
+  }
+}
+
+class _Status extends StatelessWidget {
+  const _Status({required this.spinner, required this.text});
+  final bool spinner;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Row(
+      children: [
+        SizedBox(width: 22, child: Center(child: spinner ? const Spinner() : const Mark.done())),
+        const SizedBox(width: Space.m),
+        Expanded(child: Text(text, style: Type.body)),
+      ],
+    ),
+  );
+}

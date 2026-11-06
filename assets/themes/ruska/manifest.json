@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "ruska",
+  "name": "Ruska",
+  "description": "A Finnish autumn dusk over a lake, drawn in code.",
+  "min_launcher": "2.6",
+  "licences": {
+    "wallpaper.jpg": "MIT. Drawn in code by Riku Pirttinokka for CleanYourTV (themes/ruska/make_wallpaper.py). Copyright (c) 2026 Gathin and contributors.",
+    "config.json": "MIT. From CleanYourTV's ruska theme."
+  }
+}

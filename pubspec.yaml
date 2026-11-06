@@ -1,0 +1,32 @@
+name: tvsetup
+description: "Sets up a calm Home screen on an Android TV over the home network."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.7
+
+dependencies:
+  flutter:
+    sdk: flutter
+  crypto: ^3.0.6
+  flutter_adb:
+    path: third_party/flutter_adb
+  path_provider: ^2.1.5
+  pointycastle: ^4.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter.ttf
+  assets:
+    - assets/themes/ruska/
+    - assets/themes/dusk-peaks/
+    - assets/launcher/

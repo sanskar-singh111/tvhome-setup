@@ -1,0 +1,17 @@
+include: package:flutter_lints/flutter.yaml
+
+formatter:
+  page_width: 120
+
+analyzer:
+  exclude:
+    - third_party/**
+    - work/**
+    - build/**
+    - windows/**
+    - macos/**
+
+linter:
+  rules:
+    curly_braces_in_flow_control_structures: false
+    prefer_single_quotes: true

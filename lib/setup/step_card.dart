@@ -1,0 +1,290 @@
+// Pieces every setup step uses: the centred glass card, a spinner, status marks and a check box.
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+import '../ui/glass.dart';
+import '../ui/icons.dart';
+import '../ui/motion.dart';
+import '../ui/tokens.dart';
+
+class StepCard extends StatelessWidget {
+  const StepCard({super.key, required this.title, this.lead, required this.children, required this.actions});
+
+  final String title;
+
+  /// One or two sentences under the title.
+  final String? lead;
+  final List<Widget> children;
+  final Widget actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: Sizes.stepCard),
+      child: Glass(
+        padding: const EdgeInsets.fromLTRB(32, 32, 32, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(header: true, child: Text(title, style: Type.title)),
+            if (lead != null) ...[const SizedBox(height: Space.m), Text(lead!, style: Type.body)],
+            const SizedBox(height: Space.xl),
+            ...children,
+            const SizedBox(height: Space.xl),
+            actions,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A small turning arc. Under reduced motion it stands still.
+class Spinner extends StatefulWidget {
+  const Spinner({super.key, this.size = 18});
+  final double size;
+
+  @override
+  State<Spinner> createState() => _SpinnerState();
+}
+
+class _SpinnerState extends State<Spinner> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.moves(context)) {
+      if (!_c.isAnimating) _c.repeat();
+    } else {
+      _c.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Working',
+    child: RotationTransition(
+      turns: _c,
+      child: CustomPaint(size: Size.square(widget.size), painter: _ArcPainter()),
+    ),
+  );
+}
+
+class _ArcPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Rect.fromLTWH(1.5, 1.5, size.width - 3, size.height - 3);
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(r, 0, math.pi * 2, false, p..color = const Color(0x40FFFFFF));
+    canvas.drawArc(r, -math.pi / 2, math.pi * 0.6, false, p..color = Palette.white);
+  }
+
+  @override
+  bool shouldRepaint(_ArcPainter oldDelegate) => false;
+}
+
+/// A round mark for a line in a list: done, failed, limited, waiting.
+class Mark extends StatelessWidget {
+  const Mark.done({super.key}) : icon = AppIcons.check, filled = true;
+  const Mark.problem({super.key}) : icon = AppIcons.warning, filled = false;
+  const Mark.info({super.key}) : icon = AppIcons.info, filled = false;
+  const Mark.waiting({super.key}) : icon = null, filled = false;
+
+  final IconData? icon;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    if (icon == null) {
+      return Container(
+        width: 22,
+        height: 22,
+        alignment: Alignment.center,
+        child: Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(color: Palette.pathTodo, width: 1.5),
+          ),
+        ),
+      );
+    }
+    if (!filled) return Icon(icon, size: 22, color: Palette.white);
+    return Container(
+      width: 22,
+      height: 22,
+      decoration: const BoxDecoration(shape: BoxShape.circle, color: Palette.white),
+      child: Icon(icon, size: 15, color: Palette.ink),
+    );
+  }
+}
+
+/// A line with a mark, a label and an optional detail under it.
+class MarkLine extends StatelessWidget {
+  const MarkLine({super.key, required this.mark, required this.title, this.detail});
+  final Widget mark;
+  final String title;
+  final String? detail;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 22, height: 22, child: Center(child: mark)),
+          const SizedBox(width: Space.m),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: Text(title, style: Type.label),
+                ),
+                if (detail != null) ...[const SizedBox(height: 2), Text(detail!, style: Type.bodySmall)],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A check box with its label; the whole row is the target, at least 44 px tall.
+class GlassCheck extends StatelessWidget {
+  const GlassCheck({super.key, required this.value, required this.onChanged, required this.label});
+  final bool value;
+  final ValueChanged<bool> onChanged;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      checked: value,
+      label: label,
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => onChanged(!value))},
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onChanged(!value),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Sizes.minTap),
+            child: Row(
+              children: [
+                Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    color: value ? Palette.white : const Color(0x00000000),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: value ? Palette.white : Palette.outline, width: 1.5),
+                  ),
+                  child: AnimatedOpacity(
+                    opacity: value ? 1 : 0,
+                    duration: Motion.fade(context, Motion.quick),
+                    child: const Icon(AppIcons.check, size: 15, color: Palette.ink),
+                  ),
+                ),
+                const SizedBox(width: Space.m),
+                Flexible(child: Text(label, style: Type.body)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A selectable card on a glass panel, with hover and press handled the same way as buttons.
+class ChoiceCard extends StatefulWidget {
+  const ChoiceCard({
+    super.key,
+    required this.child,
+    required this.onTap,
+    this.selected = false,
+    this.padding = const EdgeInsets.all(Space.l),
+    this.semanticLabel,
+  });
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool selected;
+  final EdgeInsetsGeometry padding;
+  final String? semanticLabel;
+
+  @override
+  State<ChoiceCard> createState() => _ChoiceCardState();
+}
+
+class _ChoiceCardState extends State<ChoiceCard> {
+  bool _down = false, _hover = false, _focus = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.semanticLabel,
+      child: FocusableActionDetector(
+        enabled: enabled,
+        mouseCursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowHoverHighlight: (v) => setState(() => _hover = v),
+        onShowFocusHighlight: (v) => setState(() => _focus = v),
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onTap?.call())},
+        child: GestureDetector(
+          onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+          onTapCancel: () => setState(() => _down = false),
+          onTapUp: enabled
+              ? (_) {
+                  setState(() => _down = false);
+                  widget.onTap!();
+                }
+              : null,
+          child: AnimatedScale(
+            scale: _down && Motion.moves(context) ? Motion.pressScale : 1,
+            duration: Motion.press,
+            curve: Motion.curve,
+            child: Stack(
+              children: [
+                GlassCard(selected: widget.selected || _focus, padding: widget.padding, child: widget.child),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: AnimatedOpacity(
+                      opacity: _hover && !widget.selected ? 1 : 0,
+                      duration: Motion.fade(context, Motion.quick),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: const Color(0x0FFFFFFF),
+                          borderRadius: BorderRadius.circular(Radii.card),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

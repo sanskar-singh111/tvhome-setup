@@ -1,0 +1,10 @@
+# Local changes to flutter_adb 1.0.0
+
+This is a modified copy of flutter_adb 1.0.0 by Pepe Tiebosch (byme.dev), BSD-3-Clause (see LICENSE). Changes:
+
+- adb_crypto.dart: AUTH tokens signed with raw RSA over the PKCS#1 block, as adb does.
+- adb_stream.dart: writes wait for the peer's OKAY on a completer instead of polling every 100 ms.
+- adb_protocol.dart: protocol 0x01000001 with 1 MB packets; a checksum of 0 is accepted.
+- adb_connection.dart: stream ids never repeat; incoming data is parsed without copying the buffer.
+- adb_connection.dart: `onAwaitingApproval` fires when the public key is sent, i.e. when the device starts showing
+  "Allow USB debugging?", so an app can tell the user to press Allow at that moment (tvhome-setup).

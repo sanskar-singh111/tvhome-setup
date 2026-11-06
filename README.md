@@ -1,0 +1,59 @@
+# TV Setup
+
+A Windows and macOS app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
+installs the launcher, makes it Home, applies a theme, and can put everything back with Undo everything.
+
+Phase 1 is in progress. The setup flow works end to end against the Android TV emulator; the editor, packaging and the
+secure key storage are still to come.
+
+## How it talks to the TV
+
+One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](https://pub.dev/packages/flutter_adb) in
+`third_party/flutter_adb` (what changed is in its `LOCAL-CHANGES.md`). No `adb` binary is bundled.
+
+- **One connection, kept open.** The TV shows one "Allow USB debugging?" question at a time, so the app makes a single
+  attempt and keeps it open for three minutes while the person presses Allow.
+- **Nothing while something plays.** Right before every change the app checks what's in front, whether any media
+  session is playing or paused, and whether an input or Live TV is showing. If the TV doesn't say, it waits.
+- **Backup first, first record wins.** How the TV was is saved on this computer and on the TV
+  (`/data/local/tmp/tvsetup-backup.json`) before the first change, and never overwritten by a retry.
+- **Home is checked.** The launcher must start on its own before it becomes Home, Home must resolve to it before the
+  stock Home is switched off (never removed), and at the end the app presses Home and looks at what opened.
+- **Themes are sent as a delta.** Only files whose checksum differs from the TV's copy are sent.
+
+## Layout
+
+```
+lib/
+  core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes)
+  setup/     the six setup steps and their controller
+  ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path
+assets/
+  themes/    the two shipped themes (manifest.json, config.json, wallpaper.jpg)
+  launcher/  launcher.json; the APK itself comes from tool/fetch_launcher.sh and isn't committed
+tool/        fetch_launcher.sh, emulator_run.dart (the whole setup and Undo against an emulator)
+test/        core tests, and screenshots of every step in test/goldens/
+```
+
+## Build and test
+
+```bash
+tool/fetch_launcher.sh            # copies the launcher build from ../cleanyourtv
+flutter test                      # core tests and step screenshots
+flutter run -d macos              # needs Xcode; Windows needs Visual Studio with C++
+```
+
+Against an emulator, never a real TV:
+
+```bash
+dart run tool/emulator_run.dart 127.0.0.1 5561 work/emu-keys [--pem <adb key the emulator trusts>] [--keep]
+```
+
+## Credits and licences
+
+- Launcher and shipped themes: [CleanYourTV](https://github.com/Gathin23/cleanyourtv), MIT, Copyright (c) 2026 Gathin.
+  The Ruska wallpaper was drawn in code by Riku Pirttinokka, Dusk Peaks by Manas Arora.
+- ADB client: flutter_adb by Pepe Tiebosch, BSD-3-Clause, modified.
+- Font: Inter, SIL Open Font License 1.1.
+
+The licence texts are in `licences/`.

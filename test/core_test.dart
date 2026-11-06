@@ -1,0 +1,262 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tvsetup/core/adb/tv_adb.dart';
+import 'package:tvsetup/core/device_profile.dart';
+import 'package:tvsetup/core/discovery.dart';
+import 'package:tvsetup/core/installer.dart';
+import 'package:tvsetup/core/launcher_info.dart';
+import 'package:tvsetup/core/playback_guard.dart';
+import 'package:tvsetup/core/setup_log.dart';
+import 'package:tvsetup/core/theme_pack.dart';
+import 'package:tvsetup/core/tv_shell.dart';
+
+const launcher = LauncherInfo(package: 'com.gathin.tvhome', versionName: '2.6', minSdk: 26);
+
+String deviceDump({
+  String home = 'com.google.android.tvlauncher/.MainActivity',
+  String sdk = '30',
+  String brand = 'Xiaomi',
+}) =>
+    '''
+@@props
+ro.product.manufacturer=Xiaomi
+ro.product.brand=$brand
+ro.product.model=MiTV-MOOQ3
+ro.product.device=dangal
+ro.build.version.release=11
+ro.build.version.sdk=$sdk
+ro.build.fingerprint=Xiaomi/dangal/dangal:11/RTT2.220311.001/1234:user/release-keys
+@@home
+priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true
+$home
+@@claimants
+com.google.android.tvlauncher/.MainActivity
+com.android.tv.settings/.FallbackHome
+@@launcher
+@@packages
+package:com.google.android.tvlauncher
+package:com.android.tv.settings
+''';
+
+class FakeTv implements TvShell {
+  final commands = <String>[];
+  final pushed = <String, Uint8List>{};
+  final Map<String, String> answers;
+  FakeTv(this.answers);
+
+  @override
+  Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+    commands.add(command);
+    for (final e in answers.entries) {
+      if (command.contains(e.key)) return e.value;
+    }
+    return '';
+  }
+
+  @override
+  Future<void> push(Uint8List data, String remote) async => pushed[remote] = data;
+
+  @override
+  Future<String> install(Uint8List apk) async => 'Success';
+}
+
+ThemePack ruska() => ThemePack(
+  ThemeManifest.fromJson(
+    jsonDecode(File('assets/themes/ruska/manifest.json').readAsStringSync()) as Map<String, dynamic>,
+  ),
+  {
+    'config.json': File('assets/themes/ruska/config.json').readAsBytesSync(),
+    'wallpaper.jpg': File('assets/themes/ruska/wallpaper.jpg').readAsBytesSync(),
+  },
+);
+
+void main() {
+  group('device profile', () {
+    test('reads the model and the stock launcher', () {
+      final info = DeviceInfo.parse(deviceDump());
+      expect(info.displayName, 'Xiaomi MiTV-MOOQ3');
+      expect(info.sdk, 30);
+      expect(info.firmwareLine, 'Xiaomi/dangal/dangal:11');
+      final p = DeviceProfile(info, launcher);
+      expect(p.stockLauncher, 'com.google.android.tvlauncher');
+      expect(p.wantsHomeKeyService, isTrue);
+      expect(p.launcherOnly, isFalse);
+      expect(p.canInstall, isTrue);
+    });
+
+    test('an unknown Home means launcher only', () {
+      final p = DeviceProfile(DeviceInfo.parse(deviceDump(home: 'com.vendor.home/.Main')), launcher);
+      expect(p.stockLauncher, isNull);
+      expect(p.launcherOnly, isTrue);
+      expect(p.capabilities.firstWhere((c) => c.title == 'Home button').support, Support.limited);
+    });
+
+    test('Android 7 is too old', () {
+      final p = DeviceProfile(DeviceInfo.parse(deviceDump(sdk: '25')), launcher);
+      expect(p.canInstall, isFalse);
+    });
+  });
+
+  group('playback guard', () {
+    const free = '''
+@@front
+  mCurrentFocus=Window{1 u0 com.google.android.tvlauncher/com.google.android.tvlauncher.MainActivity}
+@@media
+  Sessions Stack - have 0 sessions:
+@@tvinput
+  sessionStateMap:
+  mCallbacks:
+''';
+    test('clear when the TV says nothing is on', () => expect(Playback.parse(free).block, isNull));
+
+    test('blocks while playing or paused', () {
+      final playing = free.replaceFirst(
+        'have 0 sessions:',
+        'have 1 sessions:\n    package=com.netflix.ninja\n      state=PlaybackState {state=3, position=1}',
+      );
+      expect(Playback.parse(playing).media, MediaKind.playing);
+      expect(Playback.parse(playing).block, contains('playing'));
+      final paused = playing.replaceFirst('state=3', 'state=2');
+      expect(Playback.parse(paused).block, contains('paused'));
+    });
+
+    test('blocks while an input is showing', () {
+      final hdmi = free.replaceFirst(
+        'sessionStateMap:',
+        'sessionStateMap:\n    inputId: com.mediatek.tvinput/.hdmi.HDMIInputService/HW5',
+      );
+      expect(Playback.parse(hdmi).block, contains('input'));
+    });
+
+    test('blocks when the TV says nothing at all', () => expect(Playback.parse('').block, isNotNull));
+
+    test('a TV without the input framework has no inputs showing', () {
+      final none = free.replaceFirst(RegExp(r'@@tvinput[\s\S]*'), "@@tvinput\nCan't find service: tv_input\n");
+      expect(Playback.parse(none).tvSessions, 0);
+      expect(Playback.parse(none).block, isNull);
+    });
+  });
+
+  test('typed addresses', () {
+    expect(Discovery.parseTyped('192.168.1.50')!.port, 5555);
+    expect(Discovery.parseTyped(' 192.168.1.50:37123 ')!.port, 37123);
+    expect(Discovery.parseTyped('192.168.1.500'), isNull);
+    expect(Discovery.parseTyped('tv.local'), isNull);
+  });
+
+  test('fingerprint is MD5 of the raw key, as the TV shows it', () {
+    // adb's own key on this Mac showed as B5:FD:20:... on the emulator; the format is what matters here.
+    final f = keyFingerprint(Uint8List(524));
+    expect(RegExp(r'^([0-9A-F]{2}:){15}[0-9A-F]{2}$').hasMatch(f), isTrue);
+  });
+
+  test('log leaves out addresses and keys', () {
+    final s = SetupLog.redact('connected to 192.168.1.50:5555 key 8B:2A:F5:35:55:C4:B5:ED:2D:0B:34:0B:AC:8E:D5:89');
+    expect(s, 'connected to 192.168.1.x:5555 key [key fingerprint]');
+  });
+
+  group('themes', () {
+    test('shipped themes pass the check', () {
+      expect(ruska().check(), isEmpty);
+    });
+
+    test('unknown keys and files are refused', () {
+      final t = ruska();
+      final bad = ThemePack(t.manifest, {
+        ...t.files,
+        'config.json': Uint8List.fromList(utf8.encode('{"live_tv_package": "x"}')),
+        '../evil.sh': Uint8List(1),
+      });
+      final problems = bad.check();
+      expect(problems.any((p) => p.contains('live_tv_package')), isTrue);
+      expect(problems.any((p) => p.contains('evil')), isTrue);
+    });
+
+    test('delta sends only what changed and never deletes the launcher\'s own files', () {
+      final t = ruska();
+      final sums = t.sums;
+      final remote = {
+        'config.json': sums['config.json']!,
+        'wallpaper.jpg': 'old',
+        'wallpaper.png': 'x',
+        'theme_revision': 'x',
+        'memory_care.json': 'x',
+        'logos/netflix.png': 'x',
+      };
+      final p = Installer.themePlan(t, remote);
+      expect(p.send, ['wallpaper.jpg']);
+      expect(p.delete, unorderedEquals(['wallpaper.png', 'logos/netflix.png']));
+      expect(Installer.themePlan(t, null).send.length, 2);
+    });
+  });
+
+  group('installer', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('tvsetup'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    Installer make(FakeTv tv, {String home = 'com.google.android.tvlauncher/.MainActivity'}) => Installer(
+      tv: tv,
+      profile: DeviceProfile(DeviceInfo.parse(deviceDump(home: home)), launcher),
+      launcher: launcher,
+      apk: Uint8List(4),
+      theme: ruska(),
+      backupFolder: tmp,
+      log: SetupLog(),
+    );
+
+    test('plan lists every change in order', () {
+      final ids = make(FakeTv({})).plan().map((c) => c.id).toList();
+      expect(ids, ['backup', 'install', 'grants', 'home', 'homekey', 'theme', 'check']);
+    });
+
+    test('the first backup wins', () async {
+      final tv = FakeTv({'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n'});
+      final i = make(tv);
+      final first = await i.backup();
+      expect(first.stockLauncher, 'com.google.android.tvlauncher');
+      expect(first.stockEnabled, isTrue);
+      expect(tv.pushed.keys.single, '${Backup.remotePath}.new');
+      final second = await i.backup();
+      expect(second.takenAt.isAtSameMomentAs(first.takenAt), isTrue);
+    });
+
+    test('Home is ours before the stock launcher is switched off', () async {
+      final tv = FakeTv({homeQuery: 'com.gathin.tvhome/.MainActivity'});
+      await make(tv).takeHome();
+      final setHome = tv.commands.indexWhere((c) => c.contains('set-home-activity'));
+      final disable = tv.commands.indexWhere((c) => c.contains('pm disable-user'));
+      expect(setHome, lessThan(disable));
+    });
+
+    test('Home is given back when it lands somewhere else', () async {
+      var calls = 0;
+      final tv = _HomeTv(
+        () => ++calls == 1 ? 'com.gathin.tvhome/.MainActivity' : 'com.google.android.tungsten.setupwraith/.Recovery',
+      );
+      await expectLater(make(tv).takeHome(), throwsA(isA<StepFailed>()));
+      expect(tv.commands.any((c) => c.contains('pm enable --user 0 com.google.android.tvlauncher')), isTrue);
+    });
+
+    test('nothing changes while something is playing', () async {
+      final tv = FakeTv({
+        'dumpsys window displays': '@@front\n mCurrentFocus=Window{1 u0 com.netflix.ninja/.Main}\n@@media\nSessions Stack\n package=com.netflix.ninja\n state=PlaybackState {state=3}\n@@tvinput\nsessionStateMap:\n',
+      });
+      await expectLater(make(tv).runStep('install'), throwsA(isA<StepFailed>()));
+      expect(tv.commands.where((c) => c.contains('am start')), isEmpty);
+    });
+  });
+}
+
+class _HomeTv extends FakeTv {
+  _HomeTv(this.home) : super({});
+  final String Function() home;
+  @override
+  Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+    commands.add(command);
+    return command == homeQuery ? home() : '';
+  }
+}

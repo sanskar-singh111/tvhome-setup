@@ -1,0 +1,217 @@
+// What kind of TV this is, and what the app may do on it.
+//
+// One read-only command gathers everything; the parse is pure so it can be tested on dumps from real TVs.
+import 'launcher_info.dart';
+
+class DeviceInfo {
+  const DeviceInfo({
+    required this.manufacturer,
+    required this.brand,
+    required this.model,
+    required this.device,
+    required this.android,
+    required this.sdk,
+    required this.fingerprint,
+    required this.homeComponent,
+    required this.homeClaimants,
+    required this.installedLauncherVersion,
+    required this.packages,
+  });
+
+  final String manufacturer, brand, model, device, android, fingerprint;
+  final int sdk;
+
+  /// Who owns Home now, as package/activity; "android/..." is Android's chooser; empty when the TV didn't say.
+  final String homeComponent;
+  final Set<String> homeClaimants;
+
+  /// Our launcher's versionName if it's already on the TV.
+  final String? installedLauncherVersion;
+  final Set<String> packages;
+
+  String get homePackage => homeComponent.split('/').first;
+
+  /// "Xiaomi MiTV-MOOQ3", without saying the brand twice.
+  String get displayName {
+    final b = _title(brand.isNotEmpty ? brand : manufacturer);
+    return model.toLowerCase().startsWith(b.toLowerCase()) ? model : '$b $model';
+  }
+
+  /// The firmware line: model plus the start of the build fingerprint, which is what a debloat list will be matched on.
+  String get firmwareLine {
+    final parts = fingerprint.split('/');
+    return parts.length > 3 ? parts.take(3).join('/') : fingerprint;
+  }
+
+  static String _title(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+  /// The single command [parse] reads. Read-only.
+  static String command(String launcherPackage) => [
+    'echo @@props',
+    for (final p in [
+      'ro.product.manufacturer',
+      'ro.product.brand',
+      'ro.product.model',
+      'ro.product.device',
+      'ro.build.version.release',
+      'ro.build.version.sdk',
+      'ro.build.fingerprint',
+    ])
+      'echo "$p=\$(getprop $p)"',
+    'echo @@home',
+    'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1',
+    'echo @@claimants',
+    'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.HOME',
+    'echo @@launcher',
+    'dumpsys package $launcherPackage | grep -m1 versionName',
+    'echo @@packages',
+    'pm list packages',
+  ].join('; ');
+
+  static DeviceInfo parse(String out) {
+    final s = sections(out);
+    final props = <String, String>{};
+    for (final line in (s['props'] ?? '').split('\n')) {
+      final i = line.indexOf('=');
+      if (i > 0) props[line.substring(0, i).trim()] = line.substring(i + 1).trim();
+    }
+    final claimants = RegExp(r'([A-Za-z0-9_.]+)/').allMatches(s['claimants'] ?? '').map((m) => m[1]!).toSet();
+    final version = RegExp(r'versionName=(\S+)').firstMatch(s['launcher'] ?? '')?[1];
+    final packages = (s['packages'] ?? '')
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.startsWith('package:'))
+        .map((l) => l.substring(8))
+        .toSet();
+    final home = (s['home'] ?? '').trim().split('\n').last.trim();
+    return DeviceInfo(
+      manufacturer: props['ro.product.manufacturer'] ?? '',
+      brand: props['ro.product.brand'] ?? '',
+      model: props['ro.product.model'] ?? '',
+      device: props['ro.product.device'] ?? '',
+      android: props['ro.build.version.release'] ?? '',
+      sdk: int.tryParse(props['ro.build.version.sdk'] ?? '') ?? 0,
+      fingerprint: props['ro.build.fingerprint'] ?? '',
+      homeComponent: home.contains('/') ? home : '',
+      homeClaimants: claimants,
+      installedLauncherVersion: version,
+      packages: packages,
+    );
+  }
+}
+
+/// Splits "echo @@name" sections from one command's output.
+Map<String, String> sections(String out) {
+  final result = <String, String>{};
+  String? name;
+  final buf = StringBuffer();
+  for (final line in out.replaceAll('\r', '').split('\n')) {
+    if (line.startsWith('@@')) {
+      if (name != null) result[name] = buf.toString();
+      name = line.substring(2).trim();
+      buf.clear();
+    } else if (name != null) {
+      buf.writeln(line);
+    }
+  }
+  if (name != null) result[name] = buf.toString();
+  return result;
+}
+
+enum Support { yes, limited, no }
+
+class Capability {
+  const Capability(this.support, this.title, this.detail);
+  final Support support;
+  final String title;
+  final String detail;
+}
+
+/// What the app will and won't do on this TV. Phase 1 never removes or disables apps; that's Phase 1.5, and only on
+/// models whose lists were checked through a reboot.
+class DeviceProfile {
+  DeviceProfile(this.info, this.launcher);
+  final DeviceInfo info;
+  final LauncherInfo launcher;
+
+  static const knownStockLaunchers = {
+    'com.google.android.tvlauncher',
+    'com.google.android.apps.tv.launcherx',
+    'com.google.android.leanbacklauncher',
+    'com.mitv.tvhome',
+  };
+  static const googleTvSetup = 'com.google.android.tungsten.setupwraith';
+
+  /// What people call a Home app, instead of its package name.
+  static String homeName(String? package) => switch (package) {
+    'com.google.android.tvlauncher' || 'com.google.android.leanbacklauncher' => 'the Android TV Home screen',
+    'com.google.android.apps.tv.launcherx' => 'the Google TV Home screen',
+    'com.mitv.tvhome' => 'PatchWall',
+    _ => 'the TV\'s own Home screen',
+  };
+
+  bool get tooOld => info.sdk < launcher.minSdk;
+  bool get fireTv => info.manufacturer.toLowerCase() == 'amazon' || info.packages.contains('com.amazon.tv.launcher');
+  bool get googleTv => info.packages.contains('com.google.android.apps.tv.launcherx');
+  bool get alreadyHome => info.homePackage == launcher.package;
+
+  /// The stock launcher we hand Home over from, or null if Home is something we don't know.
+  String? get stockLauncher {
+    if (knownStockLaunchers.contains(info.homePackage)) return info.homePackage;
+    if (info.homePackage == 'android') {
+      final known = info.homeClaimants.intersection(knownStockLaunchers);
+      if (known.length == 1) return known.first;
+    }
+    return null;
+  }
+
+  /// Xiaomi remotes send "all apps" for Home on several sets; the launcher's HomeKeyService turns it back into Home.
+  bool get wantsHomeKeyService {
+    final b = '${info.brand} ${info.manufacturer}'.toLowerCase();
+    return b.contains('xiaomi') || RegExp(r'\bmi\b').hasMatch(b) || b.contains('redmi');
+  }
+
+  /// Fire TV keeps its own Home, so the launcher can be installed and opened but never becomes Home.
+  bool get launcherOnly => fireTv || (stockLauncher == null && !alreadyHome);
+
+  bool get canInstall => !tooOld;
+
+  List<Capability> get capabilities => [
+    if (tooOld)
+      Capability(Support.no, 'Launcher', 'This TV runs Android ${info.android}. The launcher needs Android 8 or newer.')
+    else
+      const Capability(Support.yes, 'Launcher', 'Can be installed.'),
+    if (tooOld)
+      const Capability(Support.no, 'Home button', 'Not possible without the launcher.')
+    else if (fireTv)
+      const Capability(
+        Support.limited,
+        'Home button',
+        'Fire TV keeps its own Home. The launcher opens from the apps row instead.',
+      )
+    else if (alreadyHome)
+      const Capability(Support.yes, 'Home button', 'Already opens this launcher.')
+    else if (stockLauncher == null)
+      Capability(
+        Support.limited,
+        'Home button',
+        'Home belongs to ${info.homePackage.isEmpty ? 'an app the TV did not name' : info.homePackage}, which this app does not know. The launcher is installed, Home stays as it is.',
+      )
+    else
+      Capability(
+        Support.yes,
+        'Home button',
+        wantsHomeKeyService
+            ? 'Will open the launcher. The remote\'s Home key also gets a small helper, which these remotes need.'
+            : 'Will open the launcher.',
+      ),
+    const Capability(Support.yes, 'Themes', 'Wallpaper, dock and look can be changed.'),
+    const Capability(Support.limited, 'Removing apps', 'Not in this version. Nothing on the TV is removed or switched off.'),
+    if (googleTv)
+      const Capability(
+        Support.limited,
+        'Google TV',
+        'Google TV can take Home back after an update. If it does, run this app again.',
+      ),
+  ];
+}

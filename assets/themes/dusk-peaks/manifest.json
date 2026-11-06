@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "id": "dusk-peaks",
+  "name": "Dusk Peaks",
+  "description": "Mountains at dusk, drawn in code.",
+  "min_launcher": "2.6",
+  "licences": {
+    "wallpaper.jpg": "MIT. Drawn in code by Manas Arora for CleanYourTV (tools/scenes_wallpapers.py, 01-dusk-peaks). Copyright (c) 2026 Gathin and contributors.",
+    "config.json": "MIT."
+  }
+}

@@ -1,0 +1,197 @@
+// Buttons: primary is solid white with dark text, secondary is a white 38% outline, danger is #B3261E (only Undo
+// everything's confirm). At least 44 px tall, radius 12, never a pill. Press scales to 0.97 over 140 ms; hover and press
+// show as an overlay fading in, so nothing but opacity and scale ever animates.
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'motion.dart';
+import 'tokens.dart';
+
+enum ButtonKind { primary, secondary, danger }
+
+class AppButton extends StatefulWidget {
+  const AppButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.kind = ButtonKind.primary,
+    this.icon,
+    this.expand = false,
+    this.autofocus = false,
+  });
+
+  const AppButton.secondary({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.expand = false,
+    this.autofocus = false,
+  }) : kind = ButtonKind.secondary;
+
+  const AppButton.danger({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.expand = false,
+    this.autofocus = false,
+  }) : kind = ButtonKind.danger;
+
+  final String label;
+
+  /// Null shows the button disabled.
+  final VoidCallback? onPressed;
+  final ButtonKind kind;
+
+  /// A line icon from [AppIcons]; drawn in the label's colour.
+  final IconData? icon;
+  final bool expand;
+  final bool autofocus;
+
+  @override
+  State<AppButton> createState() => _AppButtonState();
+}
+
+class _AppButtonState extends State<AppButton> {
+  bool _hover = false, _down = false, _focused = false;
+
+  bool get _enabled => widget.onPressed != null;
+
+  void _activate() {
+    if (!_enabled) return;
+    HapticFeedback.selectionClick();
+    widget.onPressed!();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final (fill, text, border, overlay) = switch (widget.kind) {
+      ButtonKind.primary => (Palette.white, Palette.ink, null, const Color(0x14000000)),
+      ButtonKind.secondary => (null, Palette.white, Palette.outline, const Color(0x14FFFFFF)),
+      ButtonKind.danger => (Palette.danger, Palette.white, null, const Color(0x1AFFFFFF)),
+    };
+    final shape = BorderRadius.circular(Radii.button);
+    final style = Type.button.copyWith(color: text);
+
+    Widget label = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (widget.icon != null) ...[Icon(widget.icon, size: 18, color: text), const SizedBox(width: Space.s)],
+        Flexible(
+          child: Text(widget.label, style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    );
+
+    Widget body = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Sizes.minTap, minWidth: 96),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: fill,
+          borderRadius: shape,
+          border: border == null ? null : Border.all(color: border, width: 1),
+        ),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: AnimatedOpacity(
+                opacity: _enabled && (_hover || _down) ? 1 : 0,
+                duration: Motion.fade(context, Motion.quick),
+                curve: Motion.curve,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: overlay, borderRadius: shape),
+                ),
+              ),
+            ),
+            Padding(padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12), child: label),
+          ],
+        ),
+      ),
+    );
+
+    // The focus ring sits outside the button so focusing never moves the layout.
+    body = Stack(
+      clipBehavior: Clip.none,
+      children: [
+        body,
+        Positioned.fill(
+          left: -3,
+          top: -3,
+          right: -3,
+          bottom: -3,
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _focused ? 1 : 0,
+              duration: Motion.fade(context, Motion.quick),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(Radii.button + 3),
+                  border: Border.all(color: Palette.focusRing, width: 2),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    body = AnimatedScale(
+      scale: _down && Motion.moves(context) ? Motion.pressScale : 1,
+      duration: Motion.press,
+      curve: Motion.curve,
+      child: AnimatedOpacity(opacity: _enabled ? 1 : 0.4, duration: Motion.fade(context, Motion.quick), child: body),
+    );
+
+    if (widget.expand) body = SizedBox(width: double.infinity, child: body);
+
+    return Semantics(
+      button: true,
+      enabled: _enabled,
+      label: widget.label,
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        enabled: _enabled,
+        autofocus: widget.autofocus,
+        mouseCursor: _enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
+        onShowHoverHighlight: (v) => setState(() => _hover = v),
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => _activate())},
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: _enabled ? (_) => setState(() => _down = true) : null,
+          onTapCancel: () => setState(() => _down = false),
+          onTapUp: _enabled
+              ? (_) {
+                  setState(() => _down = false);
+                  _activate();
+                }
+              : null,
+          child: body,
+        ),
+      ),
+    );
+  }
+}
+
+/// A row of buttons, right-aligned, primary last (where the eye ends up).
+class ButtonRow extends StatelessWidget {
+  const ButtonRow({super.key, required this.children, this.leading});
+  final List<Widget> children;
+
+  /// Something on the far left, such as a "Back" or "Undo everything" button.
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        ?leading,
+        const Spacer(),
+        for (var i = 0; i < children.length; i++) ...[if (i > 0) const SizedBox(width: Space.m), children[i]],
+      ],
+    );
+  }
+}

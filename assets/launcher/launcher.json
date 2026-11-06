@@ -1,0 +1,6 @@
+{
+  "package": "com.gathin.tvhome",
+  "versionName": "2.6",
+  "minSdk": 26,
+  "activity": ".MainActivity"
+}

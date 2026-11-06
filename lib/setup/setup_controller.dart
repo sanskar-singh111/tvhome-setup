@@ -1,0 +1,369 @@
+// The setup wizard's state: Find TV, Allow on TV, Model check, Review changes, Installing, Done.
+//
+// Screens only read this and call its methods; everything that talks to the TV is in lib/core.
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_adb/adb_crypto.dart';
+import 'package:flutter_adb/adb_pairing.dart';
+
+import '../core/adb/key_store.dart';
+import '../core/adb/tv_link.dart';
+import '../core/device_profile.dart';
+import '../core/discovery.dart';
+import '../core/installer.dart';
+import '../core/launcher_info.dart';
+import '../core/playback_guard.dart';
+import '../core/setup_log.dart';
+import '../core/theme_pack.dart';
+
+enum SetupStep { findTv, allow, modelCheck, review, installing, done }
+
+extension SetupStepName on SetupStep {
+  String get label => switch (this) {
+    SetupStep.findTv => 'Find TV',
+    SetupStep.allow => 'Allow on TV',
+    SetupStep.modelCheck => 'Model check',
+    SetupStep.review => 'Review changes',
+    SetupStep.installing => 'Installing',
+    SetupStep.done => 'Done',
+  };
+}
+
+enum TaskStatus { waiting, running, done, failed }
+
+/// What the app needs from its surroundings: where to keep files, and the launcher it installs.
+class SetupEnvironment {
+  const SetupEnvironment({
+    required this.supportFolder,
+    required this.launcher,
+    required this.launcherApk,
+    required this.themes,
+    this.appVersion = '0.1.0',
+  });
+  final Directory supportFolder;
+  final LauncherInfo launcher;
+
+  /// Null when the launcher APK isn't bundled with this build.
+  final Uint8List? launcherApk;
+  final List<ThemePack> themes;
+  final String appVersion;
+}
+
+class SetupController extends ChangeNotifier {
+  SetupController(this.env) : selectedTheme = env.themes.first;
+
+  final SetupEnvironment env;
+  final log = SetupLog();
+  final _discovery = Discovery();
+
+  SetupStep step = SetupStep.findTv;
+
+  // Find TV
+  final List<FoundTv> found = [];
+  bool scanning = false;
+  String? findError;
+  FoundTv? pairingTarget;
+  bool pairing = false;
+  String? pairingError;
+
+  // Allow on TV
+  FoundTv? target;
+  TvLink? _link;
+  LinkState linkState = LinkState.idle;
+  String? fingerprint;
+
+  // Model check
+  DeviceProfile? profile;
+  Playback? playback;
+  bool checking = false;
+  String? checkError;
+
+  // Review and Installing
+  ThemePack selectedTheme;
+  List<PlannedChange> plan = const [];
+  Map<String, String>? _remoteSums;
+  final Map<String, TaskStatus> progress = {};
+  String? failure;
+  bool undoing = false;
+
+  Installer? _installer;
+  StreamSubscription<FoundTv>? _scan;
+  bool _disposed = false;
+
+  AdbCrypto? _crypto;
+  AdbCrypto get crypto => _crypto ??= KeyStore(env.supportFolder).loadOrCreate();
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void goTo(SetupStep s) {
+    step = s;
+    log.add('step: ${s.label}');
+    _changed();
+  }
+
+  // ---- Find TV ----
+
+  void startScan() {
+    if (scanning) return;
+    scanning = true;
+    findError = null;
+    found.clear();
+    log.add('scan: started');
+    _changed();
+    _scan = _discovery.scan().listen(
+      (t) {
+        // A TV found by debugging replaces the same TV found only by its remote service.
+        found.removeWhere((f) => f.host == t.host && f.by == FoundBy.remoteService && t.debuggingOn);
+        if (!t.debuggingOn && found.any((f) => f.host == t.host)) return;
+        found.add(t);
+        log.add('scan: found ${t.address} by ${t.by.name}');
+        _changed();
+      },
+      onDone: () {
+        scanning = false;
+        log.add('scan: done, ${found.length} found');
+        _changed();
+      },
+    );
+  }
+
+  /// Returns an error message for the field, or null when the address was taken.
+  String? connectTyped(String text) {
+    final t = Discovery.parseTyped(text);
+    if (t == null) return 'Type the address the TV shows, like 192.168.1.50';
+    connect(t);
+    return null;
+  }
+
+  void choose(FoundTv t) {
+    if (t.needsPairing) {
+      pairingTarget = t;
+      pairingError = null;
+      _changed();
+    } else {
+      connect(t);
+    }
+  }
+
+  Future<void> pair(String address, String code) async {
+    final at = Discovery.parseTyped(address);
+    if (at == null || !RegExp(r'^\d{6}$').hasMatch(code.trim())) {
+      pairingError = 'Type the address with its port and the 6-digit code, both as the TV shows them.';
+      _changed();
+      return;
+    }
+    pairing = true;
+    pairingError = null;
+    _changed();
+    final ok = await AdbPairing.pair(at.host, at.port, code.trim(), crypto).catchError((_) => false);
+    log.add('pair: ${ok ? 'paired' : 'refused'}');
+    pairing = false;
+    if (!ok) {
+      pairingError = 'The TV did not accept that code. Codes change each time the pairing window opens.';
+      _changed();
+      return;
+    }
+    final t = pairingTarget ?? at;
+    pairingTarget = null;
+    await connect(t);
+  }
+
+  void cancelPairing() {
+    pairingTarget = null;
+    _changed();
+  }
+
+  // ---- Allow on TV ----
+
+  Future<void> connect(FoundTv t) async {
+    await _scan?.cancel();
+    scanning = false;
+    await _link?.close();
+    target = t;
+    final link = TvLink(t.host, t.port, crypto);
+    _link = link;
+    fingerprint = link.fingerprint;
+    linkState = LinkState.connecting;
+    goTo(SetupStep.allow);
+    link.states.listen((s) {
+      linkState = s;
+      log.add('link: ${s.name}');
+      if (s == LinkState.lost && step != SetupStep.done) failure = 'The connection to the TV was lost.';
+      _changed();
+    });
+    if (await link.open()) {
+      log.add('link: connected, encrypted ${link.encrypted}');
+      goTo(SetupStep.modelCheck);
+      await checkModel();
+    }
+  }
+
+  /// A new attempt, only ever after the previous connection is closed (Phase 0: one prompt at a time).
+  Future<void> askAgain() async {
+    final t = target;
+    if (t != null) await connect(t);
+  }
+
+  Future<void> backToFind() async {
+    await _link?.close();
+    _link = null;
+    linkState = LinkState.idle;
+    goTo(SetupStep.findTv);
+  }
+
+  // ---- Model check ----
+
+  Future<void> checkModel() async {
+    final link = _link;
+    if (link == null) return;
+    checking = true;
+    checkError = null;
+    _changed();
+    try {
+      final info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
+      profile = DeviceProfile(info, env.launcher);
+      log.add(
+        'model: ${info.manufacturer} ${info.model}, Android ${info.android} (sdk ${info.sdk}), '
+        'firmware ${info.firmwareLine}, home ${info.homeComponent}, launcher ${info.installedLauncherVersion}',
+      );
+      playback = Playback.parse(await link.run(Playback.command));
+      log.add('playback: ${playback!.block ?? 'clear'}');
+    } catch (e) {
+      checkError = 'The TV stopped answering. Check it is on and try again.';
+      log.add('model: failed $e');
+    }
+    checking = false;
+    _changed();
+  }
+
+  Future<void> recheckPlayback() async {
+    final link = _link;
+    if (link == null) return;
+    checking = true;
+    _changed();
+    try {
+      playback = Playback.parse(await link.run(Playback.command));
+      log.add('playback: ${playback!.block ?? 'clear'}');
+    } catch (_) {
+      checkError = 'The TV stopped answering.';
+    }
+    checking = false;
+    _changed();
+  }
+
+  bool get canContinueFromModel =>
+      profile != null && profile!.canInstall && playback?.block == null && env.launcherApk != null;
+
+  // ---- Review changes ----
+
+  Installer _makeInstaller() => Installer(
+    tv: _link!,
+    profile: profile!,
+    launcher: env.launcher,
+    apk: env.launcherApk!,
+    theme: selectedTheme,
+    backupFolder: Directory('${env.supportFolder.path}/backups'),
+    log: log,
+  );
+
+  Future<void> goReview() async {
+    _installer = _makeInstaller();
+    try {
+      _remoteSums = await _installer!.remoteSums();
+    } catch (_) {
+      _remoteSums = null;
+    }
+    plan = _installer!.plan(remoteSums: _remoteSums);
+    goTo(SetupStep.review);
+  }
+
+  void chooseTheme(ThemePack t) {
+    if (t == selectedTheme) return;
+    selectedTheme = t;
+    log.add('theme: chose ${t.manifest.id}');
+    if (_link != null && profile != null) {
+      _installer = _makeInstaller();
+      plan = _installer!.plan(remoteSums: _remoteSums);
+    }
+    _changed();
+  }
+
+  // ---- Installing ----
+
+  Future<void> makeChanges() async {
+    final installer = _installer;
+    if (installer == null) return;
+    failure = null;
+    progress
+      ..clear()
+      ..addAll({for (final c in plan) c.id: TaskStatus.waiting});
+    goTo(SetupStep.installing);
+    for (final c in plan) {
+      progress[c.id] = TaskStatus.running;
+      _changed();
+      try {
+        await installer.runStep(c.id);
+        progress[c.id] = TaskStatus.done;
+      } catch (e) {
+        progress[c.id] = TaskStatus.failed;
+        failure = e is StepFailed ? e.message : 'Something went wrong: $e';
+        log.add('step ${c.id} failed: $e');
+        _changed();
+        return;
+      }
+    }
+    goTo(SetupStep.done);
+  }
+
+  bool get installFinished => step == SetupStep.installing && progress.values.every((s) => s == TaskStatus.done);
+
+  // ---- Undo everything ----
+
+  /// What Undo everything will do here, and whether removing the launcher is a choice at all.
+  Future<({List<String> lines, bool canRemove})> undoPlan({required bool removeLauncher}) async {
+    final i = _installer ?? (_link != null && profile != null ? _makeInstaller() : null);
+    final b = await i?.readBackup();
+    if (i == null || b == null) return (lines: const <String>[], canRemove: false);
+    return (lines: i.undoPlan(b, removeLauncher: removeLauncher), canRemove: Installer.canRemoveLauncher(b));
+  }
+
+  /// Null on success, or what went wrong.
+  Future<String?> undoEverything({required bool removeLauncher}) async {
+    final i = _installer ?? (_link != null && profile != null ? _makeInstaller() : null);
+    if (i == null) return 'Connect to the TV first.';
+    undoing = true;
+    _changed();
+    try {
+      await i.undoEverything(removeLauncher: removeLauncher);
+      return null;
+    } catch (e) {
+      log.add('undo failed: $e');
+      return e is StepFailed ? e.message : 'Something went wrong: $e';
+    } finally {
+      undoing = false;
+      _changed();
+    }
+  }
+
+  // ---- Log ----
+
+  /// Writes the log to [folder] and returns the file.
+  Future<File> exportLog(Directory folder) async {
+    final stamp = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-');
+    final f = File('${folder.path}/tv-setup-log-$stamp.txt');
+    await f.writeAsString(log.export(appVersion: env.appVersion));
+    return f;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _scan?.cancel();
+    _link?.close();
+    super.dispose();
+  }
+}

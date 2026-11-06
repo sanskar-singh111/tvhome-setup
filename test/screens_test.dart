@@ -1,0 +1,168 @@
+// Renders every setup step, the Undo everything dialog and the reduced-transparency look to test/goldens/, at
+// 1440 x 900. Run with --update-goldens after a deliberate design change and look at the pictures.
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tvsetup/app.dart';
+import 'package:tvsetup/core/adb/tv_link.dart';
+import 'package:tvsetup/core/device_profile.dart';
+import 'package:tvsetup/core/discovery.dart';
+import 'package:tvsetup/core/installer.dart';
+import 'package:tvsetup/core/launcher_info.dart';
+import 'package:tvsetup/core/playback_guard.dart';
+import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/setup/setup_controller.dart';
+import 'package:tvsetup/setup/setup_flow.dart';
+import 'package:tvsetup/setup/undo_dialog.dart';
+import 'package:tvsetup/ui/a11y.dart';
+
+import 'core_test.dart' show deviceDump;
+
+class DemoController extends SetupController {
+  DemoController(super.env);
+  @override
+  Future<({List<String> lines, bool canRemove})> undoPlan({required bool removeLauncher}) async => (
+    lines: [
+      'Turn the Android TV Home screen back on and make it Home again.',
+      'Put the accessibility settings back as they were.',
+      removeLauncher ? 'Remove the launcher and its theme.' : 'Take back the permissions the launcher was given.',
+      'Check that Home opens the TV\'s own Home screen.',
+    ],
+    canRemove: true,
+  );
+}
+
+Future<void> loadFonts() async {
+  final inter = FontLoader('Inter')..addFont(rootBundle.load('assets/fonts/Inter.ttf'));
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'] ?? '/opt/homebrew/share/flutter';
+  final icons = FontLoader('MaterialIcons')
+    ..addFont(
+      Future.value(
+        ByteData.sublistView(
+          File('$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf').readAsBytesSync(),
+        ),
+      ),
+    );
+  await Future.wait([inter.load(), icons.load()]);
+}
+
+void main() {
+  late SetupEnvironment env;
+  const launcher = LauncherInfo(package: 'com.gathin.tvhome', versionName: '2.6', minSdk: 26);
+
+  setUpAll(() async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    await loadFonts();
+    env = SetupEnvironment(
+      supportFolder: Directory.systemTemp.createTempSync('tvsetup-shots'),
+      launcher: launcher,
+      launcherApk: Uint8List(1),
+      themes: [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)],
+    );
+  });
+
+  DemoController controllerAt(SetupStep step, {int theme = 0}) {
+    final c = DemoController(env)
+      ..step = step
+      ..selectedTheme = env.themes[theme];
+    c.found.addAll(const [
+      FoundTv(host: '192.168.1.42', port: 5555, name: 'Android TV', by: FoundBy.networkDebugging),
+      FoundTv(host: '192.168.1.57', port: 0, name: 'Living Room TV', by: FoundBy.remoteService),
+    ]);
+    c.scanning = true;
+    c.target = c.found.first;
+    c.fingerprint = '8B:2A:F5:35:55:C4:B5:ED:2D:0B:34:0B:AC:8E:D5:89';
+    c.linkState = LinkState.awaitingAllow;
+    c.profile = DeviceProfile(DeviceInfo.parse(deviceDump()), launcher);
+    c.playback = Playback.parse(
+      '@@front\n mCurrentFocus=Window{1 u0 com.google.android.tvlauncher/.Main}\n'
+      '@@media\nSessions Stack - have 0 sessions:\n@@tvinput\nsessionStateMap:\n',
+    );
+    final installer = Installer(
+      tv: _NoTv(),
+      profile: c.profile!,
+      launcher: launcher,
+      apk: Uint8List(1),
+      theme: c.selectedTheme,
+      backupFolder: env.supportFolder,
+      log: c.log,
+    );
+    c.plan = installer.plan(remoteSums: const {});
+    return c;
+  }
+
+  Future<void> shoot(WidgetTester tester, SetupController c, String name, {A11yPrefs a11y = const A11yPrefs()}) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TvSetupApp(env: env, controller: c, a11y: a11y));
+    await tester.runAsync(() async {
+      final context = tester.element(find.byType(SetupFlow));
+      for (final t in env.themes) {
+        await precacheImage(wallpaperOf(t), context);
+      }
+    });
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/$name.png'));
+  }
+
+  testWidgets('1 find tv', (t) async => shoot(t, controllerAt(SetupStep.findTv), '1-find-tv'));
+  testWidgets('2 allow', (t) async => shoot(t, controllerAt(SetupStep.allow), '2-allow-on-tv'));
+  testWidgets('3 model', (t) async => shoot(t, controllerAt(SetupStep.modelCheck), '3-model-check'));
+  testWidgets('3b playing', (t) async {
+    final c = controllerAt(SetupStep.modelCheck);
+    c.playback = Playback.parse(
+      '@@front\n mCurrentFocus=Window{1 u0 com.netflix.ninja/.Main}\n'
+      '@@media\nSessions Stack\n package=com.netflix.ninja\n state=PlaybackState {state=3}\n@@tvinput\nsessionStateMap:\n',
+    );
+    await shoot(t, c, '3b-model-check-playing');
+  });
+  testWidgets('4 review', (t) async {
+    final c = controllerAt(SetupStep.review, theme: 1);
+    await shoot(t, c, '4-review-changes');
+  });
+  testWidgets('5 installing', (t) async {
+    final c = controllerAt(SetupStep.installing);
+    for (final (i, ch) in c.plan.indexed) {
+      c.progress[ch.id] = i < 3 ? TaskStatus.done : (i == 3 ? TaskStatus.running : TaskStatus.waiting);
+    }
+    await shoot(t, c, '5-installing');
+  });
+  testWidgets('5b failed', (t) async {
+    final c = controllerAt(SetupStep.installing);
+    for (final (i, ch) in c.plan.indexed) {
+      c.progress[ch.id] = i < 3 ? TaskStatus.done : (i == 3 ? TaskStatus.failed : TaskStatus.waiting);
+    }
+    c.failure = 'Something is playing on the TV. Stop it first.';
+    await shoot(t, c, '5b-installing-stopped');
+  });
+  testWidgets('6 done', (t) async => shoot(t, controllerAt(SetupStep.done), '6-done'));
+  testWidgets('7 undo dialog', (t) async {
+    final c = controllerAt(SetupStep.done);
+    await shoot(t, c, '6-done');
+    showUndoDialog(t.element(find.text('Your TV is ready')), c);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/7-undo-everything.png'));
+  });
+  testWidgets('8 reduced transparency', (t) async {
+    await shoot(
+      t,
+      controllerAt(SetupStep.modelCheck),
+      '8-reduced-transparency',
+      a11y: const A11yPrefs(reduceTransparency: true, reduceMotion: true),
+    );
+  });
+}
+
+/// Screenshots never talk to a TV.
+class _NoTv implements TvShell {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
