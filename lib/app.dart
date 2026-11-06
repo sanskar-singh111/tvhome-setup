@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'core/launcher_info.dart';
+import 'core/secrets/secret_store.dart';
 import 'core/theme_pack.dart';
 import 'setup/setup_controller.dart';
 import 'setup/setup_flow.dart';
@@ -45,7 +46,13 @@ Future<SetupEnvironment> loadEnvironment() async {
     // A build without the launcher: everything up to Model check still works.
   }
   final support = await getApplicationSupportDirectory();
-  return SetupEnvironment(supportFolder: support, launcher: launcher, launcherApk: apk, themes: themes);
+  return SetupEnvironment(
+    supportFolder: support,
+    secrets: platformSecretStore(),
+    launcher: launcher,
+    launcherApk: apk,
+    themes: themes,
+  );
 }
 
 class TvSetupApp extends StatelessWidget {

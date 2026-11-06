@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tvsetup/core/adb/tv_adb.dart';
 import 'package:tvsetup/core/device_profile.dart';
@@ -19,6 +21,7 @@ String deviceDump({
   String home = 'com.google.android.tvlauncher/.MainActivity',
   String sdk = '30',
   String brand = 'Xiaomi',
+  String launcherLine = '',
 }) =>
     '''
 @@props
@@ -36,6 +39,7 @@ $home
 com.google.android.tvlauncher/.MainActivity
 com.android.tv.settings/.FallbackHome
 @@launcher
+$launcherLine
 @@packages
 package:com.google.android.tvlauncher
 package:com.android.tv.settings
@@ -44,6 +48,7 @@ package:com.android.tv.settings
 class FakeTv implements TvShell {
   final commands = <String>[];
   final pushed = <String, Uint8List>{};
+  final files = <String, Uint8List>{};
   final Map<String, String> answers;
   FakeTv(this.answers);
 
@@ -61,6 +66,9 @@ class FakeTv implements TvShell {
 
   @override
   Future<String> install(Uint8List apk) async => 'Success';
+
+  @override
+  Future<Uint8List> pull(String remote) async => files[remote] ?? (throw Exception('no $remote'));
 }
 
 ThemePack ruska() => ThemePack(
@@ -239,6 +247,60 @@ void main() {
       );
       await expectLater(make(tv).takeHome(), throwsA(isA<StepFailed>()));
       expect(tv.commands.any((c) => c.contains('pm enable --user 0 com.google.android.tvlauncher')), isTrue);
+    });
+
+    test('a launcher that was already there gets its theme saved first, checked file by file', () async {
+      final config = Uint8List.fromList(utf8.encode('{"columns": 5}'));
+      final logo = Uint8List.fromList(List.generate(300, (i) => i % 256));
+      String sum(Uint8List b) => md5.convert(b).toString();
+      final tv = FakeTv({
+        'echo LISTED':
+            'LISTED\n${sum(config)}  ./config.json\n${sum(logo)}  ./logos/a.png\n0123456789abcdef0123456789abcdef  ./memory_care.json\n',
+        'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n',
+      });
+      tv.files['${Backup.themeRemoteDir}/config.json'] = config;
+      tv.files['${Backup.themeRemoteDir}/logos/a.png'] = logo;
+      final i = Installer(
+        tv: tv,
+        profile: DeviceProfile(DeviceInfo.parse(deviceDump(launcherLine: '    versionName=2.5')), launcher),
+        launcher: launcher,
+        apk: Uint8List(4),
+        theme: ruska(),
+        backupFolder: tmp,
+        log: SetupLog(),
+      );
+      final b = await i.backup();
+      expect(b.launcherVersionBefore, '2.5');
+      expect(b.themeFiles!.keys, unorderedEquals(['config.json', 'logos/a.png']), reason: 'launcher state stays out');
+      final saved = tmp.listSync().whereType<Directory>().single;
+      expect(File('${saved.path}/logos/a.png').readAsBytesSync(), logo);
+      expect(i.undoPlan(b, removeLauncher: true), contains(contains('2 files, each checked')));
+
+      // A copy that doesn't match the TV's checksum is never saved as the original.
+      tmp.listSync().forEach((e) => e.deleteSync(recursive: true));
+      tv.files['${Backup.themeRemoteDir}/logos/a.png'] = Uint8List(3);
+      await expectLater(i.backup(), throwsA(isA<StepFailed>()));
+      expect(tmp.listSync().whereType<File>(), isEmpty, reason: 'no record without its theme files');
+    });
+
+    test('Undo says plainly when the theme could not be saved', () {
+      final b = Backup.fromJson({
+        ...Backup(
+          tvId: 'x',
+          takenAt: DateTime.now(),
+          homeComponent: 'com.gathin.tvhome/.MainActivity',
+          stockLauncher: null,
+          stockEnabled: true,
+          a11yServices: 'null',
+          a11yEnabled: '0',
+          scales: const {},
+          launcherVersionBefore: '2.5',
+          themeReadable: false,
+        ).toJson(),
+      });
+      final lines = make(FakeTv({})).undoPlan(b, removeLauncher: true);
+      expect(lines.join(' '), contains('can\'t be put back'));
+      expect(lines.join(' '), isNot(contains('Remove the launcher')));
     });
 
     test('nothing changes while something is playing', () async {

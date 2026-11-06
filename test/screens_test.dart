@@ -1,3 +1,6 @@
+@Tags(['golden'])
+library;
+
 // Renders every setup step, the Undo everything dialog and the reduced-transparency look to test/goldens/, at
 // 1440 x 900. Run with --update-goldens after a deliberate design change and look at the pictures.
 import 'dart:io';
@@ -12,6 +15,7 @@ import 'package:tvsetup/core/discovery.dart';
 import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
+import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/tv_shell.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
@@ -21,17 +25,27 @@ import 'package:tvsetup/ui/a11y.dart';
 import 'core_test.dart' show deviceDump;
 
 class DemoController extends SetupController {
-  DemoController(super.env);
+  DemoController(super.env, {this.launcherWasThere = false});
+  final bool launcherWasThere;
   @override
-  Future<({List<String> lines, bool canRemove})> undoPlan({required bool removeLauncher}) async => (
-    lines: [
-      'Turn the Android TV Home screen back on and make it Home again.',
-      'Put the accessibility settings back as they were.',
-      removeLauncher ? 'Remove the launcher and its theme.' : 'Take back the permissions the launcher was given.',
-      'Check that Home opens the TV\'s own Home screen.',
-    ],
-    canRemove: true,
-  );
+  Future<({List<String> lines, bool canRemove})> undoPlan({required bool removeLauncher}) async => launcherWasThere
+      ? (
+          lines: [
+            'Put the accessibility settings back as they were.',
+            'Keep the launcher, which was on the TV before this app.',
+            'Put its theme back as it was: 281 files, each checked against the copy saved before setup.',
+          ],
+          canRemove: false,
+        )
+      : (
+          lines: [
+            'Turn the Android TV Home screen back on and make it Home again.',
+            'Put the accessibility settings back as they were.',
+            removeLauncher ? 'Remove the launcher and its theme.' : 'Take back the permissions the launcher was given.',
+            'Check that Home opens the TV\'s own Home screen.',
+          ],
+          canRemove: true,
+        );
 }
 
 Future<void> loadFonts() async {
@@ -57,14 +71,15 @@ void main() {
     await loadFonts();
     env = SetupEnvironment(
       supportFolder: Directory.systemTemp.createTempSync('tvsetup-shots'),
+      secrets: MemorySecretStore(),
       launcher: launcher,
       launcherApk: Uint8List(1),
       themes: [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)],
     );
   });
 
-  DemoController controllerAt(SetupStep step, {int theme = 0}) {
-    final c = DemoController(env)
+  DemoController controllerAt(SetupStep step, {int theme = 0, bool launcherWasThere = false}) {
+    final c = DemoController(env, launcherWasThere: launcherWasThere)
       ..step = step
       ..selectedTheme = env.themes[theme];
     c.found.addAll(const [
@@ -150,6 +165,16 @@ void main() {
       await t.pump(const Duration(milliseconds: 60));
     }
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/7-undo-everything.png'));
+  });
+  testWidgets('7b undo when the launcher was already there', (t) async {
+    final c = controllerAt(SetupStep.done, launcherWasThere: true);
+    await shoot(t, c, '6-done');
+    showUndoDialog(t.element(find.text('Your TV is ready')), c);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/7b-undo-launcher-was-there.png'));
   });
   testWidgets('8 reduced transparency', (t) async {
     await shoot(

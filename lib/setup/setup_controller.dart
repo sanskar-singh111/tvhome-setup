@@ -15,6 +15,7 @@ import '../core/discovery.dart';
 import '../core/installer.dart';
 import '../core/launcher_info.dart';
 import '../core/playback_guard.dart';
+import '../core/secrets/secret_store.dart';
 import '../core/setup_log.dart';
 import '../core/theme_pack.dart';
 
@@ -37,12 +38,16 @@ enum TaskStatus { waiting, running, done, failed }
 class SetupEnvironment {
   const SetupEnvironment({
     required this.supportFolder,
+    required this.secrets,
     required this.launcher,
     required this.launcherApk,
     required this.themes,
     this.appVersion = '0.1.0',
   });
   final Directory supportFolder;
+
+  /// The OS's secret store for the ADB key; null where there is none.
+  final SecretStore? secrets;
   final LauncherInfo launcher;
 
   /// Null when the launcher APK isn't bundled with this build.
@@ -92,8 +97,17 @@ class SetupController extends ChangeNotifier {
   StreamSubscription<FoundTv>? _scan;
   bool _disposed = false;
 
-  AdbCrypto? _crypto;
-  AdbCrypto get crypto => _crypto ??= KeyStore(env.supportFolder).loadOrCreate();
+  Future<AdbCrypto>? _crypto;
+
+  /// The ADB key, loaded once. The log says where it lives, never the key itself.
+  Future<AdbCrypto> get crypto => _crypto ??= () async {
+    final k = await KeyStore(secrets: env.secrets, legacyFolder: env.supportFolder).load();
+    log.add(
+      'key: ${k.home.name}${k.migrated ? ', moved from the old plain file' : ''}'
+      '${k.problem != null ? ', ${k.problem}' : ''}',
+    );
+    return k.crypto;
+  }();
 
   void _changed() {
     if (!_disposed) notifyListeners();
@@ -159,7 +173,7 @@ class SetupController extends ChangeNotifier {
     pairing = true;
     pairingError = null;
     _changed();
-    final ok = await AdbPairing.pair(at.host, at.port, code.trim(), crypto).catchError((_) => false);
+    final ok = await AdbPairing.pair(at.host, at.port, code.trim(), await crypto).catchError((_) => false);
     log.add('pair: ${ok ? 'paired' : 'refused'}');
     pairing = false;
     if (!ok) {
@@ -184,7 +198,7 @@ class SetupController extends ChangeNotifier {
     scanning = false;
     await _link?.close();
     target = t;
-    final link = TvLink(t.host, t.port, crypto);
+    final link = TvLink(t.host, t.port, await crypto);
     _link = link;
     fingerprint = link.fingerprint;
     linkState = LinkState.connecting;

@@ -3,8 +3,8 @@
 A Windows and macOS app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
 installs the launcher, makes it Home, applies a theme, and can put everything back with Undo everything.
 
-Phase 1 is in progress. The setup flow works end to end against the Android TV emulator; the editor, packaging and the
-secure key storage are still to come.
+Phase 1 is in progress. The setup flow works end to end against the Android TV emulator; the editor and packaging are
+still to come.
 
 ## How it talks to the TV
 
@@ -20,6 +20,10 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
 - **Home is checked.** The launcher must start on its own before it becomes Home, Home must resolve to it before the
   stock Home is switched off (never removed), and at the end the app presses Home and looks at what opened.
 - **Themes are sent as a delta.** Only files whose checksum differs from the TV's copy are sent.
+- **A launcher that was already there keeps its theme.** Its theme files are saved before setup (on the TV and on
+  this computer, each checked by MD5) and put back by Undo everything, checked again file by file.
+- **The key stays in the OS's secret store.** The ADB key lives in the macOS Keychain or Windows Credential Manager
+  (Android's Keystore comes with the Android app). An older plain key file is moved in, read back, then wiped.
 
 ## Layout
 
@@ -48,6 +52,14 @@ Against an emulator, never a real TV:
 ```bash
 dart run tool/emulator_run.dart 127.0.0.1 5561 work/emu-keys [--pem <adb key the emulator trusts>] [--keep]
 ```
+
+## Cloud builds
+
+`.github/workflows/ci.yml` runs on pushes to `main` and by hand: format, analyzer and tests on Linux, then an unsigned
+macOS app (ad hoc signed, as Flutter's template does) and a Windows app, each kept as a build artifact for 14 days. The
+macOS job also renders every screen and runs the real Keychain test; the Windows job runs the real Credential Manager
+test. The launcher APK is downloaded only when the `LAUNCHER_APK_URL` and `LAUNCHER_APK_SHA256` repository variables
+are set.
 
 ## Credits and licences
 

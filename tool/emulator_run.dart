@@ -18,6 +18,7 @@ import 'package:tvsetup/core/device_profile.dart';
 import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
+import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/setup_log.dart';
 import 'package:tvsetup/core/theme_pack.dart';
 
@@ -54,7 +55,12 @@ Future<void> main(List<String> a) async {
   final sw = Stopwatch()..start();
   void say(String s) => print('[${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1).padLeft(6)}s] $s');
   final keys = Directory(a[2]);
-  final link = TvLink(a[0], int.parse(a[1]), crypto ?? KeyStore(keys).loadOrCreate());
+  // Without --pem: a key kept in memory for this run only, so emulator keys never land in your Keychain.
+  final link = TvLink(
+    a[0],
+    int.parse(a[1]),
+    crypto ?? (await KeyStore(secrets: MemorySecretStore(), legacyFolder: keys).load()).crypto,
+  );
   say('fingerprint ${link.fingerprint}');
   link.states.listen((s) => say('link $s'));
   if (!await link.open()) {
@@ -85,6 +91,15 @@ Future<void> main(List<String> a) async {
     log: log,
   );
   final installer = make(t);
+  final before = {
+    for (final e in (await installer.remoteSums() ?? const <String, String>{}).entries)
+      if (Installer.themeOwned(e.key)) e.key: e.value,
+  };
+  Future<String> owners() async => (await link.run(
+    "cd ${launcher.themeDir} && find . -type f -exec stat -c '%U' {} + | sort | uniq -c | tr -s ' ' | tr '\\n' ','",
+  )).trim();
+  final ownersBefore = await owners();
+  say('theme files before setup: ${before.length}, owners $ownersBefore');
   final plan = installer.plan(remoteSums: await installer.remoteSums());
   for (final c in plan) {
     final s = Stopwatch()..start();
@@ -112,6 +127,18 @@ Future<void> main(List<String> a) async {
   final s = Stopwatch()..start();
   await installer.undoEverything(removeLauncher: true);
   say('ok   Undo everything (${s.elapsedMilliseconds} ms)');
+  final now = {
+    for (final e in (await installer.remoteSums() ?? const <String, String>{}).entries)
+      if (Installer.themeOwned(e.key)) e.key: e.value,
+  };
+  final differ = {...before.keys, ...now.keys}.where((n) => before[n] != now[n]).toList();
+  say(
+    differ.isEmpty
+        ? 'theme after undo: all ${before.length} files match their checksums from before setup'
+        : 'theme after undo: ${differ.length} files differ: ${differ.take(10).join(', ')}',
+  );
+  final ownersAfter = await owners();
+  say('owners after undo: $ownersAfter${ownersAfter == ownersBefore ? ' (same as before)' : ' (DIFFERENT)'}');
   final after = DeviceInfo.parse(await link.run(DeviceInfo.command(launcher.package)));
   say(
     'after undo: home ${after.homeComponent}, launcher ${after.installedLauncherVersion}, '

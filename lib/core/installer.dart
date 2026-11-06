@@ -10,6 +10,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'device_profile.dart';
 import 'launcher_info.dart';
 import 'playback_guard.dart';
@@ -43,6 +45,8 @@ class Backup {
     required this.a11yEnabled,
     required this.scales,
     required this.launcherVersionBefore,
+    this.themeFiles,
+    this.themeReadable = true,
   });
 
   final String tvId;
@@ -55,7 +59,15 @@ class Backup {
   final Map<String, String> scales;
   final String? launcherVersionBefore;
 
+  /// The launcher's theme files as they were (name to MD5), when the launcher was already on the TV. The files
+  /// themselves are kept next to this record on the computer and in [themeRemoteDir] on the TV.
+  final Map<String, String>? themeFiles;
+
+  /// False when the TV didn't let the shell read the launcher's folder (some firmware locks Android/data).
+  final bool themeReadable;
+
   static const remotePath = '/data/local/tmp/tvsetup-backup.json';
+  static const themeRemoteDir = '/data/local/tmp/tvsetup-theme-backup';
   static const scaleKeys = ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'];
 
   Map<String, dynamic> toJson() => {
@@ -69,6 +81,8 @@ class Backup {
     'accessibility_enabled': a11yEnabled,
     'scales': scales,
     'launcher_version_before': launcherVersionBefore,
+    'theme_files': themeFiles,
+    'theme_readable': themeReadable,
   };
 
   factory Backup.fromJson(Map<String, dynamic> m) => Backup(
@@ -81,6 +95,8 @@ class Backup {
     a11yEnabled: m['accessibility_enabled'] as String,
     scales: Map<String, String>.from(m['scales'] as Map),
     launcherVersionBefore: m['launcher_version_before'] as String?,
+    themeFiles: m['theme_files'] == null ? null : Map<String, String>.from(m['theme_files'] as Map),
+    themeReadable: (m['theme_readable'] as bool?) ?? true,
   );
 }
 
@@ -213,6 +229,9 @@ class Installer {
   // ---- backup ----
 
   Future<Backup> backup() async {
+    if (_localTheme.existsSync()) {
+      _localTheme.renameSync('${_localTheme.path}.undone-${DateTime.now().millisecondsSinceEpoch}');
+    }
     if (_localBackup.existsSync()) {
       log.add('backup: kept the first record from an earlier run');
       return Backup.fromJson(jsonDecode(_localBackup.readAsStringSync()) as Map<String, dynamic>);
@@ -234,6 +253,8 @@ class Installer {
       ].join('; '),
     );
     final s = sections(out);
+    // Before the record, so a record never exists without its theme files.
+    final snapshot = info.installedLauncherVersion == null ? null : await _snapshotTheme();
     final b = Backup(
       tvId: tvId,
       takenAt: DateTime.now(),
@@ -244,6 +265,8 @@ class Installer {
       a11yEnabled: (s['a11yon'] ?? '').trim(),
       scales: {for (final k in Backup.scaleKeys) k: (s[k] ?? '').trim()},
       launcherVersionBefore: info.installedLauncherVersion,
+      themeFiles: snapshot?.files,
+      themeReadable: snapshot?.readable ?? true,
     );
     final json = const JsonEncoder.withIndent('  ').convert(b.toJson());
     backupFolder.createSync(recursive: true);
@@ -255,6 +278,151 @@ class Installer {
     );
     log.add('backup: saved (home ${b.homeComponent}, stock ${b.stockLauncher}, a11y ${b.a11yServices})');
     return b;
+  }
+
+  Directory get _localTheme => Directory('${backupFolder.path}/$tvId-theme');
+
+  /// The files a theme can change: what the theme tools manage, and the revision marker.
+  static bool themeOwned(String name) => managed(name) || name == 'theme_revision';
+
+  /// Copies the launcher's theme files aside on the TV (survives removing the launcher) and onto this computer,
+  /// each checked against the TV's own MD5.
+  Future<({Map<String, String>? files, bool readable})> _snapshotTheme() async {
+    final sums = await remoteSums();
+    if (sums == null) {
+      log.add('backup: the launcher\'s theme folder can\'t be read on this TV, so it can\'t be saved');
+      return (files: null, readable: false);
+    }
+    final files = {
+      for (final e in sums.entries)
+        if (themeOwned(e.key)) e.key: e.value,
+    };
+    final dir = launcher.themeDir, keep = Backup.themeRemoteDir;
+    await tv.run('rm -rf $keep; mkdir -p $keep');
+    final names = files.keys.toList();
+    for (var i = 0; i < names.length; i += 100) {
+      await tv.run(
+        names
+            .sublist(i, min(i + 100, names.length))
+            .map((n) {
+              final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
+              return '${folder == null ? '' : 'mkdir -p $keep/$folder; '}cp $dir/$n $keep/$n';
+            })
+            .join('; '),
+        timeout: const Duration(minutes: 2),
+      );
+    }
+    if (_localTheme.existsSync()) _localTheme.deleteSync(recursive: true);
+    var bytes = 0;
+    for (final n in names) {
+      final data = await tv.pull('$keep/$n');
+      if (md5.convert(data).toString() != files[n]) throw StepFailed('The theme file $n changed while it was saved.');
+      File('${_localTheme.path}/$n')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(data);
+      bytes += data.length;
+    }
+    log.add('backup: saved ${files.length} theme files (${_kb(bytes)}), checked');
+    return (files: files, readable: true);
+  }
+
+  /// Puts the saved theme back and checks every file's MD5. Only what differs is written; files the setup added are
+  /// removed.
+  Future<int> restoreTheme(Map<String, String> saved) async {
+    final now = await remoteSums();
+    if (now == null)
+      throw StepFailed('The launcher\'s theme folder can\'t be read any more, so the theme wasn\'t put back.');
+    final write = [
+      for (final e in saved.entries)
+        if (now[e.key] != e.value) e.key,
+    ];
+    final extra = [
+      for (final n in now.keys)
+        if (themeOwned(n) && !saved.containsKey(n)) n,
+    ];
+    log.add('undo theme: ${write.length} to write, ${extra.length} to remove');
+
+    // The source is the copy kept on the TV when it's intact, otherwise this computer's copy is sent back up.
+    final keep = Backup.themeRemoteDir;
+    final kept = <String, String>{};
+    for (final line in (await tv.run(
+      'cd $keep 2>/dev/null && find . -type f | while read f; do md5sum "\$f"; done',
+      timeout: const Duration(minutes: 2),
+    )).split('\n')) {
+      final m = RegExp(r'^([0-9a-f]{32})\s+\./(.+)$').firstMatch(line.trim());
+      if (m != null) kept[m[2]!] = m[1]!;
+    }
+    for (final n in write) {
+      if (kept[n] == saved[n]) continue;
+      final local = File('${_localTheme.path}/$n');
+      if (!local.existsSync()) throw StepFailed('The saved copy of $n is missing on this computer and on the TV.');
+      await tv.push(local.readAsBytesSync(), '$keep/$n');
+    }
+
+    final dir = launcher.themeDir, uri = launcher.themeUri;
+    // How to write: the launcher must be able to open every file. On many TVs a file the shell copies into the
+    // launcher's folder is readable by the launcher, and cp is fast. Where it isn't (theme.sh notes Android 14), each
+    // file goes through the launcher's provider, about a second a file. One file is copied first, then read back
+    // through the provider, which opens it as the launcher: the same check the launcher itself would face.
+    var useCp = false;
+    if (write.isNotEmpty) {
+      final n = write.first;
+      final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
+      final back = (await tv.run(
+        '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; '
+        'cp $keep/$n $dir/$n 2>/dev/null && content read --uri $uri/$n 2>/dev/null | md5sum',
+      )).trim();
+      useCp = back.startsWith(saved[n]!);
+      log.add(
+        'undo theme: the launcher ${useCp ? 'can' : 'can\'t'} read a copied file, so files go back with '
+        '${useCp ? 'cp' : 'its provider'}',
+      );
+    }
+    final batch = useCp ? 200 : 50;
+    for (var i = 0; i < write.length; i += batch) {
+      final part = write.sublist(i, min(i + batch, write.length));
+      await tv.run(
+        part
+            .map((n) {
+              final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
+              final prep = '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; ';
+              if (useCp) return '${prep}cp $keep/$n $dir/$n';
+              // theme.sh's put(), from the copy kept on the TV: the provider writes the file as the launcher.
+              return '$prep{ o=\$(content write --uri $uri/$n < $keep/$n 2>&1) && case "\$o" in *\'Unsupported operation\'*) false ;; esac; } '
+                  '|| cp $keep/$n $dir/$n';
+            })
+            .join('; '),
+        timeout: Duration(seconds: 30 + (useCp ? 0 : 2 * part.length)),
+      );
+    }
+    if (extra.isNotEmpty) await _deleteAll(extra);
+
+    final after = await remoteSums() ?? const {};
+    final wrong = [
+      for (final e in saved.entries)
+        if (after[e.key] != e.value) e.key,
+    ];
+    final left = [
+      for (final n in after.keys)
+        if (themeOwned(n) && !saved.containsKey(n)) n,
+    ];
+    if (wrong.isNotEmpty || left.isNotEmpty) {
+      log.add('undo theme: wrong $wrong, left $left');
+      throw StepFailed('The theme was put back, but ${wrong.length + left.length} files don\'t match what was saved.');
+    }
+    // And the launcher can open them: a few read back through its provider, which opens files as the launcher.
+    final names = saved.keys.toList();
+    for (final n in {
+      if (names.isNotEmpty) names.first,
+      if (names.length > 2) names[names.length ~/ 2],
+      if (names.isNotEmpty) names.last,
+    }) {
+      final got = (await tv.run('content read --uri $uri/$n 2>/dev/null | md5sum')).trim();
+      if (!got.startsWith(saved[n]!)) throw StepFailed('The theme was put back, but the launcher can\'t open $n.');
+    }
+    await tv.run(restartCommand(launcher.package), timeout: const Duration(seconds: 40));
+    log.add('undo theme: ${saved.length} files match the saved checksums, and the launcher can open them');
+    return saved.length;
   }
 
   Future<Backup?> readBackup() async {
@@ -474,13 +642,20 @@ class Installer {
   List<String> undoPlan(Backup b, {required bool removeLauncher}) => [
     if (b.stockLauncher != null) 'Turn ${DeviceProfile.homeName(b.stockLauncher)} back on and make it Home again.',
     'Put the accessibility settings back as they were.',
-    if (b.launcherVersionBefore != null)
-      'Keep the launcher, which was on the TV before this app. Its theme stays as this app left it.'
-    else if (removeLauncher)
+    if (b.launcherVersionBefore != null) ...[
+      'Keep the launcher, which was on the TV before this app.',
+      if (!b.themeReadable)
+        'Its theme can\'t be put back: this TV doesn\'t let other apps read the launcher\'s files, so none were saved.'
+      else if (b.themeFiles == null || b.themeFiles!.isEmpty)
+        'Remove this app\'s theme, so the launcher looks as it did.'
+      else
+        'Put its theme back as it was: ${b.themeFiles!.length} ${b.themeFiles!.length == 1 ? 'file' : 'files'}, '
+            'each checked against the copy saved before setup.',
+    ] else if (removeLauncher)
       'Remove the launcher and its theme.'
     else
       'Take back the permissions the launcher was given.',
-    if (b.stockLauncher != null) 'Check that Home opens the TV\'s own Home screen.',
+    if (b.stockLauncher != null) 'Check that Home opens ${DeviceProfile.homeName(b.stockLauncher)}.',
   ];
 
   /// Whether the "Also remove the launcher" choice means anything on this TV.
@@ -510,6 +685,9 @@ class Installer {
           if (RegExp(r'^-?\d+(\.\d+)?$').hasMatch(e.value)) 'settings put global ${e.key} ${e.value}',
       ].join('; '),
     );
+    if (b.launcherVersionBefore != null && b.themeReadable) {
+      await restoreTheme(b.themeFiles ?? const {});
+    }
     if (removeLauncher && b.launcherVersionBefore == null) {
       log.add('undo: uninstall ${(await tv.run('pm uninstall ${launcher.package}')).trim()}');
     } else {
@@ -519,7 +697,7 @@ class Installer {
       );
     }
     if (stock != null) await homeCheck(expect: stock);
-    await tv.run('rm -f ${Backup.remotePath}');
+    await tv.run('rm -f ${Backup.remotePath}; rm -rf ${Backup.themeRemoteDir}');
     if (_localBackup.existsSync())
       _localBackup.renameSync('${_localBackup.path}.undone-${DateTime.now().millisecondsSinceEpoch}');
     log.add('undo: done');

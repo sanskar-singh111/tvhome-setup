@@ -206,7 +206,11 @@ class DeviceProfile {
             : 'Will open the launcher.',
       ),
     const Capability(Support.yes, 'Themes', 'Wallpaper, dock and look can be changed.'),
-    const Capability(Support.limited, 'Removing apps', 'Not in this version. Nothing on the TV is removed or switched off.'),
+    const Capability(
+      Support.limited,
+      'Removing apps',
+      'Not in this version. Nothing on the TV is removed or switched off.',
+    ),
     if (googleTv)
       const Capability(
         Support.limited,

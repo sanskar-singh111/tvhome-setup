@@ -94,3 +94,53 @@ Future<String> streamInstall(AdbConnection c, Uint8List apk, {String flags = '-r
 /// The fingerprint the TV shows under "Allow USB debugging?": MD5 of the 524-byte public key, as colon-separated hex.
 String keyFingerprint(Uint8List rawAdbPublicKey) =>
     md5.convert(rawAdbPublicKey).bytes.map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase()).join(':');
+
+/// Copies a file from the TV with adb's sync protocol (RECV), the same thing `adb pull` does.
+Future<Uint8List> pull(AdbConnection c, String remote) async {
+  final s = await c.open('sync:');
+  final out = BytesBuilder(copy: false);
+  final done = Completer<Uint8List>();
+  var buf = Uint8List(0);
+  final sub = s.onPayload.listen(
+    (p) {
+      buf = buf.isEmpty
+          ? p
+          : (BytesBuilder(copy: false)
+                  ..add(buf)
+                  ..add(p))
+                .takeBytes();
+      var at = 0;
+      while (!done.isCompleted && buf.length - at >= 8) {
+        final id = String.fromCharCodes(buf.sublist(at, at + 4));
+        final n = ByteData.sublistView(buf, at + 4, at + 8).getUint32(0, Endian.little);
+        if (id == 'DONE') {
+          done.complete(out.takeBytes());
+          at += 8;
+        } else if (id == 'DATA' || id == 'FAIL') {
+          if (buf.length - at < 8 + n) break;
+          final body = Uint8List.sublistView(buf, at + 8, at + 8 + n);
+          if (id == 'FAIL') {
+            done.completeError(Exception('pull of $remote failed: ${utf8.decode(body, allowMalformed: true)}'));
+          } else {
+            out.add(Uint8List.fromList(body));
+          }
+          at += 8 + n;
+        } else {
+          done.completeError(Exception('pull of $remote: unexpected reply $id'));
+        }
+      }
+      buf = at == buf.length ? Uint8List(0) : Uint8List.sublistView(buf, at);
+    },
+    onDone: () {
+      if (!done.isCompleted) done.completeError(Exception('pull of $remote: the TV closed the stream'));
+    },
+  );
+  final path = utf8.encode(remote);
+  await s.write(Uint8List.fromList([..._syncHeader('RECV', path.length), ...path]), false);
+  try {
+    return await done.future.timeout(const Duration(minutes: 2));
+  } finally {
+    await s.write(_syncHeader('QUIT', 0), true).catchError((_) => false);
+    await sub.cancel();
+  }
+}

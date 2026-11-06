@@ -1,0 +1,121 @@
+# Analyzer and tests on Linux, then unsigned macOS and Windows builds. Runs on pushes to main and by hand only.
+# The repository is private, so minutes count: the cheap Linux checks run first and the builds only start if they
+# pass, a newer push cancels the run before it, and the Flutter SDK and pub packages are cached.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.47.9
+
+jobs:
+  check:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Formatting
+        run: dart format --output=none --set-exit-if-changed lib test tool
+      - run: flutter analyze
+      # Screenshots are rendered on macOS (below): font rendering differs between systems, so Linux skips them.
+      - run: flutter test --exclude-tags golden
+
+  macos:
+    name: macOS app
+    needs: check
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - run: flutter pub get --enforce-lockfile
+      # The launcher APK isn't in the repository. When the LAUNCHER_APK_URL and LAUNCHER_APK_SHA256 variables are set,
+      # it's downloaded and checked; without them the app builds and works up to Model check.
+      - name: Launcher APK
+        if: ${{ vars.LAUNCHER_APK_URL != '' }}
+        env:
+          URL: ${{ vars.LAUNCHER_APK_URL }}
+          SHA256: ${{ vars.LAUNCHER_APK_SHA256 }}
+        run: |
+          curl -fsSL "$URL" -o assets/launcher/launcher.apk
+          echo "$SHA256  assets/launcher/launcher.apk" | shasum -a 256 -c -
+      # Renders every screen (and the real Keychain test runs here too). The pictures are kept for review.
+      - name: Screens and Keychain
+        run: flutter test --update-goldens test/screens_test.dart test/key_store_test.dart
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens
+          path: test/goldens/
+          retention-days: 14
+      # Flutter's macOS template signs ad hoc ("Sign to Run Locally"): no certificate or identity, which Apple
+      # silicon needs to run the app at all. People open it the first time from System Settings > Privacy & Security.
+      - run: flutter build macos --release
+      - name: Zip
+        run: ditto -c -k --keepParent "build/macos/Build/Products/Release/TV Setup.app" TV-Setup-macos.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TV-Setup-macos
+          path: TV-Setup-macos.zip
+          retention-days: 14
+
+  windows:
+    name: Windows app
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      - run: flutter pub get --enforce-lockfile
+      - name: Launcher APK
+        if: ${{ vars.LAUNCHER_APK_URL != '' }}
+        shell: bash
+        env:
+          URL: ${{ vars.LAUNCHER_APK_URL }}
+          SHA256: ${{ vars.LAUNCHER_APK_SHA256 }}
+        run: |
+          curl -fsSL "$URL" -o assets/launcher/launcher.apk
+          echo "$SHA256  assets/launcher/launcher.apk" | sha256sum -c -
+      # The real Credential Manager round trip and migration, which only a Windows machine can run.
+      - name: Credential Manager
+        run: flutter test test/key_store_test.dart
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TV-Setup-windows
+          path: build/windows/x64/runner/Release/
+          retention-days: 14

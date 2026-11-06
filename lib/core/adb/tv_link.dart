@@ -100,6 +100,9 @@ class TvLink implements TvShell {
   Future<void> push(Uint8List data, String remote) => adb.push(_open, data, remote);
 
   @override
+  Future<Uint8List> pull(String remote) => adb.pull(_open, remote);
+
+  @override
   Future<String> install(Uint8List apk) => adb.streamInstall(_open, apk);
 
   Future<void> close() async {

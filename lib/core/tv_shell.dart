@@ -5,4 +5,5 @@ abstract interface class TvShell {
   Future<String> run(String command, {Duration timeout});
   Future<void> push(Uint8List data, String remote);
   Future<String> install(Uint8List apk);
+  Future<Uint8List> pull(String remote);
 }
