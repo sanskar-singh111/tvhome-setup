@@ -1,10 +1,12 @@
-// "Night Wave", the setup background, drawn in code: a near-black navy base, three smooth waves across the lower half
-// and up the right side, and light only along their edges (#4C86FF, brightening to #A9CCFF).
+// "Night Wave", the setup background, drawn in code after a reference picture (which isn't shipped): a near-black
+// navy base, four broad soft waves across the lower half and up the right side, each a filled body that brightens
+// towards its top edge, with a wide soft glow and a fine bright core along that edge. The light is brightest where
+// the waves cross on the centre left and at the right edge; a faint blue haze sits in the top-left corner.
 //
 // Motion follows the app's rules: transform and opacity only. Every layer is drawn once into its own picture and
-// cached; the 30 s loop only shifts the waves a few pixels and fades small highlight layers in and out along each edge,
-// so the glow seems to drift along the waves without anything being redrawn. It stops when the window isn't focused,
-// when the OS asks for reduced motion, and while a dialog is open over the page.
+// cached; the 30 s loop only shifts the waves a few pixels and fades small highlight layers in and out along the
+// edges, so the light seems to drift along the waves without anything being redrawn. It stops when the window isn't
+// focused, when the OS asks for reduced motion, and while a dialog is open over the page.
 //
 // Glass on top must not blur this live. NightWave renders one blurred, saturated, dimmed copy of itself
 // (re-rendered on resize) and hands it down as a [BackdropSource]; Glass paints its part of that copy instead.
@@ -22,6 +24,12 @@ import 'tokens.dart';
 abstract final class NightWavePalette {
   static const baseTop = Color(0xFF030812);
   static const baseBottom = Color(0xFF0A1838);
+
+  /// Inside a wave body, and the brighter blue just under its top edge.
+  static const bodyDeep = Color(0xFF06112E);
+  static const bodyLit = Color(0xFF1F4FD1);
+
+  /// The wide glow along an edge, and its bright core.
   static const edge = Color(0xFF4C86FF);
   static const edgeBright = Color(0xFFA9CCFF);
 
@@ -29,38 +37,95 @@ abstract final class NightWavePalette {
   static const dim = 0.35;
 }
 
-/// One wave: a cubic from the left edge to beyond the right edge, in fractions of the window.
+/// One wave: its top edge as cubic segments in fractions of the window, how bright the edge is along x, where its
+/// moving highlights sit, and its place in the 30 s loop.
 class _Wave {
-  const _Wave(this.points, this.brightAt, this.phase);
-  final List<double> points; // x0,y0, c1x,c1y, c2x,c2y, x1,y1
-  final double brightAt; // where along x the edge is brightest
-  final double phase; // its place in the 30 s loop
+  const _Wave(this.start, this.segments, this.light, this.spots, this.phase);
+  final (double, double) start;
+  final List<List<double>> segments; // c1x, c1y, c2x, c2y, x, y
+  final List<(double, double)> light; // (x, strength 0..1)
+  final List<double> spots; // along the edge, 0..1
+  final double phase;
 
-  Path curve(Size s) => Path()
-    ..moveTo(points[0] * s.width, points[1] * s.height)
-    ..cubicTo(
-      points[2] * s.width,
-      points[3] * s.height,
-      points[4] * s.width,
-      points[5] * s.height,
-      points[6] * s.width,
-      points[7] * s.height,
-    );
+  Path edge(Size s) {
+    final p = Path()..moveTo(start.$1 * s.width, start.$2 * s.height);
+    for (final g in segments) {
+      p.cubicTo(g[0] * s.width, g[1] * s.height, g[2] * s.width, g[3] * s.height, g[4] * s.width, g[5] * s.height);
+    }
+    return p;
+  }
 
-  Path body(Size s) => Path.from(curve(s))
-    ..lineTo(points[6] * s.width, s.height * 1.1)
-    ..lineTo(points[0] * s.width, s.height * 1.1)
-    ..close();
+  Path body(Size s) {
+    final end = segments.last;
+    return Path.from(edge(s))
+      ..lineTo(math.max(end[4], 1.02) * s.width, end[5] * s.height)
+      ..lineTo(math.max(end[4], 1.02) * s.width, s.height * 1.1)
+      ..lineTo(start.$1 * s.width, s.height * 1.1)
+      ..close();
+  }
+
+  /// The fine bright core: strong only where the edge is bright, so dim stretches show glow without a hard line.
+  ui.Gradient coreShader(Size s) => ui.Gradient.linear(
+    Offset.zero,
+    Offset(s.width, 0),
+    [for (final (_, v) in light) NightWavePalette.edgeBright.withValues(alpha: (0.85 * v * v).clamp(0.0, 1.0))],
+    [for (final (x, _) in light) x.clamp(0.0, 1.0)],
+  );
+
+  /// A shader along x for this edge's light: [color] at [alpha] times the edge's strength.
+  ui.Gradient lightShader(Size s, Color color, double alpha) => ui.Gradient.linear(
+    Offset.zero,
+    Offset(s.width, 0),
+    [for (final (_, v) in light) color.withValues(alpha: (alpha * v).clamp(0.0, 1.0))],
+    [for (final (x, _) in light) x.clamp(0.0, 1.0)],
+  );
 }
 
+// Traced from the reference, back to front: the big wave rising to the top right, the fold inside it, the hill on
+// the left that crosses it, and the low wave in front.
 const _waves = [
-  _Wave([-0.05, 0.66, 0.30, 0.80, 0.62, 0.30, 1.08, 0.14], 0.74, 0),
-  _Wave([-0.05, 0.80, 0.35, 0.93, 0.70, 0.42, 1.08, 0.33], 0.81, 1 / 3),
-  _Wave([-0.05, 0.93, 0.40, 1.03, 0.78, 0.58, 1.08, 0.52], 0.87, 2 / 3),
+  _Wave(
+    (0.18, 0.715),
+    [
+      [0.32, 0.655, 0.48, 0.585, 0.62, 0.50],
+      [0.74, 0.43, 0.86, 0.31, 1.03, 0.175],
+    ],
+    [(0.0, 0.0), (0.22, 0.25), (0.29, 1.0), (0.40, 0.55), (0.55, 0.22), (0.72, 0.4), (0.88, 0.85), (1.0, 1.0)],
+    [0.45, 0.72, 0.92],
+    0,
+  ),
+  _Wave(
+    (0.40, 0.715),
+    [
+      [0.60, 0.705, 0.76, 0.52, 0.87, 0.31],
+      // Joins the big wave's edge, so its body ends there; that stretch is the big wave's light, not its own.
+      [0.92, 0.262, 0.97, 0.215, 1.03, 0.175],
+    ],
+    [(0.0, 0.0), (0.4, 0.06), (0.7, 0.2), (0.84, 0.4), (0.88, 0.0), (1.0, 0.0)],
+    [],
+    0.15,
+  ),
+  _Wave(
+    (-0.02, 0.488),
+    [
+      [0.10, 0.49, 0.20, 0.58, 0.30, 0.655],
+      [0.36, 0.69, 0.46, 0.716, 0.60, 0.735],
+    ],
+    [(0.0, 0.5), (0.14, 0.78), (0.29, 1.0), (0.42, 0.4), (0.6, 0.0), (1.0, 0.0)],
+    [0.25, 0.5, 0.72],
+    1 / 3,
+  ),
+  _Wave(
+    (-0.02, 0.885),
+    [
+      [0.12, 0.80, 0.25, 0.716, 0.40, 0.71],
+      [0.56, 0.72, 0.80, 0.70, 1.03, 0.572],
+    ],
+    [(0.0, 0.5), (0.2, 0.32), (0.45, 0.1), (0.7, 0.55), (0.86, 0.9), (1.0, 0.8)],
+    [0.55, 0.75, 0.9],
+    2 / 3,
+  ),
 ];
-
-/// Highlights per wave; each fades up and away in turn, which reads as light travelling along the edge.
-const _spots = [0.38, 0.62, 0.84];
 
 const loopLength = Duration(seconds: 30);
 
@@ -72,111 +137,161 @@ Offset waveShift(int wave, double t) {
 
 /// How bright highlight [spot] on [wave] is at loop position [t]: one soft pulse per loop, the spots in order.
 double spotOpacity(int wave, int spot, double t) {
-  final x = 2 * math.pi * (t - spot / _spots.length - _waves[wave].phase);
+  final n = math.max(1, _waves[wave].spots.length);
+  final x = 2 * math.pi * (t - spot / n - _waves[wave].phase);
   final v = 0.5 - 0.5 * math.cos(x);
   return v * v;
 }
+
+/// Sizes follow the window height, so the glow is as wide relative to the picture at any size (the reference is 941
+/// px tall: a glow of about 40 to 80 px there).
+double _g(Size s) => s.height / 941;
 
 void _paintBase(Canvas c, Size s) {
   c.drawRect(
     Offset.zero & s,
     Paint()
-      ..shader = ui.Gradient.linear(Offset.zero, Offset(0, s.height), [
-        NightWavePalette.baseTop,
-        NightWavePalette.baseBottom,
+      // Near black for the upper half, as in the reference; the lighter navy only low down, behind the waves.
+      ..shader = ui.Gradient.linear(
+        Offset.zero,
+        Offset(0, s.height),
+        [NightWavePalette.baseTop, NightWavePalette.baseTop, NightWavePalette.baseBottom],
+        [0, 0.45, 1],
+      ),
+  );
+  // A faint blue haze in the top-left corner, and a little in the top right.
+  void haze(Offset at, double r, double a) => c.drawCircle(
+    at,
+    r,
+    Paint()
+      ..shader = ui.Gradient.radial(at, r, [
+        NightWavePalette.bodyLit.withValues(alpha: a),
+        NightWavePalette.bodyLit.withValues(alpha: 0),
       ]),
+  );
+  haze(Offset(s.width * 0.15, -s.height * 0.06), s.width * 0.3, 0.3);
+  haze(Offset(s.width * 1.0, -s.height * 0.05), s.width * 0.22, 0.05);
+}
+
+void _paintWave(Canvas c, Size s, _Wave w, int index) {
+  final g = _g(s);
+  final edge = w.edge(s), body = w.body(s);
+  // The body: deep navy, brightening to blue just under its top edge (a wide soft band, clipped to the body).
+  final top = [w.start.$2, for (final g in w.segments) g[5]].reduce(math.min) * s.height;
+  c.drawPath(
+    body,
+    Paint()
+      ..shader = ui.Gradient.linear(Offset(0, top), Offset(0, s.height), [
+        NightWavePalette.bodyDeep,
+        const Color(0xFF020818), // darker low down, as in the reference
+      ]),
+  );
+  c.save();
+  c.clipPath(body);
+  c.drawPath(
+    edge,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 170 * g
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 55 * g)
+      ..shader = ui.Gradient.linear(
+        Offset.zero,
+        Offset(s.width, 0),
+        [for (final (_, v) in w.light) NightWavePalette.bodyLit.withValues(alpha: 0.1 + 0.55 * v)],
+        [for (final (x, _) in w.light) x.clamp(0.0, 1.0)],
+      ),
+  );
+  c.restore();
+  // The light along the edge: a wide soft glow, a narrower one, then the fine bright core.
+  c.drawPath(
+    edge,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 80 * g
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 32 * g)
+      ..shader = w.lightShader(s, NightWavePalette.edge, 0.55),
+  );
+  c.drawPath(
+    edge,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 14 * g
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 7 * g)
+      ..shader = w.lightShader(s, NightWavePalette.edge, 0.65),
+  );
+  c.drawPath(
+    edge,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.6)
+      ..shader = w.coreShader(s),
   );
 }
 
-ui.Gradient _edgeShader(Size s, _Wave w, double alpha) => ui.Gradient.linear(
-  Offset.zero,
-  Offset(s.width, 0),
-  [
-    NightWavePalette.edge.withValues(alpha: 0),
-    NightWavePalette.edge.withValues(alpha: 0.45 * alpha),
-    NightWavePalette.edgeBright.withValues(alpha: alpha),
-    NightWavePalette.edge.withValues(alpha: 0.5 * alpha),
-  ],
-  [0, 0.45, w.brightAt, 1],
-);
-
-void _paintWave(Canvas c, Size s, _Wave w, int index) {
-  final curve = w.curve(s);
-  // The body stays dark: a hair lighter than the base where it starts, so overlapping waves read as layers.
-  final top = w.points[7] * s.height;
-  c.drawPath(
-    w.body(s),
-    Paint()
-      ..shader = ui.Gradient.linear(Offset(0, top), Offset(0, s.height), [
-        const Color(0xFF0B1A3C).withValues(alpha: 0.55 - 0.1 * index),
-        const Color(0xFF02060F).withValues(alpha: 0.85),
-      ]),
+/// The brightest places: where the waves cross on the centre left, and at the right edge.
+void _paintHotSpots(Canvas c, Size s) {
+  void glow(Offset at, double r, Color color, double a) => c.drawCircle(
+    at,
+    r,
+    Paint()..shader = ui.Gradient.radial(at, r, [color.withValues(alpha: a), color.withValues(alpha: 0)]),
   );
-  // Light only along the edge: a soft glow and a fine line, both brightest at brightAt.
-  c.drawPath(
-    curve,
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 10
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12)
-      ..shader = _edgeShader(s, w, 0.5),
-  );
-  c.drawPath(
-    curve,
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4
-      ..shader = _edgeShader(s, w, 0.95),
-  );
+  final crossing = Offset(s.width * 0.29, s.height * 0.655);
+  glow(crossing, s.width * 0.14, NightWavePalette.edge, 0.2);
+  final right = Offset(s.width * 1.02, s.height * 0.17);
+  glow(right, s.width * 0.2, NightWavePalette.edge, 0.3);
 }
 
 void _paintSpot(Canvas c, Size s, _Wave w, double at) {
-  final curve = w.curve(s);
-  final metric = curve.computeMetrics().first;
+  final g = _g(s);
+  final edge = w.edge(s);
+  final metric = edge.computeMetrics().first;
   final p = metric.getTangentForOffset(metric.length * at)!.position;
-  final r = s.width * 0.13;
+  final r = s.width * 0.11;
   ui.Gradient shader(double a) => ui.Gradient.radial(
     p,
     r,
     [
       NightWavePalette.edgeBright.withValues(alpha: a),
-      NightWavePalette.edge.withValues(alpha: 0.4 * a),
+      NightWavePalette.edge.withValues(alpha: 0.45 * a),
       NightWavePalette.edge.withValues(alpha: 0),
     ],
     [0, 0.45, 1],
   );
   c.drawPath(
-    curve,
+    edge,
     Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 14
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14)
-      ..shader = shader(0.55),
+      ..strokeWidth = 46 * g
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 18 * g)
+      ..shader = shader(0.35),
   );
   c.drawPath(
-    curve,
+    edge,
     Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..shader = shader(1),
+      ..strokeWidth = 2.5
+      ..shader = shader(0.9),
   );
 }
 
-/// The whole background as it stands at loop position 0, for the blurred copy.
-void paintNightWaveStill(Canvas c, Size s) {
+/// The whole background as it stands at loop position 0, for the blurred copy (and, without [dim], for comparing
+/// with the reference picture).
+void paintNightWaveStill(Canvas c, Size s, {bool dim = true}) {
   _paintBase(c, s);
   for (var i = 0; i < _waves.length; i++) {
     _paintWave(c, s, _waves[i], i);
-    for (var j = 0; j < _spots.length; j++) {
+    for (var j = 0; j < _waves[i].spots.length; j++) {
       final o = spotOpacity(i, j, 0);
       if (o > 0.01) {
         c.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, o));
-        _paintSpot(c, s, _waves[i], _spots[j]);
+        _paintSpot(c, s, _waves[i], _waves[i].spots[j]);
         c.restore();
       }
     }
   }
-  c.drawRect(Offset.zero & s, Paint()..color = Color.fromRGBO(0, 0, 0, NightWavePalette.dim));
+  _paintHotSpots(c, s);
+  if (dim) c.drawRect(Offset.zero & s, Paint()..color = Color.fromRGBO(0, 0, 0, NightWavePalette.dim));
 }
 
 class _LayerPainter extends CustomPainter {
@@ -294,14 +409,14 @@ class _NightWaveState extends State<NightWave> with SingleTickerProviderStateMix
               child: Stack(
                 children: [
                   wave,
-                  for (var j = 0; j < _spots.length; j++)
+                  for (var j = 0; j < _waves[i].spots.length; j++)
                     AnimatedBuilder(
                       animation: _loop,
                       builder: (context, child) => Opacity(opacity: spotOpacity(i, j, _loop.value), child: child),
                       child: RepaintBoundary(
                         child: CustomPaint(
                           size: size,
-                          painter: _LayerPainter((c, s) => _paintSpot(c, s, _waves[i], _spots[j]), 'spot$i$j'),
+                          painter: _LayerPainter((c, s) => _paintSpot(c, s, _waves[i], _waves[i].spots[j]), 'spot$i$j'),
                         ),
                       ),
                     ),
@@ -310,6 +425,11 @@ class _NightWaveState extends State<NightWave> with SingleTickerProviderStateMix
             ),
           );
         }
+        layers.add(
+          RepaintBoundary(
+            child: CustomPaint(size: size, painter: const _LayerPainter(_paintHotSpots, 'hot')),
+          ),
+        );
         return Stack(
           key: _key,
           fit: StackFit.expand,

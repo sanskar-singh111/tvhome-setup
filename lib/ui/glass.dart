@@ -53,11 +53,14 @@ class Glass extends StatelessWidget {
       return true;
     }());
     final solid = A11y.of(context).reduceTransparency;
+    final source = BackdropSource.maybeOf(context);
     final shape = BorderRadius.circular(radius);
     final body = DecoratedBox(
       decoration: BoxDecoration(
         color: solid
             ? Palette.glassSolid
+            : source != null
+            ? Palette.glassOnWave
             : WallpaperToneScope.darkOf(context)
             ? Palette.glassOnDark
             : Palette.glass(opacity),
@@ -74,7 +77,6 @@ class Glass extends StatelessWidget {
     );
     if (solid) return body;
     // Over a background that provides a blurred copy (the moving Night Wave), paint that copy: no live blur.
-    final source = BackdropSource.maybeOf(context);
     if (source != null) {
       return ClipRRect(
         borderRadius: shape,

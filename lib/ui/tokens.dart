@@ -20,6 +20,9 @@ abstract final class Palette {
   /// Glass over a dark wallpaper: a lighter tint, rgba(40, 46, 60, 0.40), so the edge and the blur still show.
   static const glassOnDark = Color(0x66282E3C);
 
+  /// Glass over the Night Wave's blurred copy: navy, rgba(10, 18, 40, 0.55), so cards read as blue glass.
+  static const glassOnWave = Color(0x8C0A1228);
+
   /// Used instead of glass when the OS asks for reduced transparency.
   static const glassSolid = Color(0xFF1B2130);
 
