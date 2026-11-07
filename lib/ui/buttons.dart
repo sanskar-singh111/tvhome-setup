@@ -18,6 +18,7 @@ class AppButton extends StatefulWidget {
     this.icon,
     this.expand = false,
     this.autofocus = false,
+    this.iconOnly = false,
   });
 
   const AppButton.secondary({
@@ -27,6 +28,7 @@ class AppButton extends StatefulWidget {
     this.icon,
     this.expand = false,
     this.autofocus = false,
+    this.iconOnly = false,
   }) : kind = ButtonKind.secondary;
 
   const AppButton.danger({
@@ -36,6 +38,7 @@ class AppButton extends StatefulWidget {
     this.icon,
     this.expand = false,
     this.autofocus = false,
+    this.iconOnly = false,
   }) : kind = ButtonKind.danger;
 
   final String label;
@@ -48,6 +51,9 @@ class AppButton extends StatefulWidget {
   final IconData? icon;
   final bool expand;
   final bool autofocus;
+
+  /// Shows only [icon], in a 44 px square; [label] is still what screen readers say.
+  final bool iconOnly;
 
   @override
   State<AppButton> createState() => _AppButtonState();
@@ -86,7 +92,7 @@ class _AppButtonState extends State<AppButton> {
     );
 
     Widget body = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: Sizes.minTap, minWidth: 96),
+      constraints: BoxConstraints(minHeight: Sizes.minTap, minWidth: widget.iconOnly ? Sizes.minTap : 96),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: fill,
@@ -106,7 +112,9 @@ class _AppButtonState extends State<AppButton> {
                 ),
               ),
             ),
-            Padding(padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12), child: label),
+            widget.iconOnly
+                ? Icon(widget.icon, size: 20, color: text)
+                : Padding(padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12), child: label),
           ],
         ),
       ),
@@ -114,6 +122,8 @@ class _AppButtonState extends State<AppButton> {
 
     // The focus ring sits outside the button so focusing never moves the layout.
     body = Stack(
+      // Passthrough, so an expanded button really fills its width.
+      fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: [
         body,

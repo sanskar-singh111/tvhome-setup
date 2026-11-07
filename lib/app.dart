@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'core/launcher_info.dart';
+import 'editor/editor_controller.dart';
+import 'editor/editor_screen.dart';
 import 'core/secrets/secret_store.dart';
 import 'core/theme_pack.dart';
 import 'setup/setup_controller.dart';
@@ -16,6 +18,7 @@ import 'ui/a11y.dart';
 import 'ui/backdrop.dart';
 import 'ui/buttons.dart';
 import 'ui/dialog.dart';
+import 'ui/motion.dart';
 import 'ui/tokens.dart';
 import 'ui/wallpaper_tone.dart';
 
@@ -169,17 +172,61 @@ class _HomeState extends State<_Home> {
     }
   }
 
+  EditorController? _editor;
+
+  /// The editor's state lives while the editor is open, and belongs to the current setup.
+  EditorController? _editorFor(SetupController c) {
+    if (!c.editing) {
+      _editor?.dispose();
+      _editor = null;
+      return null;
+    }
+    if (_editor?.setup != c) {
+      _editor?.dispose();
+      _editor = EditorController(c);
+    }
+    return _editor;
+  }
+
+  @override
+  void dispose() {
+    _editor?.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: c,
-      builder: (context, _) => WallpaperBackdrop(
-        image: wallpaperOf(c.selectedTheme),
-        dim: WallpaperTone.dimFor(widget.luminance()),
-        child: SafeArea(
-          child: SetupFlow(c: c, wallpaperOf: wallpaperOf, onExportLog: _exportLog, onFinish: widget.onFinish),
-        ),
-      ),
+      builder: (context, _) {
+        final editor = _editorFor(c);
+        return WallpaperBackdrop(
+          image: wallpaperOf(c.selectedTheme),
+          dim: WallpaperTone.dimFor(widget.luminance()),
+          child: SafeArea(
+            child: AnimatedSwitcher(
+              duration: Motion.fade(context, Motion.enter),
+              reverseDuration: Motion.fade(context, Motion.exit),
+              switchInCurve: Motion.curve,
+              child: editor != null
+                  ? EditorScreen(
+                      key: const ValueKey('editor'),
+                      e: editor,
+                      wallpaperOf: wallpaperOf,
+                      onExportLog: _exportLog,
+                      onSetUpAnother: widget.onFinish,
+                    )
+                  : SetupFlow(
+                      key: const ValueKey('setup'),
+                      c: c,
+                      wallpaperOf: wallpaperOf,
+                      onExportLog: _exportLog,
+                      onFinish: widget.onFinish,
+                    ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

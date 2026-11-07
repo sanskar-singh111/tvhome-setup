@@ -28,10 +28,7 @@ class DoneStep extends StatelessWidget {
           icon: AppIcons.undo,
           onPressed: () => showUndoDialog(context, c),
         ),
-        children: [
-          AppButton.secondary(label: 'Export log', icon: AppIcons.download, onPressed: onExportLog),
-          AppButton(label: 'Finish', onPressed: onFinish),
-        ],
+        children: [AppButton(label: 'Open the editor', icon: AppIcons.edit, onPressed: c.openEditor)],
       ),
       children: [
         for (final change in c.plan) MarkLine(mark: const Mark.done(), title: change.title),

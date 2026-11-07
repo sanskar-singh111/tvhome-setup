@@ -6,6 +6,7 @@ import '../../ui/icons.dart';
 import '../../ui/tokens.dart';
 import '../setup_controller.dart';
 import '../step_card.dart';
+import '../theme_picks.dart';
 
 class ReviewStep extends StatelessWidget {
   const ReviewStep({super.key, required this.c, required this.wallpaperOf});
@@ -30,37 +31,7 @@ class ReviewStep extends StatelessWidget {
       children: [
         Text('Theme', style: Type.label),
         const SizedBox(height: Space.s),
-        Row(
-          children: [
-            for (final (i, t) in c.env.themes.indexed) ...[
-              if (i > 0) const SizedBox(width: Space.m),
-              Expanded(
-                child: ChoiceCard(
-                  selected: t == c.selectedTheme,
-                  onTap: () => c.chooseTheme(t),
-                  semanticLabel: '${t.manifest.name} theme',
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(Radii.card - 6),
-                        child: AspectRatio(
-                          aspectRatio: 16 / 9,
-                          child: Image(image: wallpaperOf(t), fit: BoxFit.cover, excludeFromSemantics: true),
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 10, 8, 6),
-                        child: Text(t.manifest.name, style: Type.label),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+        ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: c.chooseTheme, wallpaperOf: wallpaperOf),
         const SizedBox(height: Space.xl),
         Text('On the TV', style: Type.label),
         const SizedBox(height: Space.xs),

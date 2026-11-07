@@ -24,4 +24,11 @@ abstract final class AppIcons {
   static const IconData chevronUp = Icons.expand_less_rounded;
   static const IconData refresh = Icons.refresh_rounded;
   static const IconData dot = Icons.circle;
+  static const IconData plus = Icons.add_rounded;
+  static const IconData minus = Icons.remove_rounded;
+  static const IconData tune = Icons.tune_rounded;
+  static const IconData clock = Icons.schedule_rounded;
+  static const IconData apps = Icons.apps_rounded;
+  static const IconData image = Icons.image_outlined;
+  static const IconData send = Icons.cast_rounded;
 }

@@ -18,11 +18,11 @@ import 'package:tvsetup/core/playback_guard.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/tv_shell.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
-import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/undo_dialog.dart';
 import 'package:tvsetup/ui/a11y.dart';
 import 'package:tvsetup/ui/backdrop.dart';
 import 'package:tvsetup/ui/buttons.dart';
+import 'package:tvsetup/ui/controls.dart';
 import 'package:tvsetup/ui/glass.dart';
 import 'package:tvsetup/ui/icons.dart';
 import 'package:tvsetup/ui/tokens.dart';
@@ -34,6 +34,10 @@ import 'support/fonts.dart';
 class DemoController extends SetupController {
   DemoController(super.env, {this.launcherWasThere = false});
   final bool launcherWasThere;
+
+  /// Screenshots show a connected TV.
+  @override
+  bool get connected => true;
   @override
   Future<({List<String> lines, bool canRemove})> undoPlan({required bool removeLauncher}) async => launcherWasThere
       ? (
@@ -115,7 +119,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(TvSetupApp(env: env, controller: c, a11y: a11y));
     await tester.runAsync(() async {
-      final context = tester.element(find.byType(SetupFlow));
+      final context = tester.element(find.byType(WallpaperBackdrop));
       for (final t in env.themes) {
         await precacheImage(wallpaperOf(t), context);
       }
@@ -238,6 +242,23 @@ void main() {
       await t.pump(const Duration(milliseconds: 60));
     }
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/7b-undo-launcher-was-there.png'));
+  });
+  for (final size in const [Size(1440, 900), Size(960, 640)]) {
+    testWidgets('10 editor at $size', (t) async {
+      final c = controllerAt(SetupStep.done)..editing = true;
+      await shoot(t, c, '10-editor-${size.width.toInt()}x${size.height.toInt()}', size: size);
+    });
+  }
+  testWidgets('10b editor with changes', (t) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    await shoot(t, c, '10-editor-1440x900'); // before the changes: same as the plain editor
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Names under every app'));
+    await t.tap(find.byWidgetPredicate((w) => w is AppButton && w.label == 'More'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/10b-editor-changed.png'));
   });
   testWidgets('8 reduced transparency', (t) async {
     await shoot(

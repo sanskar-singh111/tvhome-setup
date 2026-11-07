@@ -373,6 +373,49 @@ class SetupController extends ChangeNotifier {
     }
   }
 
+  // ---- Editor ----
+
+  /// The editor is open over the finished setup.
+  bool editing = false;
+
+  void openEditor() {
+    editing = true;
+    log.add('editor: opened');
+    _changed();
+  }
+
+  void closeEditor() {
+    editing = false;
+    _changed();
+  }
+
+  bool get connected => _link?.isOpen ?? false;
+
+  /// Sends [t] to the TV as a delta, after the playback guard. Null when it's on the TV, or what went wrong in plain
+  /// words (the detail goes to the log).
+  Future<String?> putThemeOnTv(ThemePack t) async {
+    final link = _link, p = profile;
+    if (link == null || !link.isOpen || p == null) return 'The TV isn\'t connected. Set it up again to reconnect.';
+    final i = Installer(
+      tv: link,
+      profile: p,
+      launcher: env.launcher,
+      apk: env.launcherApk ?? Uint8List(0),
+      theme: t,
+      backupFolder: Directory('${env.supportFolder.path}/backups'),
+      log: log,
+    );
+    try {
+      await i.guard('theme from the editor');
+      await i.applyTheme(t);
+      log.add('editor: put ${t.manifest.id} on the TV');
+      return null;
+    } catch (e) {
+      log.add('editor: put on TV failed: $e');
+      return e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+    }
+  }
+
   // ---- Log ----
 
   /// Writes the log to [folder] and returns the file.
