@@ -5,7 +5,9 @@ import 'package:flutter/widgets.dart';
 
 import '../core/theme_pack.dart';
 import '../setup/step_card.dart';
+import '../platform/reveal.dart';
 import '../setup/theme_picks.dart';
+import '../setup/theme_question.dart';
 import '../setup/undo_dialog.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
@@ -94,6 +96,13 @@ class _Sidebar extends StatelessWidget {
           const _NavItem(icon: AppIcons.clock, label: 'Clock'),
           const _NavItem(icon: AppIcons.image, label: 'Wallpaper'),
           const Spacer(),
+          AppButton.secondary(
+            label: 'Backup folder',
+            icon: AppIcons.folder,
+            onPressed: () => revealFolder(c.backupFolder),
+            expand: true,
+          ),
+          const SizedBox(height: Space.s),
           AppButton.secondary(label: 'Export log', icon: AppIcons.download, onPressed: onExportLog, expand: true),
           const SizedBox(height: Space.s),
           AppButton.secondary(label: 'Undo everything', onPressed: () => showUndoDialog(context, c), expand: true),
@@ -156,6 +165,7 @@ class _Centre extends StatelessWidget {
       SendState.sending => 'Putting it on the TV',
       SendState.sent => 'On your TV now.',
       SendState.failed => e.sendMessage ?? 'It didn\'t reach the TV.',
+      SendState.idle when c.keepingTheme => 'Your TV keeps its own theme until you replace it.',
       SendState.idle => e.unsent ? 'These changes aren\'t on the TV yet.' : 'This is what your TV shows.',
     };
     return LayoutBuilder(
@@ -204,9 +214,13 @@ class _Centre extends StatelessWidget {
                       ),
                       const SizedBox(width: Space.m),
                       AppButton(
-                        label: 'Put on TV',
+                        label: c.keepingTheme ? 'Replace my theme with this' : 'Put on TV',
                         icon: AppIcons.send,
-                        onPressed: e.unsent && c.connected && e.send != SendState.sending ? e.putOnTv : null,
+                        onPressed: e.unsent && c.connected && e.send != SendState.sending
+                            ? () async {
+                                if (await confirmThemeReplace(context, c)) await e.putOnTv();
+                              }
+                            : null,
                       ),
                     ],
                   ),

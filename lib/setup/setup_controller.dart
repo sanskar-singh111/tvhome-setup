@@ -17,6 +17,7 @@ import '../core/launcher_info.dart';
 import '../core/playback_guard.dart';
 import '../core/secrets/secret_store.dart';
 import '../core/setup_log.dart';
+import '../core/theme_choice.dart';
 import '../core/theme_pack.dart';
 
 enum SetupStep { findTv, allow, modelCheck, review, installing, done }
@@ -98,6 +99,12 @@ class SetupController extends ChangeNotifier {
   ThemePack selectedTheme;
   List<PlannedChange> plan = const [];
   Map<String, String>? _remoteSums;
+
+  /// Pictures the TV's launcher already has that a theme apply would replace; null until looked at.
+  ExistingPictures? existingPictures;
+
+  /// What the person chose for this TV's own theme, remembered across runs; null until asked.
+  ThemeChoice? themeChoice;
   final Map<String, TaskStatus> progress = {};
   String? failure;
   bool undoing = false;
@@ -249,6 +256,9 @@ class SetupController extends ChangeNotifier {
     try {
       final info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
       profile = DeviceProfile(info, env.launcher);
+      themeChoice = _choices.of(Installer.tvIdOf(info));
+      existingPictures = null;
+      if (themeChoice != null) log.add('theme choice remembered for this TV: ${themeChoice!.name}');
       if (env.launcherApk == null) log.add('model: this build has no launcher APK (assets/launcher/launcher.apk)');
       log.add(
         'model: ${info.manufacturer} ${info.model}, Android ${info.android} (sdk ${info.sdk}), '
@@ -284,15 +294,62 @@ class SetupController extends ChangeNotifier {
 
   // ---- Review changes ----
 
+  /// Where backups (the TV's settings and its theme files) are kept on this computer.
+  Directory get backupFolder => Directory('${env.supportFolder.path}/backups');
+  ThemeChoices get _choices => ThemeChoices(env.supportFolder);
+
+  bool get keepingTheme => themeChoice == ThemeChoice.keep;
+
+  /// Ask before the first theme apply: the TV has pictures of its own and nobody has answered yet for this TV.
+  bool get needsThemeQuestion => themeChoice == null && (existingPictures?.worthAsking ?? false);
+
   Installer _makeInstaller() => Installer(
     tv: _link!,
     profile: profile!,
     launcher: env.launcher,
     apk: env.launcherApk!,
-    theme: selectedTheme,
-    backupFolder: Directory('${env.supportFolder.path}/backups'),
+    theme: keepingTheme ? null : selectedTheme,
+    backupFolder: backupFolder,
     log: log,
   );
+
+  List<PlannedChange> _plan() =>
+      _installer!.plan(remoteSums: _remoteSums, keeping: keepingTheme ? existingPictures : null);
+
+  /// Looks at what the launcher holds now. Before setup that only matters when the launcher is already installed.
+  Future<void> lookForPictures() async {
+    final link = _link, p = profile;
+    if (link == null || !link.isOpen || p == null) return;
+    final launcherThere = p.info.installedLauncherVersion != null || step == SetupStep.done || editing;
+    if (!launcherThere) {
+      existingPictures = const ExistingPictures(count: 0, kinds: []);
+      return;
+    }
+    Map<String, String>? sums;
+    try {
+      sums = await (_installer ?? _makeInstaller()).remoteSums();
+    } catch (_) {
+      sums = null;
+    }
+    existingPictures = ExistingPictures.from(sums, env.themes);
+    log.add(
+      'theme on the TV: ${existingPictures!.readable ? '${existingPictures!.count} pictures of its own' : 'not readable'}',
+    );
+  }
+
+  /// Remembers the answer for this TV. Keeping it takes the theme out of setup's plan.
+  void answerTheme(ThemeChoice choice) {
+    final p = profile;
+    if (p == null) return;
+    themeChoice = choice;
+    _choices.remember(Installer.tvIdOf(p.info), choice);
+    log.add('theme choice for this TV: ${choice.name}');
+    if (_link != null && _installer != null) {
+      _installer = _makeInstaller();
+      plan = _plan();
+    }
+    _changed();
+  }
 
   Future<void> goReview() async {
     _installer = _makeInstaller();
@@ -301,7 +358,15 @@ class SetupController extends ChangeNotifier {
     } catch (_) {
       _remoteSums = null;
     }
-    plan = _installer!.plan(remoteSums: _remoteSums);
+    if (profile!.info.installedLauncherVersion == null) {
+      existingPictures = const ExistingPictures(count: 0, kinds: []);
+    } else {
+      existingPictures = ExistingPictures.from(_remoteSums, env.themes);
+      log.add(
+        'theme on the TV: ${existingPictures!.readable ? '${existingPictures!.count} pictures of its own' : 'not readable'}',
+      );
+    }
+    plan = _plan();
     goTo(SetupStep.review);
   }
 
@@ -311,7 +376,7 @@ class SetupController extends ChangeNotifier {
     log.add('theme: chose ${t.manifest.id}');
     if (_link != null && profile != null) {
       _installer = _makeInstaller();
-      plan = _installer!.plan(remoteSums: _remoteSums);
+      plan = _plan();
     }
     _changed();
   }
@@ -402,11 +467,14 @@ class SetupController extends ChangeNotifier {
       launcher: env.launcher,
       apk: env.launcherApk ?? Uint8List(0),
       theme: t,
-      backupFolder: Directory('${env.supportFolder.path}/backups'),
+      backupFolder: backupFolder,
       log: log,
     );
     try {
       await i.guard('theme from the editor');
+      // A copy of what's there before the first change from the editor too. The first record wins, so this is
+      // instant once setup has saved one.
+      await i.backup();
       await i.applyTheme(t);
       log.add('editor: put ${t.manifest.id} on the TV');
       return null;

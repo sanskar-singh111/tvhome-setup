@@ -16,7 +16,9 @@ import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
+import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/setup/theme_question.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 import 'package:tvsetup/setup/undo_dialog.dart';
 import 'package:tvsetup/ui/a11y.dart';
@@ -68,7 +70,8 @@ void main() {
     await loadFonts();
     final themes = [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)];
     env = SetupEnvironment(
-      supportFolder: Directory.systemTemp.createTempSync('tvsetup-shots'),
+      // A fixed name: the backup folder's path is printed in a dialog screenshot.
+      supportFolder: Directory('${Directory.systemTemp.path}/tvsetup-shots')..createSync(recursive: true),
       secrets: MemorySecretStore(),
       launcher: launcher,
       launcherApk: Uint8List(1),
@@ -113,6 +116,7 @@ void main() {
     String name, {
     A11yPrefs a11y = const A11yPrefs(),
     Size size = const Size(1440, 900),
+    bool compare = true,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -127,7 +131,7 @@ void main() {
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/$name.png'));
+    if (compare) await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/$name.png'));
   }
 
   testWidgets('1 find tv', (t) async => shoot(t, controllerAt(SetupStep.findTv), '1-find-tv'));
@@ -259,6 +263,37 @@ void main() {
     }
     expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/10b-editor-changed.png'));
+  });
+  DemoController withOwnTheme(SetupStep step) => controllerAt(step)
+    ..existingPictures = const ExistingPictures(count: 281, kinds: ['mood cards', 'watchlist', 'logos', 'wallpapers']);
+
+  testWidgets('11 replace theme question', (t) async {
+    final c = withOwnTheme(SetupStep.review);
+    await shoot(t, c, 'review behind the question', compare: false);
+    askThemeQuestion(t.element(find.byType(WallpaperBackdrop)), c);
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/11-replace-theme-question.png'));
+  });
+  testWidgets('11b review after keeping the theme', (t) async {
+    final c = withOwnTheme(SetupStep.review)..themeChoice = ThemeChoice.keep;
+    c.plan = Installer(
+      tv: _NoTv(),
+      profile: c.profile!,
+      launcher: launcher,
+      apk: Uint8List(1),
+      theme: null,
+      backupFolder: env.supportFolder,
+      log: c.log,
+    ).plan(remoteSums: const {}, keeping: c.existingPictures);
+    await shoot(t, c, '11b-review-keeping-theme');
+  });
+  testWidgets('11c editor keeping the theme', (t) async {
+    final c = withOwnTheme(SetupStep.done)
+      ..themeChoice = ThemeChoice.keep
+      ..editing = true;
+    await shoot(t, c, '11c-editor-keeping-theme');
   });
   testWidgets('8 reduced transparency', (t) async {
     await shoot(

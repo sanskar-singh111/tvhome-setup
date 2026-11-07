@@ -36,6 +36,17 @@ class MainFlutterWindow: NSWindow {
       channel.invokeMethod("changed", arguments: current())
     }
 
+    // Opens a folder of the app's own (the backups) in Finder, for the Dart side (lib/platform/reveal.dart).
+    let files = FlutterMethodChannel(
+      name: "tvsetup/files", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    files.setMethodCallHandler { call, result in
+      guard call.method == "reveal", let path = call.arguments as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      result(NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true)))
+    }
+
     super.awakeFromNib()
   }
 }

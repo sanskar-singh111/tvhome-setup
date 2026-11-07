@@ -7,6 +7,9 @@ import '../../ui/tokens.dart';
 import '../setup_controller.dart';
 import '../step_card.dart';
 import '../theme_picks.dart';
+import '../theme_question.dart';
+import '../../core/theme_choice.dart';
+import '../../ui/glass.dart';
 
 class ReviewStep extends StatelessWidget {
   const ReviewStep({super.key, required this.c, required this.wallpaperOf});
@@ -26,12 +29,34 @@ class ReviewStep extends StatelessWidget {
           icon: AppIcons.arrowLeft,
           onPressed: () => c.goTo(SetupStep.modelCheck),
         ),
-        children: [AppButton(label: 'Make these changes', onPressed: c.makeChanges)],
+        children: [
+          AppButton(
+            label: 'Make these changes',
+            onPressed: () async {
+              if (c.needsThemeQuestion && !await askThemeQuestion(context, c)) return;
+              c.makeChanges();
+            },
+          ),
+        ],
       ),
       children: [
         Text('Theme', style: Type.label),
         const SizedBox(height: Space.s),
-        ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: c.chooseTheme, wallpaperOf: wallpaperOf),
+        if (c.keepingTheme)
+          GlassCard(
+            child: Row(
+              children: [
+                Expanded(child: Text('Your TV keeps its own theme.', style: Type.label)),
+                const SizedBox(width: Space.m),
+                AppButton.secondary(
+                  label: 'Use a new theme instead',
+                  onPressed: () => c.answerTheme(ThemeChoice.replace),
+                ),
+              ],
+            ),
+          )
+        else
+          ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: c.chooseTheme, wallpaperOf: wallpaperOf),
         const SizedBox(height: Space.xl),
         Text('On the TV', style: Type.label),
         const SizedBox(height: Space.xs),

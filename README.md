@@ -20,6 +20,9 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
 - **Home is checked.** The launcher must start on its own before it becomes Home, Home must resolve to it before the
   stock Home is switched off (never removed), and at the end the app presses Home and looks at what opened.
 - **Themes are sent as a delta.** Only files whose checksum differs from the TV's copy are sent.
+- **Asks before replacing a theme of your own.** If the launcher already holds pictures that aren't ours, the first
+  theme apply (in setup or the editor) asks once per TV: keep the current theme (the default) or replace it. The
+  answer is remembered, and the editor can open the backup folder.
 - **A launcher that was already there keeps its theme.** Its theme files are saved before setup (on the TV and on
   this computer, each checked by MD5) and put back by Undo everything, checked again file by file.
 - **The key stays in the OS's secret store.** The ADB key lives in the macOS Keychain or Windows Credential Manager

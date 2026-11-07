@@ -81,8 +81,8 @@ enum SendState { idle, sending, sent, failed }
 
 class EditorController extends ChangeNotifier {
   EditorController(this.setup) {
-    // What setup just put on the TV counts as already there.
-    _onTv = _key();
+    // What setup just put on the TV counts as already there; a TV that kept its own theme has none of ours.
+    _onTv = setup.keepingTheme ? null : _key();
   }
 
   final SetupController setup;

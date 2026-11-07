@@ -16,6 +16,7 @@ import 'device_profile.dart';
 import 'launcher_info.dart';
 import 'playback_guard.dart';
 import 'setup_log.dart';
+import 'theme_choice.dart';
 import 'theme_pack.dart';
 import 'tv_shell.dart';
 
@@ -129,13 +130,19 @@ class Installer {
   final SetupLog log;
 
   DeviceInfo get info => profile.info;
-  String get tvId => '${info.manufacturer}-${info.model}-${info.fingerprint}'.hashCode.toUnsigned(32).toRadixString(16);
+
+  /// Names this TV's backup and remembered choices. MD5 rather than hashCode, which Dart doesn't promise to keep the
+  /// same from one run to the next.
+  String get tvId => tvIdOf(info);
+  static String tvIdOf(DeviceInfo info) =>
+      md5.convert(utf8.encode('${info.manufacturer}-${info.model}-${info.fingerprint}')).toString().substring(0, 12);
   File get _localBackup => File('${backupFolder.path}/$tvId.json');
 
   bool get _sameVersion => info.installedLauncherVersion == launcher.versionName;
 
   /// Exactly what Make these changes will do, in order.
-  List<PlannedChange> plan({Map<String, String>? remoteSums}) {
+  /// [keeping] says the TV keeps its own theme (its pictures), so no theme is applied.
+  List<PlannedChange> plan({Map<String, String>? remoteSums, ExistingPictures? keeping}) {
     final stock = profile.stockLauncher;
     final themeDelta = theme == null ? null : themePlan(theme!, remoteSums);
     return [
@@ -181,6 +188,14 @@ class Installer {
           themeDelta!.send.isEmpty && themeDelta.delete.isEmpty
               ? 'Already on the TV.'
               : '${themeDelta.send.length} ${themeDelta.send.length == 1 ? 'file' : 'files'}, ${_kb(themeDelta.sendBytes)}.',
+        ),
+      if (theme == null && keeping != null)
+        PlannedChange(
+          'keeptheme',
+          'Keep your current theme',
+          keeping.readable
+              ? 'Its ${keeping.count} ${keeping.count == 1 ? 'picture stays' : 'pictures stay'} as ${keeping.count == 1 ? 'it is' : 'they are'}. You can replace it later in the editor.'
+              : 'It stays as it is. You can replace it later in the editor.',
         ),
       if (!profile.launcherOnly)
         const PlannedChange(
