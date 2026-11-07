@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core/launcher_info.dart';
 import 'editor/editor_controller.dart';
 import 'editor/editor_screen.dart';
+import 'platform/frame_stats.dart';
 import 'core/secrets/secret_store.dart';
 import 'core/theme_pack.dart';
 import 'setup/setup_controller.dart';
@@ -19,6 +20,7 @@ import 'ui/backdrop.dart';
 import 'ui/buttons.dart';
 import 'ui/dialog.dart';
 import 'ui/motion.dart';
+import 'ui/night_wave.dart';
 import 'ui/tokens.dart';
 import 'ui/wallpaper_tone.dart';
 
@@ -113,7 +115,8 @@ class _TvSetupAppState extends State<TvSetupApp> {
       builder: (context, child) => ListenableBuilder(
         listenable: c,
         builder: (context, _) => WallpaperToneScope(
-          dark: WallpaperTone.isDark(_luminance),
+          // The Night Wave behind setup is dark; the editor follows the theme's wallpaper.
+          dark: !c.editing || WallpaperTone.isDark(_luminance),
           child: A11yScope(
             pinned: widget.a11y,
             child: DefaultTextStyle(style: Type.body, child: child!),
@@ -140,6 +143,15 @@ class _Home extends StatefulWidget {
 
 class _HomeState extends State<_Home> {
   SetupController get c => widget.c;
+
+  // Frame times go to the log, so a real build's numbers can be read from an exported log.
+  late final FrameStats _frames = FrameStats((line) => widget.c.log.add(line))..start();
+
+  @override
+  void initState() {
+    super.initState();
+    _frames; // starts measuring
+  }
 
   Future<void> _exportLog() async {
     try {
@@ -190,6 +202,7 @@ class _HomeState extends State<_Home> {
 
   @override
   void dispose() {
+    _frames.stop();
     _editor?.dispose();
     super.dispose();
   }
@@ -200,31 +213,36 @@ class _HomeState extends State<_Home> {
       listenable: c,
       builder: (context, _) {
         final editor = _editorFor(c);
-        return WallpaperBackdrop(
-          image: wallpaperOf(c.selectedTheme),
-          dim: WallpaperTone.dimFor(widget.luminance()),
-          child: SafeArea(
-            child: AnimatedSwitcher(
-              duration: Motion.fade(context, Motion.enter),
-              reverseDuration: Motion.fade(context, Motion.exit),
-              switchInCurve: Motion.curve,
-              child: editor != null
-                  ? EditorScreen(
-                      key: const ValueKey('editor'),
+        // Setup runs over the Night Wave; the editor over the chosen theme's wallpaper, which its theme picks change.
+        return AnimatedSwitcher(
+          duration: Motion.fade(context, Motion.enter),
+          reverseDuration: Motion.fade(context, Motion.exit),
+          switchInCurve: Motion.curve,
+          child: editor != null
+              ? WallpaperBackdrop(
+                  key: const ValueKey('editor'),
+                  image: wallpaperOf(c.selectedTheme),
+                  dim: WallpaperTone.dimFor(widget.luminance()),
+                  child: SafeArea(
+                    child: EditorScreen(
                       e: editor,
                       wallpaperOf: wallpaperOf,
                       onExportLog: _exportLog,
                       onSetUpAnother: widget.onFinish,
-                    )
-                  : SetupFlow(
-                      key: const ValueKey('setup'),
+                    ),
+                  ),
+                )
+              : NightWave(
+                  key: const ValueKey('setup'),
+                  child: SafeArea(
+                    child: SetupFlow(
                       c: c,
                       wallpaperOf: wallpaperOf,
                       onExportLog: _exportLog,
                       onFinish: widget.onFinish,
                     ),
-            ),
-          ),
+                  ),
+                ),
         );
       },
     );

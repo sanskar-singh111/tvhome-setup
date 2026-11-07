@@ -40,6 +40,9 @@ abstract final class Palette {
   /// A disabled control is its normal self at this opacity: never a grey fill of its own.
   static const disabledOpacity = 0.4;
 
+  /// A switch's track when it's off.
+  static const switchTrack = Color(0x33FFFFFF);
+
   /// Undo everything's confirm button.
   static const danger = Color(0xFFB3261E);
   static const dangerHover = Color(0xFFC4352C);

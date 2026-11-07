@@ -18,6 +18,7 @@ import 'package:tvsetup/core/playback_guard.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/theme_question.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 import 'package:tvsetup/setup/undo_dialog.dart';
@@ -123,11 +124,14 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(TvSetupApp(env: env, controller: c, a11y: a11y));
     await tester.runAsync(() async {
-      final context = tester.element(find.byType(WallpaperBackdrop));
+      final context = tester.element(find.byType(TvSetupApp));
       for (final t in env.themes) {
         await precacheImage(wallpaperOf(t), context);
       }
     });
+    // The Night Wave's blurred copy is rendered off the frame; give it real time, then a frame to pick it up.
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -270,7 +274,7 @@ void main() {
   testWidgets('11 replace theme question', (t) async {
     final c = withOwnTheme(SetupStep.review);
     await shoot(t, c, 'review behind the question', compare: false);
-    askThemeQuestion(t.element(find.byType(WallpaperBackdrop)), c);
+    askThemeQuestion(t.element(find.byType(SetupFlow)), c);
     for (var i = 0; i < 10; i++) {
       await t.pump(const Duration(milliseconds: 60));
     }

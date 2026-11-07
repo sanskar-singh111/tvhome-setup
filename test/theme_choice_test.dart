@@ -12,7 +12,7 @@ import 'package:tvsetup/core/tv_shell.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 import 'package:tvsetup/setup/theme_question.dart';
 import 'package:tvsetup/ui/a11y.dart';
-import 'package:tvsetup/ui/backdrop.dart';
+import 'package:tvsetup/setup/setup_flow.dart';
 
 import 'core_test.dart' show deviceDump;
 import 'support/fonts.dart';
@@ -116,7 +116,7 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(TvSetupApp(env: env, controller: c, a11y: const A11yPrefs(reduceMotion: true)));
     bool? result;
-    askThemeQuestion(t.element(find.byType(WallpaperBackdrop)), c).then((r) => result = r);
+    askThemeQuestion(t.element(find.byType(SetupFlow)), c).then((r) => result = r);
     for (var i = 0; i < 6; i++) {
       await t.pump(const Duration(milliseconds: 60)); // the route is built on the frame after the push
     }

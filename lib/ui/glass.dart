@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import 'a11y.dart';
+import 'backdrop_source.dart';
 import 'tokens.dart';
 import 'wallpaper_tone.dart';
 
@@ -72,6 +73,19 @@ class Glass extends StatelessWidget {
       ),
     );
     if (solid) return body;
+    // Over a background that provides a blurred copy (the moving Night Wave), paint that copy: no live blur.
+    final source = BackdropSource.maybeOf(context);
+    if (source != null) {
+      return ClipRRect(
+        borderRadius: shape,
+        child: Stack(
+          children: [
+            Positioned.fill(child: BackdropSample(source: source)),
+            body,
+          ],
+        ),
+      );
+    }
     return ClipRRect(
       borderRadius: shape,
       child: BackdropFilter(filter: glassFilter, child: body),

@@ -1,7 +1,9 @@
-// The setup path: a dotted line that climbs from the first step at the bottom to the last at the top. Dots up to the
-// current step turn white as steps finish; that change is an opacity fade, so the path follows the motion rules.
-// The current step stands out (bigger dot, soft glow, bold label); finished steps are slightly dimmed.
+// The setup steps as a dotted path from the first step at the top to the last at the bottom. Dots down to the current
+// step turn white as steps finish; that change is an opacity fade, so the path follows the motion rules. Finished
+// steps get a tick and are slightly dimmed; the current one stands out (bigger dot, soft glow, bold label); steps to
+// come are plain rings.
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -12,7 +14,7 @@ import 'tokens.dart';
 class DottedPath extends StatefulWidget {
   const DottedPath({super.key, required this.steps, required this.current, this.showLabels = true, this.scale = 1});
 
-  /// Step names, first step first. The first is drawn at the bottom.
+  /// Step names, first step first. The first is drawn at the top.
   final List<String> steps;
   final int current;
   final bool showLabels;
@@ -77,7 +79,14 @@ class _DottedPathState extends State<DottedPath> with SingleTickerProviderStateM
               if (widget.showLabels)
                 for (var i = 0; i < widget.steps.length; i++)
                   Positioned(
-                    left: geo.nodes[i].dx + (i == widget.current ? 24 : 18) * k,
+                    left:
+                        geo.nodes[i].dx +
+                        (i == widget.current
+                                ? 24
+                                : i < widget.current
+                                ? 21
+                                : 18) *
+                            k,
                     top: geo.nodes[i].dy - (i == widget.current ? 12 : 10) * k,
                     child: ExcludeSemantics(
                       child: Opacity(
@@ -112,7 +121,7 @@ class _PathGeometry {
   _PathGeometry(Size size, int count, double k) {
     // A gentle S from bottom left to top left, leaving room for the current step's glow.
     final x = 20 * k, top = 16 * k, bottom = size.height - 16 * k, swing = math.min(22 * k, size.width * 0.12);
-    path = Path()
+    final up = Path()
       ..moveTo(x, bottom)
       ..cubicTo(
         x + swing * 2,
@@ -123,6 +132,8 @@ class _PathGeometry {
         bottom - (bottom - top) * 0.7,
       )
       ..cubicTo(x + swing * 2, bottom - (bottom - top) * 0.82, x, top + 20, x, top);
+    // Drawn bottom to top above, then flipped, so the list reads top to bottom.
+    path = up.transform(Float64List.fromList([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, size.height, 0, 1]));
     metric = path.computeMetrics().first;
     nodes = [
       for (var i = 0; i < count; i++) metric.getTangentForOffset(metric.length * i / math.max(1, count - 1))!.position,
@@ -159,7 +170,20 @@ class _PathPainter extends CustomPainter {
     for (var i = 0; i < steps; i++) {
       final c = geo.nodes[i];
       if (i < current) {
-        canvas.drawCircle(c, 5 * k, Paint()..color = _done);
+        // A tick, only on finished steps.
+        canvas.drawCircle(c, 8.5 * k, Paint()..color = _done);
+        canvas.drawPath(
+          Path()
+            ..moveTo(c.dx - 3.7 * k, c.dy + 0.2 * k)
+            ..lineTo(c.dx - 1.0 * k, c.dy + 2.8 * k)
+            ..lineTo(c.dx + 3.9 * k, c.dy - 2.6 * k),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.9 * k
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..color = Palette.ink,
+        );
       } else if (i == current) {
         // A soft glow, a faint ring, then the dot itself.
         canvas.drawCircle(

@@ -101,6 +101,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
                   width: w,
                   height: h,
                   decoration: BoxDecoration(
+                    // Off is a white 20% track, so the switch reads as a control on any background.
+                    color: Palette.switchTrack,
                     borderRadius: BorderRadius.circular(8),
                     border: Border.all(color: _focus ? Palette.white : Palette.outline, width: _focus ? 2 : 1),
                   ),

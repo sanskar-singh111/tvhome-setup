@@ -28,6 +28,13 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
 - **The key stays in the OS's secret store.** The ADB key lives in the macOS Keychain or Windows Credential Manager
   (Android's Keystore comes with the Android app). An older plain key file is moved in, read back, then wiped.
 
+## Look
+
+Setup runs over "Night Wave", drawn in code (`lib/ui/night_wave.dart`): a navy base, three waves with light only along
+their edges, and a 30 s loop that only moves and fades cached layers. It stops when the window isn't focused, with
+reduced motion and under dialogs. Glass in setup paints a pre-blurred copy of it instead of blurring live. The app logs
+frame times every 30 s (build and raster, average, 95th percentile, worst, and frames over 8 ms) to the exported log.
+
 ## Layout
 
 ```
