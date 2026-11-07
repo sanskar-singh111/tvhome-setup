@@ -40,12 +40,15 @@ abstract final class NightWavePalette {
 /// One wave: its top edge as cubic segments in fractions of the window, how bright the edge is along x, where its
 /// moving highlights sit, and its place in the 30 s loop.
 class _Wave {
-  const _Wave(this.start, this.segments, this.light, this.spots, this.phase);
+  const _Wave(this.start, this.segments, this.light, this.spots, this.phase, {this.bodyAlpha = 1});
   final (double, double) start;
   final List<List<double>> segments; // c1x, c1y, c2x, c2y, x, y
   final List<(double, double)> light; // (x, strength 0..1)
   final List<double> spots; // along the edge, 0..1
   final double phase;
+
+  /// Below 1 lets the wave behind show through, so a body tucked inside another doesn't leave a hard-edged wedge.
+  final double bodyAlpha;
 
   Path edge(Size s) {
     final p = Path()..moveTo(start.$1 * s.width, start.$2 * s.height);
@@ -104,6 +107,7 @@ const _waves = [
     [(0.0, 0.0), (0.4, 0.06), (0.7, 0.2), (0.84, 0.4), (0.88, 0.0), (1.0, 0.0)],
     [],
     0.15,
+    bodyAlpha: 0.45,
   ),
   _Wave(
     (-0.02, 0.488),
@@ -182,8 +186,8 @@ void _paintWave(Canvas c, Size s, _Wave w, int index) {
     body,
     Paint()
       ..shader = ui.Gradient.linear(Offset(0, top), Offset(0, s.height), [
-        NightWavePalette.bodyDeep,
-        const Color(0xFF020818), // darker low down, as in the reference
+        NightWavePalette.bodyDeep.withValues(alpha: w.bodyAlpha),
+        const Color(0xFF020818).withValues(alpha: w.bodyAlpha), // darker low down, as in the reference
       ]),
   );
   c.save();
