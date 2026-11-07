@@ -17,6 +17,7 @@ import 'ui/backdrop.dart';
 import 'ui/buttons.dart';
 import 'ui/dialog.dart';
 import 'ui/tokens.dart';
+import 'ui/wallpaper_tone.dart';
 
 const shippedThemes = ['ruska', 'dusk-peaks'];
 
@@ -45,6 +46,14 @@ Future<SetupEnvironment> loadEnvironment() async {
   } catch (_) {
     // A build without the launcher: everything up to Model check still works.
   }
+  final dims = <String, double>{};
+  for (final t in themes) {
+    try {
+      dims[t.manifest.id] = WallpaperTone.dimFor(await measureLuminance(t.files['wallpaper.jpg']!));
+    } catch (_) {
+      dims[t.manifest.id] = WallpaperTone.maxDim;
+    }
+  }
   final support = await getApplicationSupportDirectory();
   return SetupEnvironment(
     supportFolder: support,
@@ -52,6 +61,7 @@ Future<SetupEnvironment> loadEnvironment() async {
     launcher: launcher,
     launcherApk: apk,
     themes: themes,
+    wallpaperDims: dims,
   );
 }
 
@@ -107,24 +117,29 @@ class _HomeState extends State<_Home> {
 
   Future<void> _exportLog() async {
     try {
-      final folder = await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
-      final f = await c.exportLog(folder);
+      final downloads = await getDownloadsDirectory();
+      final folder = downloads ?? await getApplicationDocumentsDirectory();
+      await c.exportLog(folder);
       if (!mounted) return;
       await showGlassDialog<void>(
         context,
         builder: (context) => GlassDialog(
           title: 'Log saved',
-          body: Text('It is in ${f.path}. It has no addresses, names or keys in it, so it is safe to share.'),
+          body: Text(
+            'It is in your ${downloads != null ? 'Downloads' : 'Documents'} folder, named with today\'s date. '
+            'It has no addresses, names or keys in it, so it is safe to share.',
+          ),
           actions: [AppButton(label: 'Close', autofocus: true, onPressed: () => Navigator.of(context).pop())],
         ),
       );
     } on FileSystemException catch (e) {
+      c.log.add('log export failed: ${e.message} ${e.path ?? ''}');
       if (!mounted) return;
       await showGlassDialog<void>(
         context,
         builder: (context) => GlassDialog(
           title: 'The log could not be saved',
-          body: Text(e.message),
+          body: const Text('Check there is some free space on this computer, then try again.'),
           actions: [AppButton(label: 'Close', onPressed: () => Navigator.of(context).pop())],
         ),
       );
@@ -143,6 +158,7 @@ class _HomeState extends State<_Home> {
       listenable: c,
       builder: (context, _) => WallpaperBackdrop(
         image: wallpaperOf(c.selectedTheme),
+        dim: widget.env.wallpaperDims[c.selectedTheme.manifest.id] ?? WallpaperTone.maxDim,
         child: SafeArea(
           child: SetupFlow(c: c, wallpaperOf: wallpaperOf, onExportLog: _exportLog, onFinish: _finish),
         ),

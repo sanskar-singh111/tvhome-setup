@@ -1,5 +1,7 @@
 // The setup screen: one centred glass card per step over the wallpaper, and the dotted path on the left climbing as
 // steps finish. A new card fades in and settles up 12 px (260 ms); the old one only fades out, faster (170 ms).
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart';
 
 import '../core/theme_pack.dart';
@@ -45,29 +47,38 @@ class SetupFlow extends StatelessWidget {
         final current = c.step == SetupStep.installing && c.installFinished ? c.step.index + 1 : c.step.index;
         return LayoutBuilder(
           builder: (context, box) {
-            final wide = box.maxWidth >= 1000;
+            final w = box.maxWidth, h = box.maxHeight;
+            // The card is centred in the window. The path lives in the space to its left, a fixed gap away, and
+            // grows and shrinks with the window.
+            final k = math.min(w / 1440, h / 900).clamp(0.8, 1.2);
+            final cardW = math.min(Sizes.stepCard, w - 2 * Space.l);
+            final gap = 40 * k;
+            final room = (w - cardW) / 2 - gap - Space.l;
+            final pathW = math.min(240 * k, room);
+            final pathH = (h * 0.62).clamp(320.0, 640.0);
+            final labels = pathW >= 150 * k;
             return Stack(
               children: [
-                Positioned(
-                  left: wide ? Space.xxxl : Space.l,
-                  top: box.maxHeight * 0.14,
-                  bottom: box.maxHeight * 0.14,
-                  width: wide ? 200 : 60,
-                  child: Semantics(
-                    label: 'Step ${c.step.index + 1} of ${SetupStep.values.length}, ${c.step.label}',
-                    child: DottedPath(
-                      steps: [for (final s in SetupStep.values) s.label],
-                      current: current.clamp(0, SetupStep.values.length - 1),
-                      showLabels: wide,
+                if (pathW >= 44)
+                  Positioned(
+                    left: (w - cardW) / 2 - gap - pathW,
+                    top: (h - pathH) / 2,
+                    width: pathW,
+                    height: pathH,
+                    child: Semantics(
+                      label: 'Step ${c.step.index + 1} of ${SetupStep.values.length}, ${c.step.label}',
+                      child: DottedPath(
+                        steps: [for (final s in SetupStep.values) s.label],
+                        current: current.clamp(0, SetupStep.values.length - 1),
+                        showLabels: labels,
+                        scale: k,
+                      ),
                     ),
                   ),
-                ),
                 Positioned.fill(
-                  left: wide ? 260 : 90,
-                  right: wide ? 120 : Space.l,
                   child: Center(
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(vertical: Space.xxxl),
+                      padding: const EdgeInsets.symmetric(vertical: Space.xxxl, horizontal: Space.l),
                       child: _StepSwitcher(stepKey: c.step, child: card),
                     ),
                   ),

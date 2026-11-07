@@ -78,11 +78,7 @@ class ModelCheckStep extends StatelessWidget {
           ),
           if (c.env.launcherApk == null) ...[
             const SizedBox(height: Space.m),
-            const MarkLine(
-              mark: Mark.problem(),
-              title: 'This build has no launcher to install',
-              detail: 'Run tool/fetch_launcher.sh and build again.',
-            ),
+            const MarkLine(mark: Mark.info(), title: 'This test version can\'t install the home screen yet.'),
           ],
         ],
       ],

@@ -42,6 +42,7 @@ class SetupEnvironment {
     required this.launcher,
     required this.launcherApk,
     required this.themes,
+    this.wallpaperDims = const {},
     this.appVersion = '0.1.0',
   });
   final Directory supportFolder;
@@ -53,11 +54,18 @@ class SetupEnvironment {
   /// Null when the launcher APK isn't bundled with this build.
   final Uint8List? launcherApk;
   final List<ThemePack> themes;
+
+  /// Theme id to how much its wallpaper is dimmed (0 to 0.22), measured at start-up.
+  final Map<String, double> wallpaperDims;
+
+  /// The theme a first launch shows.
+  static const defaultThemeId = 'ruska';
+  ThemePack get defaultTheme => themes.firstWhere((t) => t.manifest.id == defaultThemeId, orElse: () => themes.first);
   final String appVersion;
 }
 
 class SetupController extends ChangeNotifier {
-  SetupController(this.env) : selectedTheme = env.themes.first;
+  SetupController(this.env) : selectedTheme = env.defaultTheme;
 
   final SetupEnvironment env;
   final log = SetupLog();
@@ -240,6 +248,7 @@ class SetupController extends ChangeNotifier {
     try {
       final info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
       profile = DeviceProfile(info, env.launcher);
+      if (env.launcherApk == null) log.add('model: this build has no launcher APK (assets/launcher/launcher.apk)');
       log.add(
         'model: ${info.manufacturer} ${info.model}, Android ${info.android} (sdk ${info.sdk}), '
         'firmware ${info.firmwareLine}, home ${info.homeComponent}, launcher ${info.installedLauncherVersion}',
@@ -324,7 +333,7 @@ class SetupController extends ChangeNotifier {
         progress[c.id] = TaskStatus.done;
       } catch (e) {
         progress[c.id] = TaskStatus.failed;
-        failure = e is StepFailed ? e.message : 'Something went wrong: $e';
+        failure = e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
         log.add('step ${c.id} failed: $e');
         _changed();
         return;
@@ -356,7 +365,7 @@ class SetupController extends ChangeNotifier {
       return null;
     } catch (e) {
       log.add('undo failed: $e');
-      return e is StepFailed ? e.message : 'Something went wrong: $e';
+      return e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
     } finally {
       undoing = false;
       _changed();

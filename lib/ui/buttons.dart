@@ -142,7 +142,11 @@ class _AppButtonState extends State<AppButton> {
       scale: _down && Motion.moves(context) ? Motion.pressScale : 1,
       duration: Motion.press,
       curve: Motion.curve,
-      child: AnimatedOpacity(opacity: _enabled ? 1 : 0.4, duration: Motion.fade(context, Motion.quick), child: body),
+      child: AnimatedOpacity(
+        opacity: _enabled ? 1 : Palette.disabledOpacity,
+        duration: Motion.fade(context, Motion.quick),
+        child: body,
+      ),
     );
 
     if (widget.expand) body = SizedBox(width: double.infinity, child: body);

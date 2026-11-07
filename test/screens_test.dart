@@ -21,6 +21,12 @@ import 'package:tvsetup/setup/setup_controller.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/undo_dialog.dart';
 import 'package:tvsetup/ui/a11y.dart';
+import 'package:tvsetup/ui/backdrop.dart';
+import 'package:tvsetup/ui/buttons.dart';
+import 'package:tvsetup/ui/glass.dart';
+import 'package:tvsetup/ui/icons.dart';
+import 'package:tvsetup/ui/tokens.dart';
+import 'package:tvsetup/ui/wallpaper_tone.dart';
 
 import 'core_test.dart' show deviceDump;
 
@@ -69,19 +75,23 @@ void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     await loadFonts();
+    final themes = [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)];
     env = SetupEnvironment(
       supportFolder: Directory.systemTemp.createTempSync('tvsetup-shots'),
       secrets: MemorySecretStore(),
       launcher: launcher,
       launcherApk: Uint8List(1),
-      themes: [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)],
+      themes: themes,
+      wallpaperDims: {
+        for (final t in themes) t.manifest.id: WallpaperTone.dimFor(await measureLuminance(t.files['wallpaper.jpg']!)),
+      },
     );
   });
 
   DemoController controllerAt(SetupStep step, {int theme = 0, bool launcherWasThere = false}) {
     final c = DemoController(env, launcherWasThere: launcherWasThere)
       ..step = step
-      ..selectedTheme = env.themes[theme];
+      ..selectedTheme = theme == 0 ? env.defaultTheme : env.themes[theme];
     c.found.addAll(const [
       FoundTv(host: '192.168.1.42', port: 5555, name: 'Android TV', by: FoundBy.networkDebugging),
       FoundTv(host: '192.168.1.57', port: 0, name: 'Living Room TV', by: FoundBy.remoteService),
@@ -108,8 +118,14 @@ void main() {
     return c;
   }
 
-  Future<void> shoot(WidgetTester tester, SetupController c, String name, {A11yPrefs a11y = const A11yPrefs()}) async {
-    tester.view.physicalSize = const Size(1440, 900);
+  Future<void> shoot(
+    WidgetTester tester,
+    SetupController c,
+    String name, {
+    A11yPrefs a11y = const A11yPrefs(),
+    Size size = const Size(1440, 900),
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(TvSetupApp(env: env, controller: c, a11y: a11y));
@@ -128,6 +144,65 @@ void main() {
   testWidgets('1 find tv', (t) async => shoot(t, controllerAt(SetupStep.findTv), '1-find-tv'));
   testWidgets('2 allow', (t) async => shoot(t, controllerAt(SetupStep.allow), '2-allow-on-tv'));
   testWidgets('3 model', (t) async => shoot(t, controllerAt(SetupStep.modelCheck), '3-model-check'));
+  testWidgets('3c model on Dusk Peaks', (t) async {
+    await shoot(t, controllerAt(SetupStep.modelCheck, theme: 1), '3c-model-check-dusk-peaks');
+  });
+  testWidgets('9 buttons, enabled and disabled', (t) async {
+    t.view.physicalSize = const Size(1440, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    Widget row(String title, bool on) => Padding(
+      padding: const EdgeInsets.only(bottom: Space.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Type.label),
+          const SizedBox(height: Space.m),
+          Row(
+            children: [
+              AppButton(label: 'Continue', icon: AppIcons.arrowRight, onPressed: on ? () {} : null),
+              const SizedBox(width: Space.m),
+              AppButton.secondary(label: 'Check again', onPressed: on ? () {} : null),
+              const SizedBox(width: Space.m),
+              AppButton.danger(label: 'Undo everything', onPressed: on ? () {} : null),
+            ],
+          ),
+        ],
+      ),
+    );
+    final theme = env.defaultTheme;
+    await t.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: A11y(
+          prefs: const A11yPrefs(),
+          child: WallpaperBackdrop(
+            image: wallpaperOf(theme),
+            dim: env.wallpaperDims[theme.manifest.id]!,
+            child: Center(
+              child: SizedBox(
+                width: 560,
+                child: Glass(
+                  padding: const EdgeInsets.fromLTRB(32, 32, 32, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [row('Enabled', true), row('Disabled: the same buttons at 40% opacity', false)],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.runAsync(() => precacheImage(wallpaperOf(theme), t.element(find.byType(Glass))));
+    await t.pump(const Duration(milliseconds: 500));
+    await expectLater(find.byType(Directionality).first, matchesGoldenFile('goldens/9-buttons-disabled.png'));
+  });
+  testWidgets('3d model at the smallest window', (t) async {
+    await shoot(t, controllerAt(SetupStep.modelCheck), '3d-model-check-960x640', size: const Size(960, 640));
+  });
   testWidgets('3b playing', (t) async {
     final c = controllerAt(SetupStep.modelCheck);
     c.playback = Playback.parse(

@@ -1,4 +1,5 @@
-// The window's background: the current theme's wallpaper, filling the window, under black at 22%. A new wallpaper
+// The window's background: the current theme's wallpaper, filling the window, under black at 0 to 22% depending on how
+// bright it is (WallpaperTone). A new wallpaper
 // fades in over the old one (opacity only, 420 ms); the old one stays fully opaque underneath until the new one is
 // in, so the picture never dips darker halfway.
 import 'package:flutter/widgets.dart';
@@ -7,8 +8,11 @@ import 'motion.dart';
 import 'tokens.dart';
 
 class WallpaperBackdrop extends StatefulWidget {
-  const WallpaperBackdrop({super.key, required this.image, required this.child});
+  const WallpaperBackdrop({super.key, required this.image, required this.dim, required this.child});
   final ImageProvider image;
+
+  /// How much black over the picture, 0 to 0.22. Changes with the same 420 ms fade as the picture.
+  final double dim;
   final Widget child;
 
   @override
@@ -66,7 +70,12 @@ class _WallpaperBackdropState extends State<WallpaperBackdrop> with SingleTicker
           opacity: CurvedAnimation(parent: _fade, curve: Motion.curve),
           child: _picture(_current),
         ),
-        const ColoredBox(color: Palette.wallpaperDim),
+        AnimatedOpacity(
+          opacity: widget.dim,
+          duration: Motion.fade(context, Motion.themeCrossfade),
+          curve: Motion.curve,
+          child: const ColoredBox(color: Palette.wallpaperDim),
+        ),
         widget.child,
       ],
     );

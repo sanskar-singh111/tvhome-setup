@@ -19,11 +19,14 @@ import 'setup_log.dart';
 import 'theme_pack.dart';
 import 'tv_shell.dart';
 
+/// A step that stopped. [message] is shown to the person: plain words, never file names, packages or commands.
+/// [detail] carries those, and goes only into the log they can export.
 class StepFailed implements Exception {
-  StepFailed(this.message);
+  StepFailed(this.message, {this.detail});
   final String message;
+  final String? detail;
   @override
-  String toString() => message;
+  String toString() => detail == null ? message : '$message [$detail]';
 }
 
 /// Anything from the TV that ends up inside a command must look like a package name or a component, nothing more.
@@ -316,7 +319,11 @@ class Installer {
     var bytes = 0;
     for (final n in names) {
       final data = await tv.pull('$keep/$n');
-      if (md5.convert(data).toString() != files[n]) throw StepFailed('The theme file $n changed while it was saved.');
+      if (md5.convert(data).toString() != files[n])
+        throw StepFailed(
+          'The launcher\'s theme changed while it was being saved. Try again.',
+          detail: '$n changed during the snapshot',
+        );
       File('${_localTheme.path}/$n')
         ..createSync(recursive: true)
         ..writeAsBytesSync(data);
@@ -355,7 +362,11 @@ class Installer {
     for (final n in write) {
       if (kept[n] == saved[n]) continue;
       final local = File('${_localTheme.path}/$n');
-      if (!local.existsSync()) throw StepFailed('The saved copy of $n is missing on this computer and on the TV.');
+      if (!local.existsSync())
+        throw StepFailed(
+          'Part of the saved theme is missing, so it can\'t be put back.',
+          detail: '$n missing locally and on the TV',
+        );
       await tv.push(local.readAsBytesSync(), '$keep/$n');
     }
 
@@ -407,8 +418,10 @@ class Installer {
         if (themeOwned(n) && !saved.containsKey(n)) n,
     ];
     if (wrong.isNotEmpty || left.isNotEmpty) {
-      log.add('undo theme: wrong $wrong, left $left');
-      throw StepFailed('The theme was put back, but ${wrong.length + left.length} files don\'t match what was saved.');
+      throw StepFailed(
+        'The theme was put back, but part of it doesn\'t match what was saved.',
+        detail: 'checksum differs: $wrong; left over: $left',
+      );
     }
     // And the launcher can open them: a few read back through its provider, which opens files as the launcher.
     final names = saved.keys.toList();
@@ -418,7 +431,11 @@ class Installer {
       if (names.isNotEmpty) names.last,
     }) {
       final got = (await tv.run('content read --uri $uri/$n 2>/dev/null | md5sum')).trim();
-      if (!got.startsWith(saved[n]!)) throw StepFailed('The theme was put back, but the launcher can\'t open $n.');
+      if (!got.startsWith(saved[n]!))
+        throw StepFailed(
+          'The theme was put back, but the launcher can\'t open it.',
+          detail: 'provider read of $n gave $got',
+        );
     }
     await tv.run(restartCommand(launcher.package), timeout: const Duration(seconds: 40));
     log.add('undo theme: ${saved.length} files match the saved checksums, and the launcher can open them');
@@ -492,7 +509,10 @@ class Installer {
       log.add('home after switching off $stock: $now');
       if (!now.startsWith('${launcher.package}/')) {
         await _giveHomeBack(stock);
-        throw StepFailed('Home moved to $now instead of the launcher, so $stock was turned back on.');
+        throw StepFailed(
+          'Another app took over Home, so the TV\'s own Home screen was turned back on.',
+          detail: 'home resolved to $now after disabling $stock',
+        );
       }
     }
   }
@@ -527,7 +547,12 @@ class Installer {
       front = Playback.parseFront(await tv.run("dumpsys window displays | grep -E 'mCurrentFocus|mFocusedApp'"));
     }
     log.add('home check: expected $expect, front is $front');
-    if (front != expect) throw StepFailed('Pressing Home opened ${front ?? 'something the TV did not name'}.');
+    if (front != expect) {
+      throw StepFailed(
+        'Pressing Home didn\'t open the expected Home screen.',
+        detail: 'expected $expect, front $front',
+      );
+    }
   }
 
   // ---- theme, sent as a delta ----
@@ -607,7 +632,7 @@ class Installer {
 
   Future<void> applyTheme(ThemePack t) async {
     final problems = t.check();
-    if (problems.isNotEmpty) throw StepFailed('This theme can\'t be used: ${problems.first}');
+    if (problems.isNotEmpty) throw StepFailed('This theme can\'t be used.', detail: problems.join(' '));
     final remote = await remoteSums();
     final p = themePlan(t, remote);
     log.add(
@@ -631,7 +656,9 @@ class Installer {
         for (final n in p.send)
           if (after[n] != t.sums[n]) n,
       ];
-      if (wrong.isNotEmpty) throw StepFailed('These theme files did not arrive intact: ${wrong.join(', ')}.');
+      if (wrong.isNotEmpty) {
+        throw StepFailed('Part of the theme didn\'t arrive intact. Try again.', detail: 'checksum differs: $wrong');
+      }
     }
     await tv.run(restartCommand(launcher.package), timeout: const Duration(seconds: 40));
   }

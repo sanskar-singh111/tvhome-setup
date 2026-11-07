@@ -1,5 +1,6 @@
 // The setup path: a dotted line that climbs from the first step at the bottom to the last at the top. Dots up to the
 // current step turn white as steps finish; that change is an opacity fade, so the path follows the motion rules.
+// The current step stands out (bigger dot, soft glow, bold label); finished steps are slightly dimmed.
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -9,12 +10,18 @@ import 'motion.dart';
 import 'tokens.dart';
 
 class DottedPath extends StatefulWidget {
-  const DottedPath({super.key, required this.steps, required this.current, this.showLabels = true});
+  const DottedPath({super.key, required this.steps, required this.current, this.showLabels = true, this.scale = 1});
 
   /// Step names, first step first. The first is drawn at the bottom.
   final List<String> steps;
   final int current;
   final bool showLabels;
+
+  /// Sizes follow the window: 1 at 1440 x 900.
+  final double scale;
+
+  /// How strong finished steps are, against 1 for the current one and the ones still to come.
+  static const finishedOpacity = 0.7;
 
   @override
   State<DottedPath> createState() => _DottedPathState();
@@ -47,23 +54,33 @@ class _DottedPathState extends State<DottedPath> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, box) {
-        final geo = _PathGeometry(Size(box.maxWidth, box.maxHeight), widget.steps.length);
+        final k = widget.scale;
+        final geo = _PathGeometry(Size(box.maxWidth, box.maxHeight), widget.steps.length, k);
         return AnimatedBuilder(
           animation: _c,
           builder: (context, _) => Stack(
             clipBehavior: Clip.none,
             children: [
-              Positioned.fill(child: CustomPaint(painter: _PathPainter(geo, _c.value, widget.current))),
+              Positioned.fill(child: CustomPaint(painter: _PathPainter(geo, _c.value, widget.current, k))),
               if (widget.showLabels)
                 for (var i = 0; i < widget.steps.length; i++)
                   Positioned(
-                    left: geo.nodes[i].dx + 22,
-                    top: geo.nodes[i].dy - 11,
+                    left: geo.nodes[i].dx + (i == widget.current ? 24 : 18) * k,
+                    top: geo.nodes[i].dy - (i == widget.current ? 12 : 10) * k,
                     child: ExcludeSemantics(
-                      child: Text(
-                        widget.steps[i],
-                        style: (i == widget.current ? Type.label : Type.bodySmall).copyWith(
-                          shadows: const [Shadow(color: Color(0x99000000), blurRadius: 8)],
+                      child: Opacity(
+                        opacity: i < widget.current ? DottedPath.finishedOpacity : 1,
+                        child: Text(
+                          widget.steps[i],
+                          style:
+                              (i == widget.current
+                                      ? Type.label.copyWith(
+                                          fontSize: 17 * k,
+                                          fontWeight: FontWeight.w700,
+                                          fontVariations: const [FontVariation.weight(700)],
+                                        )
+                                      : Type.bodySmall.copyWith(fontSize: 14 * k))
+                                  .copyWith(shadows: const [Shadow(color: Color(0x99000000), blurRadius: 8)]),
                         ),
                       ),
                     ),
@@ -77,9 +94,9 @@ class _DottedPathState extends State<DottedPath> with SingleTickerProviderStateM
 }
 
 class _PathGeometry {
-  _PathGeometry(Size size, int count) {
-    // A gentle S from bottom left to top left, inside a 40 px margin.
-    final x = 28.0, top = 36.0, bottom = size.height - 36.0, swing = math.min(26.0, size.width * 0.12);
+  _PathGeometry(Size size, int count, double k) {
+    // A gentle S from bottom left to top left, leaving room for the current step's glow.
+    final x = 20 * k, top = 16 * k, bottom = size.height - 16 * k, swing = math.min(22 * k, size.width * 0.12);
     path = Path()
       ..moveTo(x, bottom)
       ..cubicTo(
@@ -103,40 +120,57 @@ class _PathGeometry {
 }
 
 class _PathPainter extends CustomPainter {
-  _PathPainter(this.geo, this.progress, this.current);
+  _PathPainter(this.geo, this.progress, this.current, this.k);
   final _PathGeometry geo;
   final double progress;
   final int current;
+  final double k;
 
-  static const gap = 9.0;
+  static const _done = Color(0xB3FFFFFF); // white at DottedPath.finishedOpacity
 
   @override
   void paint(Canvas canvas, Size size) {
     final steps = geo.nodes.length;
     final reached = geo.metric.length * progress / math.max(1, steps - 1);
     final dot = Paint();
+    final gap = 9 * k;
     for (var d = 0.0; d <= geo.metric.length; d += gap) {
       final p = geo.metric.getTangentForOffset(d)!.position;
-      // A dot fades from "to come" to white over the last 40 px before the reached point.
-      final t = ((reached - d) / 40 + 1).clamp(0.0, 1.0);
-      dot.color = Color.lerp(Palette.pathTodo, Palette.white, t)!;
-      canvas.drawCircle(p, 1.6, dot);
+      // A dot fades from "to come" to "done" over the last 40 px before the reached point.
+      final t = ((reached - d) / (40 * k) + 1).clamp(0.0, 1.0);
+      dot.color = Color.lerp(Palette.pathTodo, _done, t)!;
+      canvas.drawCircle(p, 1.6 * k, dot);
     }
     for (var i = 0; i < steps; i++) {
       final c = geo.nodes[i];
       if (i < current) {
-        canvas.drawCircle(c, 6, Paint()..color = Palette.white);
+        canvas.drawCircle(c, 5 * k, Paint()..color = _done);
       } else if (i == current) {
-        canvas.drawCircle(c, 10, Paint()..color = const Color(0x33FFFFFF));
-        canvas.drawCircle(c, 6, Paint()..color = Palette.white);
-      } else {
-        canvas.drawCircle(c, 5, Paint()..color = const Color(0x40000000));
+        // A soft glow, a faint ring, then the dot itself.
         canvas.drawCircle(
           c,
-          5,
+          15 * k,
+          Paint()
+            ..color = const Color(0x59FFFFFF)
+            ..maskFilter = MaskFilter.blur(BlurStyle.normal, 9 * k),
+        );
+        canvas.drawCircle(
+          c,
+          13 * k,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.2
+            ..strokeWidth = 1.5 * k
+            ..color = const Color(0x66FFFFFF),
+        );
+        canvas.drawCircle(c, 8.5 * k, Paint()..color = Palette.white);
+      } else {
+        canvas.drawCircle(c, 5 * k, Paint()..color = const Color(0x40000000));
+        canvas.drawCircle(
+          c,
+          5 * k,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.2 * k
             ..color = Palette.pathTodo,
         );
       }
@@ -144,5 +178,6 @@ class _PathPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PathPainter old) => old.progress != progress || old.current != current || old.geo != geo;
+  bool shouldRepaint(_PathPainter old) =>
+      old.progress != progress || old.current != current || old.geo != geo || old.k != k;
 }

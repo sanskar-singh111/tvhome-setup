@@ -8,8 +8,8 @@ abstract final class Palette {
   /// Text on the solid white primary button.
   static const ink = Color(0xFF0E121B);
 
-  /// Laid over the wallpaper everywhere: black at 22%.
-  static const wallpaperDim = Color(0x38000000);
+  /// Laid over a bright wallpaper, at 0 to 22% (WallpaperTone decides how much).
+  static const wallpaperDim = Color(0xFF000000);
 
   /// Glass fill, rgba(16, 20, 30, a) with a between 0.38 and 0.46.
   static const glassTint = Color(0xFF10141E);
@@ -33,6 +33,9 @@ abstract final class Palette {
   /// Secondary button outline, white at 38%.
   static const outline = Color(0x61FFFFFF);
   static const outlineHover = Color(0x99FFFFFF);
+
+  /// A disabled control is its normal self at this opacity: never a grey fill of its own.
+  static const disabledOpacity = 0.4;
 
   /// Undo everything's confirm button.
   static const danger = Color(0xFFB3261E);
