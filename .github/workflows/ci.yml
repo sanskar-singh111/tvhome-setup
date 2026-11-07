@@ -1,6 +1,6 @@
-# Analyzer and tests on Linux, then unsigned macOS and Windows builds. Runs on pushes to main and by hand only.
-# The repository is private, so minutes count: the cheap Linux checks run first and the builds only start if they
-# pass, a newer push cancels the run before it, and the Flutter SDK and pub packages are cached.
+# Analyzer and tests on Linux for every push to main; unsigned macOS and Windows builds only when run by hand
+# (Actions > CI > Run workflow). The repository is private, so minutes count: the builds only start after the Linux
+# checks pass, a newer run cancels the one before it, and the Flutter SDK and pub packages are cached.
 name: CI
 
 on:
@@ -43,6 +43,7 @@ jobs:
   macos:
     name: macOS app
     needs: check
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -88,6 +89,7 @@ jobs:
   windows:
     name: Windows app
     needs: check
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

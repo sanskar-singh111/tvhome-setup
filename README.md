@@ -55,7 +55,8 @@ dart run tool/emulator_run.dart 127.0.0.1 5561 work/emu-keys [--pem <adb key the
 
 ## Cloud builds
 
-`.github/workflows/ci.yml` runs on pushes to `main` and by hand: format, analyzer and tests on Linux, then an unsigned
+`.github/workflows/ci.yml` runs format, analyzer and tests on Linux for every push to `main`. Run by hand (Actions > CI >
+Run workflow), it also builds an unsigned
 macOS app (ad hoc signed, as Flutter's template does) and a Windows app, each kept as a build artifact for 14 days. The
 macOS job also renders every screen and runs the real Keychain test; the Windows job runs the real Credential Manager
 test. The launcher APK is downloaded only when the `LAUNCHER_APK_URL` and `LAUNCHER_APK_SHA256` repository variables
