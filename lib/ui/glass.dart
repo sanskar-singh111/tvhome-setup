@@ -1,4 +1,4 @@
-// Glass: the wallpaper blurred (20) and saturated (1.8) behind a dark tint, a 1 px edge and a 1 px highlight along the
+// Glass: the wallpaper blurred (20) and saturated (1.8) behind a dark tint (a lighter one over dark wallpapers), a 1 px edge and a 1 px highlight along the
 // inside of the top edge. Solid #1B2130 when the OS asks for reduced transparency.
 //
 // Glass never sits on glass. A Glass inside another Glass is a mistake caught in debug builds; inside a panel use
@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 
 import 'a11y.dart';
 import 'tokens.dart';
+import 'wallpaper_tone.dart';
 
 /// Saturation as a colour matrix, using Rec. 709 luminance, the same weights CSS's saturate() uses.
 List<double> saturationMatrix(double s) {
@@ -54,7 +55,11 @@ class Glass extends StatelessWidget {
     final shape = BorderRadius.circular(radius);
     final body = DecoratedBox(
       decoration: BoxDecoration(
-        color: solid ? Palette.glassSolid : Palette.glass(opacity),
+        color: solid
+            ? Palette.glassSolid
+            : WallpaperToneScope.darkOf(context)
+            ? Palette.glassOnDark
+            : Palette.glass(opacity),
         borderRadius: shape,
         border: Border.all(color: Palette.glassBorder, width: 1),
       ),

@@ -42,7 +42,7 @@ class SetupEnvironment {
     required this.launcher,
     required this.launcherApk,
     required this.themes,
-    this.wallpaperDims = const {},
+    this.wallpaperLuminance = const {},
     this.appVersion = '0.1.0',
   });
   final Directory supportFolder;
@@ -55,11 +55,12 @@ class SetupEnvironment {
   final Uint8List? launcherApk;
   final List<ThemePack> themes;
 
-  /// Theme id to how much its wallpaper is dimmed (0 to 0.22), measured at start-up.
-  final Map<String, double> wallpaperDims;
+  /// Theme id to its wallpaper's average brightness (0 to 1), measured at start-up. The dim and the glass tint
+  /// follow from it (WallpaperTone).
+  final Map<String, double> wallpaperLuminance;
 
   /// The theme a first launch shows.
-  static const defaultThemeId = 'ruska';
+  static const defaultThemeId = 'dusk-peaks';
   ThemePack get defaultTheme => themes.firstWhere((t) => t.manifest.id == defaultThemeId, orElse: () => themes.first);
   final String appVersion;
 }

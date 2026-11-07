@@ -3,6 +3,8 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/widgets.dart';
+
 /// Average brightness, 0 (black) to 1 (white): Rec. 709 luma of the sRGB values, from a 48 px wide decode.
 Future<double> measureLuminance(Uint8List bytes) async {
   final codec = await ui.instantiateImageCodec(bytes, targetWidth: 48);
@@ -27,6 +29,21 @@ abstract final class WallpaperTone {
   static const brightFrom = 0.60;
   static const maxDim = 0.22;
 
+  /// Dark enough for no dim, and for the lighter glass tint that keeps panel edges visible.
+  static bool isDark(double luminance) => luminance <= darkUpTo;
+
   /// 0 for dark wallpapers, rising evenly to 0.22 for bright ones.
   static double dimFor(double luminance) => ((luminance - darkUpTo) / (brightFrom - darkUpTo)).clamp(0.0, 1.0) * maxDim;
+}
+
+/// Tells everything under it whether the wallpaper behind the window is dark, so Glass can pick its tint.
+class WallpaperToneScope extends InheritedWidget {
+  const WallpaperToneScope({super.key, required this.dark, required super.child});
+  final bool dark;
+
+  static bool darkOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<WallpaperToneScope>()?.dark ?? false;
+
+  @override
+  bool updateShouldNotify(WallpaperToneScope oldWidget) => dark != oldWidget.dark;
 }

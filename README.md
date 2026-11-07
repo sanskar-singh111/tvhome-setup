@@ -65,7 +65,8 @@ are set.
 ## Credits and licences
 
 - Launcher and shipped themes: [CleanYourTV](https://github.com/Gathin23/cleanyourtv), MIT, Copyright (c) 2026 Gathin.
-  The Ruska wallpaper was drawn in code by Riku Pirttinokka, Dusk Peaks by Manas Arora.
+  The Ruska wallpaper was drawn in code by Riku Pirttinokka; Dusk Peaks' shapes by Manas Arora, recoloured here
+  (`tool/wallpapers/`).
 - ADB client: flutter_adb by Pepe Tiebosch, BSD-3-Clause, modified.
 - Font: Inter, SIL Open Font License 1.1.
 

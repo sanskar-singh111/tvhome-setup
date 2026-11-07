@@ -29,6 +29,7 @@ import 'package:tvsetup/ui/tokens.dart';
 import 'package:tvsetup/ui/wallpaper_tone.dart';
 
 import 'core_test.dart' show deviceDump;
+import 'support/fonts.dart';
 
 class DemoController extends SetupController {
   DemoController(super.env, {this.launcherWasThere = false});
@@ -54,20 +55,6 @@ class DemoController extends SetupController {
         );
 }
 
-Future<void> loadFonts() async {
-  final inter = FontLoader('Inter')..addFont(rootBundle.load('assets/fonts/Inter.ttf'));
-  final flutterRoot = Platform.environment['FLUTTER_ROOT'] ?? '/opt/homebrew/share/flutter';
-  final icons = FontLoader('MaterialIcons')
-    ..addFont(
-      Future.value(
-        ByteData.sublistView(
-          File('$flutterRoot/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf').readAsBytesSync(),
-        ),
-      ),
-    );
-  await Future.wait([inter.load(), icons.load()]);
-}
-
 void main() {
   late SetupEnvironment env;
   const launcher = LauncherInfo(package: 'com.gathin.tvhome', versionName: '2.6', minSdk: 26);
@@ -82,9 +69,7 @@ void main() {
       launcher: launcher,
       launcherApk: Uint8List(1),
       themes: themes,
-      wallpaperDims: {
-        for (final t in themes) t.manifest.id: WallpaperTone.dimFor(await measureLuminance(t.files['wallpaper.jpg']!)),
-      },
+      wallpaperLuminance: {for (final t in themes) t.manifest.id: await measureLuminance(t.files['wallpaper.jpg']!)},
     );
   });
 
@@ -144,8 +129,8 @@ void main() {
   testWidgets('1 find tv', (t) async => shoot(t, controllerAt(SetupStep.findTv), '1-find-tv'));
   testWidgets('2 allow', (t) async => shoot(t, controllerAt(SetupStep.allow), '2-allow-on-tv'));
   testWidgets('3 model', (t) async => shoot(t, controllerAt(SetupStep.modelCheck), '3-model-check'));
-  testWidgets('3c model on Dusk Peaks', (t) async {
-    await shoot(t, controllerAt(SetupStep.modelCheck, theme: 1), '3c-model-check-dusk-peaks');
+  testWidgets('3c model on Ruska', (t) async {
+    await shoot(t, controllerAt(SetupStep.modelCheck, theme: 1), '3c-model-check-ruska');
   });
   testWidgets('9 buttons, enabled and disabled', (t) async {
     t.view.physicalSize = const Size(1440, 900);
@@ -176,18 +161,21 @@ void main() {
         textDirection: TextDirection.ltr,
         child: A11y(
           prefs: const A11yPrefs(),
-          child: WallpaperBackdrop(
-            image: wallpaperOf(theme),
-            dim: env.wallpaperDims[theme.manifest.id]!,
-            child: Center(
-              child: SizedBox(
-                width: 560,
-                child: Glass(
-                  padding: const EdgeInsets.fromLTRB(32, 32, 32, 8),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [row('Enabled', true), row('Disabled: the same buttons at 40% opacity', false)],
+          child: WallpaperToneScope(
+            dark: WallpaperTone.isDark(env.wallpaperLuminance[theme.manifest.id]!),
+            child: WallpaperBackdrop(
+              image: wallpaperOf(theme),
+              dim: WallpaperTone.dimFor(env.wallpaperLuminance[theme.manifest.id]!),
+              child: Center(
+                child: SizedBox(
+                  width: 560,
+                  child: Glass(
+                    padding: const EdgeInsets.fromLTRB(32, 32, 32, 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [row('Enabled', true), row('Disabled: the same buttons at 40% opacity', false)],
+                    ),
                   ),
                 ),
               ),

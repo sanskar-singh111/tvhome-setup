@@ -17,6 +17,9 @@ abstract final class Palette {
   static const glassOpacity = 0.42;
   static const glassOpacityMax = 0.46;
 
+  /// Glass over a dark wallpaper: a lighter tint, rgba(40, 46, 60, 0.40), so the edge and the blur still show.
+  static const glassOnDark = Color(0x66282E3C);
+
   /// Used instead of glass when the OS asks for reduced transparency.
   static const glassSolid = Color(0xFF1B2130);
 

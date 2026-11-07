@@ -21,7 +21,19 @@ class DottedPath extends StatefulWidget {
   final double scale;
 
   /// How strong finished steps are, against 1 for the current one and the ones still to come.
-  static const finishedOpacity = 0.7;
+  static const finishedOpacity = 0.8;
+
+  /// A soft dark halo under every label, so it stays readable over bright parts of a wallpaper (test/contrast_test.dart
+  /// checks at least 4.5:1 on the shipped wallpapers).
+  static const labelShadows = [
+    Shadow(color: Color(0xE6000000), blurRadius: 16),
+    Shadow(color: Color(0xE6000000), blurRadius: 6),
+    Shadow(color: Color(0xD9000000), blurRadius: 2),
+  ];
+
+  /// Tests only: draw the labels' shadows but not their letters, to measure what the letters sit on.
+  @visibleForTesting
+  static bool debugHideLabelGlyphs = false;
 
   @override
   State<DottedPath> createState() => _DottedPathState();
@@ -75,12 +87,15 @@ class _DottedPathState extends State<DottedPath> with SingleTickerProviderStateM
                           style:
                               (i == widget.current
                                       ? Type.label.copyWith(
-                                          fontSize: 17 * k,
+                                          fontSize: math.max(15, 17 * k),
                                           fontWeight: FontWeight.w700,
                                           fontVariations: const [FontVariation.weight(700)],
                                         )
-                                      : Type.bodySmall.copyWith(fontSize: 14 * k))
-                                  .copyWith(shadows: const [Shadow(color: Color(0x99000000), blurRadius: 8)]),
+                                      : Type.bodySmall.copyWith(fontSize: math.max(13, 14 * k)))
+                                  .copyWith(
+                                    shadows: DottedPath.labelShadows,
+                                    color: DottedPath.debugHideLabelGlyphs ? const Color(0x00000000) : null,
+                                  ),
                         ),
                       ),
                     ),
@@ -126,7 +141,7 @@ class _PathPainter extends CustomPainter {
   final int current;
   final double k;
 
-  static const _done = Color(0xB3FFFFFF); // white at DottedPath.finishedOpacity
+  static const _done = Color(0xCCFFFFFF); // white at DottedPath.finishedOpacity
 
   @override
   void paint(Canvas canvas, Size size) {

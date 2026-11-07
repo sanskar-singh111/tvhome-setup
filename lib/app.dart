@@ -19,7 +19,7 @@ import 'ui/dialog.dart';
 import 'ui/tokens.dart';
 import 'ui/wallpaper_tone.dart';
 
-const shippedThemes = ['ruska', 'dusk-peaks'];
+const shippedThemes = ['dusk-peaks', 'ruska'];
 
 Future<ThemePack> loadShippedTheme(AssetBundle bundle, String id) async {
   final base = 'assets/themes/$id';
@@ -46,12 +46,12 @@ Future<SetupEnvironment> loadEnvironment() async {
   } catch (_) {
     // A build without the launcher: everything up to Model check still works.
   }
-  final dims = <String, double>{};
+  final luminance = <String, double>{};
   for (final t in themes) {
     try {
-      dims[t.manifest.id] = WallpaperTone.dimFor(await measureLuminance(t.files['wallpaper.jpg']!));
+      luminance[t.manifest.id] = await measureLuminance(t.files['wallpaper.jpg']!);
     } catch (_) {
-      dims[t.manifest.id] = WallpaperTone.maxDim;
+      luminance[t.manifest.id] = 0.5;
     }
   }
   final support = await getApplicationSupportDirectory();
@@ -61,17 +61,39 @@ Future<SetupEnvironment> loadEnvironment() async {
     launcher: launcher,
     launcherApk: apk,
     themes: themes,
-    wallpaperDims: dims,
+    wallpaperLuminance: luminance,
   );
 }
 
-class TvSetupApp extends StatelessWidget {
+class TvSetupApp extends StatefulWidget {
   const TvSetupApp({super.key, required this.env, this.a11y, this.controller});
   final SetupEnvironment env;
 
   /// Fixed accessibility choices, for screenshots and tests.
   final A11yPrefs? a11y;
   final SetupController? controller;
+
+  @override
+  State<TvSetupApp> createState() => _TvSetupAppState();
+}
+
+/// Owns the setup controller, so the whole app (dialogs included) can follow the shown wallpaper.
+class _TvSetupAppState extends State<TvSetupApp> {
+  late SetupController c = widget.controller ?? SetupController(widget.env);
+
+  double get _luminance => widget.env.wallpaperLuminance[c.selectedTheme.manifest.id] ?? 0.5;
+
+  void _restart() {
+    final old = c;
+    setState(() => c = SetupController(widget.env));
+    if (widget.controller != old) old.dispose();
+  }
+
+  @override
+  void dispose() {
+    if (widget.controller != c) c.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -85,35 +107,36 @@ class TvSetupApp extends StatelessWidget {
         splashFactory: NoSplash.splashFactory,
         highlightColor: Colors.transparent,
       ),
-      builder: (context, child) => A11yScope(
-        pinned: a11y,
-        child: DefaultTextStyle(style: Type.body, child: child!),
+      builder: (context, child) => ListenableBuilder(
+        listenable: c,
+        builder: (context, _) => WallpaperToneScope(
+          dark: WallpaperTone.isDark(_luminance),
+          child: A11yScope(
+            pinned: widget.a11y,
+            child: DefaultTextStyle(style: Type.body, child: child!),
+          ),
+        ),
       ),
       home: Material(
         type: MaterialType.transparency,
-        child: _Home(env: env, controller: controller),
+        child: _Home(c: c, luminance: () => _luminance, onFinish: _restart),
       ),
     );
   }
 }
 
 class _Home extends StatefulWidget {
-  const _Home({required this.env, this.controller});
-  final SetupEnvironment env;
-  final SetupController? controller;
+  const _Home({required this.c, required this.luminance, required this.onFinish});
+  final SetupController c;
+  final double Function() luminance;
+  final VoidCallback onFinish;
 
   @override
   State<_Home> createState() => _HomeState();
 }
 
 class _HomeState extends State<_Home> {
-  late SetupController c = widget.controller ?? SetupController(widget.env);
-
-  @override
-  void dispose() {
-    if (widget.controller == null) c.dispose();
-    super.dispose();
-  }
+  SetupController get c => widget.c;
 
   Future<void> _exportLog() async {
     try {
@@ -146,21 +169,15 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  void _finish() {
-    final old = c;
-    setState(() => c = SetupController(widget.env));
-    old.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) => WallpaperBackdrop(
         image: wallpaperOf(c.selectedTheme),
-        dim: widget.env.wallpaperDims[c.selectedTheme.manifest.id] ?? WallpaperTone.maxDim,
+        dim: WallpaperTone.dimFor(widget.luminance()),
         child: SafeArea(
-          child: SetupFlow(c: c, wallpaperOf: wallpaperOf, onExportLog: _exportLog, onFinish: _finish),
+          child: SetupFlow(c: c, wallpaperOf: wallpaperOf, onExportLog: _exportLog, onFinish: widget.onFinish),
         ),
       ),
     );
