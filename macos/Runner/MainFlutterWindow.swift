@@ -1,8 +1,31 @@
 import Cocoa
 import FlutterMacOS
+import IOKit.ps
 
 class MainFlutterWindow: NSWindow {
   private var a11yObserver: NSObjectProtocol?
+  private var powerObserver: NSObjectProtocol?
+  private var powerTimer: Timer?
+
+  /// Low Power Mode, and the internal battery's charge in percent (nil without a battery), for lib/platform/power.dart.
+  private static func powerState() -> [String: Any] {
+    var state: [String: Any] = ["lowPower": false]
+    if #available(macOS 12.0, *) {
+      state["lowPower"] = ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+    if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+      let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef]
+    {
+      for source in list {
+        guard let d = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any],
+          d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+          let current = d[kIOPSCurrentCapacityKey] as? Int, let max = d[kIOPSMaxCapacityKey] as? Int, max > 0
+        else { continue }
+        state["battery"] = current * 100 / max
+      }
+    }
+    return state
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -45,6 +68,23 @@ class MainFlutterWindow: NSWindow {
         return
       }
       result(NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true)))
+    }
+
+    // Power: read on request, and sent again when Low Power Mode changes and once a minute for the battery level.
+    let power = FlutterMethodChannel(
+      name: "tvsetup/power", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    power.setMethodCallHandler { call, result in
+      if call.method == "read" { result(MainFlutterWindow.powerState()) } else { result(FlutterMethodNotImplemented) }
+    }
+    if #available(macOS 12.0, *) {
+      powerObserver = NotificationCenter.default.addObserver(
+        forName: Notification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+      ) { _ in
+        power.invokeMethod("changed", arguments: MainFlutterWindow.powerState())
+      }
+    }
+    powerTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+      power.invokeMethod("changed", arguments: MainFlutterWindow.powerState())
     }
 
     super.awakeFromNib()

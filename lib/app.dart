@@ -295,6 +295,7 @@ class _HomeState extends State<_Home> {
                   )
                 : NightWave(
                     key: const ValueKey('setup'),
+                    onFrozen: c.log.add,
                     child: SafeArea(
                       child: SetupFlow(
                         c: c,

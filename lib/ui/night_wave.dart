@@ -14,7 +14,11 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+
+import '../platform/power.dart';
 
 import 'a11y.dart';
 import 'backdrop_source.dart';
@@ -178,6 +182,20 @@ void _paintBase(Canvas c, Size s) {
 }
 
 void _paintWave(Canvas c, Size s, _Wave w, int index) {
+  _paintWaveSoft(c, s, w);
+  c.drawPath(
+    w.edge(s),
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.6)
+      ..shader = w.coreShader(s),
+  );
+}
+
+/// Everything of a wave except its fine core: the body, the band under its edge and the two glows. All blurred, so it's
+/// pre-drawn at half resolution.
+void _paintWaveSoft(Canvas c, Size s, _Wave w) {
   final g = _g(s);
   final edge = w.edge(s), body = w.body(s);
   // The body: deep navy, brightening to blue just under its top edge (a wide soft band, clipped to the body).
@@ -223,15 +241,40 @@ void _paintWave(Canvas c, Size s, _Wave w, int index) {
       ..maskFilter = MaskFilter.blur(BlurStyle.normal, 7 * g)
       ..shader = w.lightShader(s, NightWavePalette.edge, 0.65),
   );
+}
+
+/// A colour with its red, green and blue scaled by [f]: the dim, built into the layers instead of drawn over them.
+Color _scaled(Color c, double f) => Color.from(alpha: c.a, red: c.r * f, green: c.g * f, blue: c.b * f);
+
+/// The fine core along a wave's edge, drawn every frame so it stays sharp. The still picture softens it with a 0.6 px
+/// blur; a blur over a window-wide line costs a whole extra pass every frame, so the same softness comes from a
+/// narrow line over a slightly wider, fainter one.
+void _paintWaveCore(Canvas c, Size s, _Wave w, Path edge, double dim) {
+  ui.Gradient shader(double strength) => ui.Gradient.linear(
+    Offset.zero,
+    Offset(s.width, 0),
+    [
+      for (final (_, v) in w.light)
+        _scaled(NightWavePalette.edgeBright, dim).withValues(alpha: (strength * 0.85 * v * v).clamp(0.0, 1.0)),
+    ],
+    [for (final (x, _) in w.light) x.clamp(0.0, 1.0)],
+  );
+  final line = Paint()..style = PaintingStyle.stroke;
   c.drawPath(
     edge,
-    Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.5
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.6)
-      ..shader = w.coreShader(s),
+    line
+      ..strokeWidth = coreSoftWidth
+      ..shader = shader(coreSoftStrength),
+  );
+  c.drawPath(
+    edge,
+    line
+      ..strokeWidth = coreWidth
+      ..shader = shader(coreStrength),
   );
 }
+
+const coreSoftWidth = 3.6, coreSoftStrength = 0.4, coreWidth = 2.0, coreStrength = 0.75;
 
 /// The brightest places: where the waves cross on the centre left, and at the right edge.
 void _paintHotSpots(Canvas c, Size s) {
@@ -244,6 +287,55 @@ void _paintHotSpots(Canvas c, Size s) {
   glow(crossing, s.width * 0.14, NightWavePalette.edge, 0.2);
   final right = Offset(s.width * 1.02, s.height * 0.17);
   glow(right, s.width * 0.2, NightWavePalette.edge, 0.3);
+}
+
+/// Where a highlight sits on its wave, and how far its glow reaches.
+(Offset, double) _spotAt(Size s, Path edge, double at) {
+  final metric = edge.computeMetrics().first;
+  return (metric.getTangentForOffset(metric.length * at)!.position, s.width * 0.11);
+}
+
+/// The area a highlight's glow covers: its pre-drawn image only needs this much.
+Rect _spotRegion(Size s, Offset p, double r) => Rect.fromCircle(center: p, radius: r + 70 * _g(s));
+
+void _paintSpotSoft(Canvas c, Size s, Path edge, Offset p, double r) {
+  c.drawPath(
+    edge,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 46 * _g(s)
+      ..maskFilter = MaskFilter.blur(BlurStyle.normal, 18 * _g(s))
+      ..shader = ui.Gradient.radial(
+        p,
+        r,
+        [
+          NightWavePalette.edgeBright.withValues(alpha: 0.35),
+          NightWavePalette.edge.withValues(alpha: 0.45 * 0.35),
+          NightWavePalette.edge.withValues(alpha: 0),
+        ],
+        [0, 0.45, 1],
+      ),
+  );
+}
+
+void _paintSpotCore(Canvas c, Path edge, Offset p, double r, double opacity, double dim) {
+  final a = 0.9 * opacity;
+  c.drawPath(
+    edge,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5
+      ..shader = ui.Gradient.radial(
+        p,
+        r,
+        [
+          _scaled(NightWavePalette.edgeBright, dim).withValues(alpha: a),
+          _scaled(NightWavePalette.edge, dim).withValues(alpha: 0.45 * a),
+          NightWavePalette.edge.withValues(alpha: 0),
+        ],
+        [0, 0.45, 1],
+      ),
+  );
 }
 
 void _paintSpot(Canvas c, Size s, _Wave w, double at) {
@@ -298,44 +390,220 @@ void paintNightWaveStill(Canvas c, Size s, {bool dim = true}) {
   if (dim) c.drawRect(Offset.zero & s, Paint()..color = Color.fromRGBO(0, 0, 0, NightWavePalette.dim));
 }
 
-class _LayerPainter extends CustomPainter {
-  const _LayerPainter(this.draw, this.id);
-  final void Function(Canvas, Size) draw;
+/// One frame drawn the old way, everything directly at loop position [t]: what the widget did before the layers were
+/// pre-drawn. Kept as the reference the faster frames are compared with (tool/compare_night_wave_frames_test.dart).
+void paintNightWaveDirect(Canvas c, Size s, double t) {
+  _paintBase(c, s);
+  for (var i = 0; i < _waves.length; i++) {
+    c.save();
+    final shift = waveShift(i, t);
+    c.translate(shift.dx, shift.dy);
+    _paintWave(c, s, _waves[i], i);
+    for (var j = 0; j < _waves[i].spots.length; j++) {
+      final o = spotOpacity(i, j, t);
+      if (o < 0.005) continue;
+      c.saveLayer(null, Paint()..color = Color.fromRGBO(0, 0, 0, o));
+      _paintSpot(c, s, _waves[i], _waves[i].spots[j]);
+      c.restore();
+    }
+    c.restore();
+  }
+  _paintHotSpots(c, s);
+  c.drawRect(Offset.zero & s, Paint()..color = const Color.fromRGBO(0, 0, 0, NightWavePalette.dim));
+}
 
-  /// Which layer: the painter is only redrawn when this or the size changes.
-  final String id;
+/// The 35% dim, built into the pre-drawn layers: scaling every layer's colour by 0.65 gives exactly the same picture as
+/// black at 35% over the finished background, without drawing that full-window layer every frame.
+const _keep = 1 - NightWavePalette.dim;
+const _dimFilter = ColorFilter.matrix([_keep, 0, 0, 0, 0, 0, _keep, 0, 0, 0, 0, 0, _keep, 0, 0, 0, 0, 0, 1, 0]);
+
+/// Blurred layers are drawn at half the screen's pixel density: the blur hides it.
+const halfResolution = 0.5;
+
+/// Draws [draw] (in window coordinates) into an image of [region], at [pxScale] pixels per logical pixel, dimmed.
+Future<ui.Image> _bake(Rect region, double pxScale, void Function(Canvas) draw) {
+  final rec = ui.PictureRecorder();
+  final c = Canvas(rec)
+    ..scale(pxScale)
+    ..translate(-region.left, -region.top)
+    ..saveLayer(region, Paint()..colorFilter = _dimFilter);
+  draw(c);
+  c.restore();
+  return rec.endRecording().toImage(
+    math.max(1, (region.width * pxScale).ceil()),
+    math.max(1, (region.height * pxScale).ceil()),
+  );
+}
+
+/// One pre-drawn image and the window area it covers.
+class BakedLayer {
+  BakedLayer(this.image, this.rect);
+  final ui.Image image;
+  final Rect rect;
+
+  void draw(Canvas c, [double opacity = 1]) => c.drawImageRect(
+    image,
+    Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+    rect,
+    Paint()
+      ..filterQuality = FilterQuality.medium
+      ..color = Color.fromRGBO(0, 0, 0, opacity),
+  );
+}
+
+/// A highlight's pre-drawn glow, and where its sharp core is drawn each frame.
+class SpotLayer {
+  SpotLayer(this.glow, this.at, this.r);
+  final BakedLayer glow;
+  final Offset at;
+  final double r;
+}
+
+/// Everything blurred, drawn once for one window size: the base with its haze, each wave's body and glows, each
+/// highlight's glow (only its own small area), and the bright spots. Plus the paths, so frames don't rebuild them.
+class NightWaveLayers {
+  NightWaveLayers._(this.size, this.base, this.waves, this.edges, this.spots, this.hot);
+  final Size size;
+  final BakedLayer base, hot;
+  final List<BakedLayer> waves;
+  final List<Path> edges;
+  final List<List<SpotLayer>> spots;
+
+  void dispose() {
+    for (final b in [base, hot, ...waves, for (final w in spots) ...w.map((s) => s.glow)]) {
+      b.image.dispose();
+    }
+  }
+}
+
+/// Renders the layers for a window of [size] on a screen of [devicePixelRatio].
+Future<NightWaveLayers> renderNightWaveLayers(Size size, double devicePixelRatio) async {
+  final px = devicePixelRatio * halfResolution;
+  final full = Offset.zero & size;
+  // Waves move a few pixels; their images reach a little past the window so no edge shows.
+  final roomy = full.inflate(12);
+  final base = BakedLayer(await _bake(full, px, (c) => _paintBase(c, size)), full);
+  final hot = BakedLayer(await _bake(full, px, (c) => _paintHotSpots(c, size)), full);
+  final waves = <BakedLayer>[], edges = <Path>[], spots = <List<SpotLayer>>[];
+  for (final w in _waves) {
+    waves.add(BakedLayer(await _bake(roomy, px, (c) => _paintWaveSoft(c, size, w)), roomy));
+    final edge = w.edge(size);
+    edges.add(edge);
+    final mine = <SpotLayer>[];
+    for (final at in w.spots) {
+      final (p, r) = _spotAt(size, edge, at);
+      final region = _spotRegion(size, p, r);
+      mine.add(
+        SpotLayer(BakedLayer(await _bake(region, px, (c) => _paintSpotSoft(c, size, edge, p, r)), region), p, r),
+      );
+    }
+    spots.add(mine);
+  }
+  return NightWaveLayers._(size, base, waves, edges, spots, hot);
+}
+
+/// One frame of the background at loop position [t], from the pre-drawn layers: move and fade images, and draw the
+/// thin sharp cores. The order is the same as the still picture's.
+void paintNightWaveFrame(Canvas c, NightWaveLayers l, double t) {
+  l.base.draw(c);
+  for (var i = 0; i < _waves.length; i++) {
+    c.save();
+    final shift = waveShift(i, t);
+    c.translate(shift.dx, shift.dy);
+    l.waves[i].draw(c);
+    _paintWaveCore(c, l.size, _waves[i], l.edges[i], _keep);
+    for (var j = 0; j < l.spots[i].length; j++) {
+      final o = spotOpacity(i, j, t);
+      if (o < 0.005) continue;
+      final spot = l.spots[i][j];
+      spot.glow.draw(c, o);
+      _paintSpotCore(c, l.edges[i], spot.at, spot.r, o, _keep);
+    }
+    c.restore();
+  }
+  l.hot.draw(c);
+}
+
+class _FramePainter extends CustomPainter {
+  _FramePainter(this.layers, this.t, this.still) : super(repaint: t);
+  final NightWaveLayers? layers;
+  final ValueListenable<double> t;
+  final ui.Image? still;
 
   @override
-  void paint(Canvas canvas, Size size) => draw(canvas, size);
+  void paint(Canvas canvas, Size size) {
+    final frozen = still;
+    if (frozen != null) {
+      canvas.drawImageRect(
+        frozen,
+        Rect.fromLTWH(0, 0, frozen.width.toDouble(), frozen.height.toDouble()),
+        Offset.zero & size,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+      return;
+    }
+    final l = layers;
+    if (l == null || l.size != size) {
+      // Only until the layers are ready (a moment after start or a resize): the same picture, drawn directly.
+      paintNightWaveStill(canvas, size);
+      return;
+    }
+    paintNightWaveFrame(canvas, l, t.value);
+  }
 
   @override
-  bool shouldRepaint(_LayerPainter old) => old.id != id;
+  bool shouldRepaint(_FramePainter old) => old.layers != layers || old.still != still || old.t != t;
 }
 
 class NightWave extends StatefulWidget {
-  const NightWave({super.key, required this.child});
+  const NightWave({super.key, required this.child, this.onFrozen});
   final Widget child;
 
+  /// Told (for the log) when the background had to freeze because drawing stayed too slow.
+  final void Function(String message)? onFrozen;
+
   @override
-  State<NightWave> createState() => _NightWaveState();
+  State<NightWave> createState() => NightWaveState();
 }
 
-class _NightWaveState extends State<NightWave> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _loop = AnimationController(vsync: this, duration: loopLength);
+@visibleForTesting
+class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final Ticker _ticker = createTicker(_tick);
+  final _t = ValueNotifier<double>(0);
   final _key = GlobalKey();
   bool _focused = true;
   bool _covered = false;
   bool _still = false;
+  bool _frozen = false;
   BackdropImage? _blurred;
   Size? _blurredFor;
   Timer? _debounce;
+  NightWaveLayers? _layers;
+  (Size, double)? _layersFor;
+  Timer? _layersDebounce;
+  ui.Image? _stillImage;
+
+  /// The background moves at this rate; the rest of the UI keeps the screen's full rate.
+  static const frameInterval = Duration(milliseconds: 30); // about 30 updates a second at 60, 120 or 144 Hz
+  static const slowFrame = Duration(milliseconds: 12);
+  static const slowFor = Duration(seconds: 10);
+
+  double _from = 0;
+  Duration? _lastUpdate;
+  Duration? _slowSince;
+
+  @visibleForTesting
+  int debugUpdates = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SchedulerBinding.instance.addTimingsCallback(_timings);
     final s = WidgetsBinding.instance.lifecycleState;
     _focused = s == null || s == AppLifecycleState.resumed;
+    watchPower();
+    powerSaving.addListener(_sync);
   }
 
   @override
@@ -355,16 +623,87 @@ class _NightWaveState extends State<NightWave> with SingleTickerProviderStateMix
   }
 
   void _sync() {
-    final run = _focused && !_still && !_covered;
-    if (run && !_loop.isAnimating) {
-      _loop.repeat();
-    } else if (!run && _loop.isAnimating) {
-      _loop.stop();
+    final run = _focused && !_still && !_covered && !powerSaving.value && !_frozen;
+    if (run && !_ticker.isActive) {
+      _from = _t.value;
+      _lastUpdate = null;
+      _ticker.start();
+    } else if (!run && _ticker.isActive) {
+      _ticker.stop();
     }
+    if (!run) _slowSince = null;
+  }
+
+  void _tick(Duration elapsed) {
+    final last = _lastUpdate;
+    if (last != null && elapsed - last < frameInterval) return;
+    _lastUpdate = elapsed;
+    _t.value = (_from + elapsed.inMicroseconds / loopLength.inMicroseconds) % 1;
+    debugUpdates++;
   }
 
   @visibleForTesting
-  bool get running => _loop.isAnimating;
+  bool get running => _ticker.isActive;
+
+  @visibleForTesting
+  bool get frozen => _frozen;
+
+  void _timings(List<ui.FrameTiming> timings) {
+    for (final f in timings) {
+      debugSample(f.rasterDuration, Duration(microseconds: f.timestampInMicroseconds(ui.FramePhase.rasterFinish)));
+    }
+  }
+
+  /// One frame's drawing time, at [at]. Exposed so the safety net can be tested without a slow machine.
+  @visibleForTesting
+  void debugSample(Duration raster, Duration at) {
+    if (_frozen || !running) {
+      _slowSince = null;
+      return;
+    }
+    if (raster <= slowFrame) {
+      _slowSince = null;
+      return;
+    }
+    final since = _slowSince ??= at;
+    if (at - since >= slowFor) _freeze();
+  }
+
+  Future<void> _freeze() async {
+    _frozen = true;
+    _sync();
+    widget.onFrozen?.call(
+      'night wave: drawing stayed above ${slowFrame.inMilliseconds} ms for ${slowFor.inSeconds} s, '
+      'so the background is now a still image',
+    );
+    final l = _layers;
+    if (l == null) return;
+    final dpr = _layersFor?.$2 ?? 1;
+    final rec = ui.PictureRecorder();
+    paintNightWaveFrame(Canvas(rec)..scale(dpr), l, _t.value);
+    final image = await rec.endRecording().toImage((l.size.width * dpr).ceil(), (l.size.height * dpr).ceil());
+    if (!mounted) {
+      image.dispose();
+      return;
+    }
+    setState(() => _stillImage = image);
+  }
+
+  void _layersLater(Size size, double dpr) {
+    if (_layersFor == (size, dpr)) return;
+    _layersFor = (size, dpr);
+    _layersDebounce?.cancel();
+    _layersDebounce = Timer(_layers == null ? Duration.zero : const Duration(milliseconds: 150), () async {
+      final l = await renderNightWaveLayers(size, dpr);
+      if (!mounted || _layersFor != (size, dpr)) {
+        l.dispose();
+        return;
+      }
+      final old = _layers;
+      setState(() => _layers = l);
+      old?.dispose();
+    });
+  }
 
   void _blurLater(Size size) {
     if (_blurredFor == size) return;
@@ -385,61 +724,34 @@ class _NightWaveState extends State<NightWave> with SingleTickerProviderStateMix
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    SchedulerBinding.instance.removeTimingsCallback(_timings);
+    powerSaving.removeListener(_sync);
     _debounce?.cancel();
+    _layersDebounce?.cancel();
     _blurred?.image.dispose();
-    _loop.dispose();
+    _layers?.dispose();
+    _stillImage?.dispose();
+    _ticker.dispose();
+    _t.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
     return LayoutBuilder(
       builder: (context, box) {
         final size = box.biggest;
         _blurLater(size);
-        final layers = <Widget>[
-          RepaintBoundary(
-            child: CustomPaint(size: size, painter: _LayerPainter(_paintBase, 'base')),
-          ),
-        ];
-        for (var i = 0; i < _waves.length; i++) {
-          final wave = RepaintBoundary(
-            child: CustomPaint(size: size, painter: _LayerPainter((c, s) => _paintWave(c, s, _waves[i], i), 'wave$i')),
-          );
-          layers.add(
-            AnimatedBuilder(
-              animation: _loop,
-              builder: (context, child) => Transform.translate(offset: waveShift(i, _loop.value), child: child),
-              child: Stack(
-                children: [
-                  wave,
-                  for (var j = 0; j < _waves[i].spots.length; j++)
-                    AnimatedBuilder(
-                      animation: _loop,
-                      builder: (context, child) => Opacity(opacity: spotOpacity(i, j, _loop.value), child: child),
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          size: size,
-                          painter: _LayerPainter((c, s) => _paintSpot(c, s, _waves[i], _waves[i].spots[j]), 'spot$i$j'),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          );
-        }
-        layers.add(
-          RepaintBoundary(
-            child: CustomPaint(size: size, painter: const _LayerPainter(_paintHotSpots, 'hot')),
-          ),
-        );
+        _layersLater(size, dpr);
         return Stack(
           key: _key,
           fit: StackFit.expand,
           children: [
-            ...layers,
-            const ColoredBox(color: Color.fromRGBO(0, 0, 0, NightWavePalette.dim)),
+            // Its own layer, repainted about 30 times a second; nothing else repaints with it.
+            RepaintBoundary(
+              child: CustomPaint(size: size, painter: _FramePainter(_layers, _t, _stillImage)),
+            ),
             BackdropSource(image: _blurred, origin: _key, child: widget.child),
           ],
         );
