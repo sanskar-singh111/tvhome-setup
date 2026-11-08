@@ -147,6 +147,7 @@ class DeviceProfile {
     'com.google.android.tvlauncher' || 'com.google.android.leanbacklauncher' => 'the Android TV Home screen',
     'com.google.android.apps.tv.launcherx' => 'the Google TV Home screen',
     'com.mitv.tvhome' => 'PatchWall',
+    'com.gathin.tvhome' => 'your current launcher',
     _ => 'the TV\'s own Home screen',
   };
 
@@ -154,6 +155,13 @@ class DeviceProfile {
   bool get fireTv => info.manufacturer.toLowerCase() == 'amazon' || info.packages.contains('com.amazon.tv.launcher');
   bool get googleTv => info.packages.contains('com.google.android.apps.tv.launcherx');
   bool get alreadyHome => info.homePackage == launcher.package;
+
+  /// Home belongs to another launcher of the same family (com.gathin.tvhome). It's kept as it is, never switched off
+  /// or removed; the new launcher only becomes Home in its place, and Undo everything makes it Home again.
+  String? get previousLauncher => LauncherInfo.others.contains(info.homePackage) ? info.homePackage : null;
+
+  /// Other launchers of the family installed on the TV, Home or not.
+  Set<String> get otherLaunchersInstalled => info.packages.intersection(LauncherInfo.others);
 
   /// The stock launcher we hand Home over from, or null if Home is something we don't know.
   String? get stockLauncher {
@@ -172,7 +180,7 @@ class DeviceProfile {
   }
 
   /// Fire TV keeps its own Home, so the launcher can be installed and opened but never becomes Home.
-  bool get launcherOnly => fireTv || (stockLauncher == null && !alreadyHome);
+  bool get launcherOnly => fireTv || (stockLauncher == null && previousLauncher == null && !alreadyHome);
 
   bool get canInstall => !tooOld;
 
@@ -191,11 +199,18 @@ class DeviceProfile {
       )
     else if (alreadyHome)
       const Capability(Support.yes, 'Home button', 'Already opens this launcher.')
+    else if (previousLauncher != null)
+      const Capability(
+        Support.yes,
+        'Home button',
+        'Will open the new launcher. Your current launcher stays on the TV as it is, and Undo everything makes it '
+            'Home again.',
+      )
     else if (stockLauncher == null)
-      Capability(
+      const Capability(
         Support.limited,
         'Home button',
-        'Home belongs to ${info.homePackage.isEmpty ? 'an app the TV did not name' : info.homePackage}, which this app does not know. The launcher is installed, Home stays as it is.',
+        'Home belongs to an app this version does not know yet, so Home stays as it is. The launcher is still installed.',
       )
     else
       Capability(

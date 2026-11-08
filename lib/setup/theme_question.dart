@@ -56,7 +56,11 @@ class ThemeQuestion extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            pictures.readable
+            pictures.fromLauncher != null
+                ? 'Your current launcher has a theme with $n ${n == 1 ? 'picture' : 'pictures'} '
+                      '(${pictures.kindsText}). The new launcher can start with a copy of it, or with this theme. '
+                      'Your current launcher keeps its own theme either way, and Undo everything makes it Home again.'
+                : pictures.readable
                 ? 'Your TV already has a theme with $n ${n == 1 ? 'picture' : 'pictures'} (${pictures.kindsText}). '
                       'Applying this theme replaces them. A copy is saved on this computer first, and Undo everything '
                       'brings them back.'
@@ -64,7 +68,7 @@ class ThemeQuestion extends StatelessWidget {
                       'Applying this theme replaces it, and Undo everything can\'t bring it back.',
             style: Type.body,
           ),
-          if (pictures.readable) ...[
+          if (pictures.readable && pictures.fromLauncher == null) ...[
             const SizedBox(height: Space.l),
             GlassCard(
               padding: const EdgeInsets.fromLTRB(Space.l, Space.m, Space.s, Space.m),

@@ -57,15 +57,18 @@ jobs:
           cache: true
           pub-cache: true
       - run: flutter pub get --enforce-lockfile
-      # The launcher APK isn't in the repository. When the LAUNCHER_APK_URL and LAUNCHER_APK_SHA256 variables are set,
-      # it's downloaded and checked; without them the app builds and works up to Model check.
+      # The launcher APK isn't in the repository. It's an asset of a release in this repository (named by the
+      # LAUNCHER_RELEASE_TAG variable), fetched with the run's own token and checked against LAUNCHER_APK_SHA256.
+      # Without the variables the app builds and works up to Model check.
       - name: Launcher APK
-        if: ${{ vars.LAUNCHER_APK_URL != '' }}
+        if: ${{ vars.LAUNCHER_RELEASE_TAG != '' }}
         env:
-          URL: ${{ vars.LAUNCHER_APK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ vars.LAUNCHER_RELEASE_TAG }}
           SHA256: ${{ vars.LAUNCHER_APK_SHA256 }}
         run: |
-          curl -fsSL "$URL" -o assets/launcher/launcher.apk
+          gh release download "$TAG" --repo "$REPO" --pattern launcher.apk --dir assets/launcher --clobber
           echo "$SHA256  assets/launcher/launcher.apk" | shasum -a 256 -c -
       # Renders every screen (and the real Keychain test runs here too). The pictures are kept for review.
       - name: Screens and Keychain
@@ -104,13 +107,15 @@ jobs:
           pub-cache: true
       - run: flutter pub get --enforce-lockfile
       - name: Launcher APK
-        if: ${{ vars.LAUNCHER_APK_URL != '' }}
+        if: ${{ vars.LAUNCHER_RELEASE_TAG != '' }}
         shell: bash
         env:
-          URL: ${{ vars.LAUNCHER_APK_URL }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ vars.LAUNCHER_RELEASE_TAG }}
           SHA256: ${{ vars.LAUNCHER_APK_SHA256 }}
         run: |
-          curl -fsSL "$URL" -o assets/launcher/launcher.apk
+          gh release download "$TAG" --repo "$REPO" --pattern launcher.apk --dir assets/launcher --clobber
           echo "$SHA256  assets/launcher/launcher.apk" | sha256sum -c -
       # The real Credential Manager round trip and migration, which only a Windows machine can run.
       - name: Credential Manager

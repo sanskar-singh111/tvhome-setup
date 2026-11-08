@@ -46,7 +46,14 @@ class ReviewStep extends StatelessWidget {
           GlassCard(
             child: Row(
               children: [
-                Expanded(child: Text('Your TV keeps its own theme.', style: Type.label)),
+                Expanded(
+                  child: Text(
+                    c.existingPictures?.fromLauncher != null
+                        ? 'The new launcher starts with a copy of your current theme.'
+                        : 'Your TV keeps its own theme.',
+                    style: Type.label,
+                  ),
+                ),
                 const SizedBox(width: Space.m),
                 AppButton.secondary(
                   label: 'Use a new theme instead',

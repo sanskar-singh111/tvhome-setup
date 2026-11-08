@@ -173,7 +173,9 @@ class Installer {
         PlannedChange(
           'home',
           'Make it the Home screen',
-          '${_cap(DeviceProfile.homeName(stock))} is switched off, not removed. Undo everything turns it back on.',
+          profile.previousLauncher != null
+              ? 'Your current launcher stays on the TV as it is. Undo everything makes it Home again.'
+              : '${_cap(DeviceProfile.homeName(stock))} is switched off, not removed. Undo everything turns it back on.',
         ),
       if (profile.wantsHomeKeyService && !profile.launcherOnly)
         const PlannedChange(
@@ -189,7 +191,14 @@ class Installer {
               ? 'Already on the TV.'
               : '${themeDelta.send.length} ${themeDelta.send.length == 1 ? 'file' : 'files'}, ${_kb(themeDelta.sendBytes)}.',
         ),
-      if (theme == null && keeping != null)
+      if (theme == null && keeping != null && keeping.fromLauncher != null)
+        PlannedChange(
+          'copytheme',
+          'Bring your current theme to the new launcher',
+          'A copy of its ${keeping.count} ${keeping.count == 1 ? 'picture' : 'pictures'} and its settings. '
+              'Your current launcher keeps its own.',
+        )
+      else if (theme == null && keeping != null)
         PlannedChange(
           'keeptheme',
           'Keep your current theme',
@@ -238,6 +247,9 @@ class Installer {
       case 'theme':
         await guard('theme');
         await applyTheme(theme!);
+      case 'copytheme':
+        await guard('copy theme');
+        await copyThemeFrom(profile.previousLauncher!);
       case 'check':
         await guard('home check');
         await homeCheck(expect: launcher.package);
@@ -350,6 +362,111 @@ class Installer {
 
   /// Puts the saved theme back and checks every file's MD5. Only what differs is written; files the setup added are
   /// removed.
+  /// Writes [names] from [fromDir] on the TV into the launcher's theme folder, so the launcher can open them. [sums]
+  /// gives each file's MD5, used to check the first one through the launcher's own provider.
+  Future<void> _writeThemeFiles(String fromDir, List<String> names, Map<String, String> sums, String why) async {
+    final keep = fromDir, write = names, saved = sums;
+    final dir = launcher.themeDir, uri = launcher.themeUri;
+    // How to write: the launcher must be able to open every file. On many TVs a file the shell copies into the
+    // launcher's folder is readable by the launcher, and cp is fast. Where it isn't (theme.sh notes Android 14), each
+    // file goes through the launcher's provider, about a second a file. One file is copied first, then read back
+    // through the provider, which opens it as the launcher: the same check the launcher itself would face.
+    var useCp = false;
+    if (write.isNotEmpty) {
+      final n = write.first;
+      final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
+      final back = (await tv.run(
+        '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; '
+        'cp $keep/$n $dir/$n 2>/dev/null && content read --uri $uri/$n 2>/dev/null | md5sum',
+      )).trim();
+      useCp = back.startsWith(saved[n]!);
+      log.add(
+        '$why: the launcher ${useCp ? 'can' : 'can\'t'} read a copied file, so files go back with '
+        '${useCp ? 'cp' : 'its provider'}',
+      );
+    }
+    final batch = useCp ? 200 : 50;
+    for (var i = 0; i < write.length; i += batch) {
+      final part = write.sublist(i, min(i + batch, write.length));
+      await tv.run(
+        part
+            .map((n) {
+              final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
+              final prep = '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; ';
+              if (useCp) return '${prep}cp $keep/$n $dir/$n';
+              // theme.sh's put(), from the copy kept on the TV: the provider writes the file as the launcher.
+              return '$prep{ o=\$(content write --uri $uri/$n < $keep/$n 2>&1) && case "\$o" in *\'Unsupported operation\'*) false ;; esac; } '
+                  '|| cp $keep/$n $dir/$n';
+            })
+            .join('; '),
+        timeout: Duration(seconds: 30 + (useCp ? 0 : 2 * part.length)),
+      );
+    }
+  }
+
+  /// The theme folder of another launcher of the family.
+  static String themeDirOf(String package) => '/sdcard/Android/data/$package/files';
+
+  /// Copies the theme of [other] (the launcher that was Home) into the new launcher, checked by MD5. [other]'s own
+  /// files are only read: it keeps its theme as it is.
+  Future<int> copyThemeFrom(String other) async {
+    if (!packageRe.hasMatch(other)) throw StepFailed('Your current launcher\'s theme can\'t be copied.');
+    final theirs = await remoteSumsOf(themeDirOf(other));
+    if (theirs == null) {
+      throw StepFailed('Your current launcher\'s theme can\'t be read on this TV, so it can\'t be copied.');
+    }
+    final files = {
+      for (final e in theirs.entries)
+        if (themeOwned(e.key) && e.key != 'theme_revision') e.key: e.value,
+    };
+    // Staged in /data/local/tmp first: a plain folder the writer can read from, separate from the other launcher's.
+    const stage = '/data/local/tmp/tvsetup-theme-copy';
+    final from = themeDirOf(other), names = files.keys.toList();
+    await tv.run('rm -rf $stage; mkdir -p $stage; mkdir -p ${launcher.themeDir} 2>/dev/null; true');
+    for (var i = 0; i < names.length; i += 100) {
+      await tv.run(
+        names
+            .sublist(i, min(i + 100, names.length))
+            .map((n) {
+              final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
+              return '${folder == null ? '' : 'mkdir -p $stage/$folder; '}cp $from/$n $stage/$n';
+            })
+            .join('; '),
+        timeout: const Duration(minutes: 2),
+      );
+    }
+    final now = await remoteSums() ?? const {};
+    final write = [
+      for (final e in files.entries)
+        if (now[e.key] != e.value) e.key,
+    ];
+    final extra = [
+      for (final n in now.keys)
+        if (managed(n) && !files.containsKey(n)) n,
+    ];
+    log.add('copy theme from $other: ${files.length} files, ${write.length} to write, ${extra.length} to remove');
+    await _writeThemeFiles(stage, write, files, 'copy theme');
+    if (extra.isNotEmpty) await _deleteAll(extra);
+    final after = await remoteSums() ?? const {};
+    final wrong = [
+      for (final e in files.entries)
+        if (after[e.key] != e.value) e.key,
+    ];
+    await tv.run('rm -rf $stage');
+    if (wrong.isNotEmpty) {
+      throw StepFailed(
+        'Part of your current theme didn\'t copy intact. Try again.',
+        detail: 'checksum differs: $wrong',
+      );
+    }
+    final rev = List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    await tv.push(Uint8List.fromList(utf8.encode(rev)), _stage('theme_revision'));
+    await tv.run(_put('theme_revision'));
+    await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
+    log.add('copy theme: ${files.length} files match, and the launcher was restarted');
+    return files.length;
+  }
+
   Future<int> restoreTheme(Map<String, String> saved) async {
     final now = await remoteSums();
     if (now == null)
@@ -385,42 +502,8 @@ class Installer {
       await tv.push(local.readAsBytesSync(), '$keep/$n');
     }
 
-    final dir = launcher.themeDir, uri = launcher.themeUri;
-    // How to write: the launcher must be able to open every file. On many TVs a file the shell copies into the
-    // launcher's folder is readable by the launcher, and cp is fast. Where it isn't (theme.sh notes Android 14), each
-    // file goes through the launcher's provider, about a second a file. One file is copied first, then read back
-    // through the provider, which opens it as the launcher: the same check the launcher itself would face.
-    var useCp = false;
-    if (write.isNotEmpty) {
-      final n = write.first;
-      final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
-      final back = (await tv.run(
-        '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; '
-        'cp $keep/$n $dir/$n 2>/dev/null && content read --uri $uri/$n 2>/dev/null | md5sum',
-      )).trim();
-      useCp = back.startsWith(saved[n]!);
-      log.add(
-        'undo theme: the launcher ${useCp ? 'can' : 'can\'t'} read a copied file, so files go back with '
-        '${useCp ? 'cp' : 'its provider'}',
-      );
-    }
-    final batch = useCp ? 200 : 50;
-    for (var i = 0; i < write.length; i += batch) {
-      final part = write.sublist(i, min(i + batch, write.length));
-      await tv.run(
-        part
-            .map((n) {
-              final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
-              final prep = '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; ';
-              if (useCp) return '${prep}cp $keep/$n $dir/$n';
-              // theme.sh's put(), from the copy kept on the TV: the provider writes the file as the launcher.
-              return '$prep{ o=\$(content write --uri $uri/$n < $keep/$n 2>&1) && case "\$o" in *\'Unsupported operation\'*) false ;; esac; } '
-                  '|| cp $keep/$n $dir/$n';
-            })
-            .join('; '),
-        timeout: Duration(seconds: 30 + (useCp ? 0 : 2 * part.length)),
-      );
-    }
+    await _writeThemeFiles(keep, write, saved, 'undo theme');
+    final uri = launcher.themeUri;
     if (extra.isNotEmpty) await _deleteAll(extra);
 
     final after = await remoteSums() ?? const {};
@@ -452,7 +535,7 @@ class Installer {
           detail: 'provider read of $n gave $got',
         );
     }
-    await tv.run(restartCommand(launcher.package), timeout: const Duration(seconds: 40));
+    await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
     log.add('undo theme: ${saved.length} files match the saved checksums, and the launcher can open them');
     return saved.length;
   }
@@ -517,6 +600,7 @@ class Installer {
     if (!now.startsWith('${launcher.package}/')) {
       throw StepFailed('The TV did not accept the launcher as Home. Nothing was switched off.');
     }
+    await _quietOtherLaunchers();
     if (stock != null && packageRe.hasMatch(stock)) {
       await tv.run('pm disable-user --user 0 $stock');
       await tv.run('cmd package set-home-activity --user 0 ${launcher.component}');
@@ -532,6 +616,29 @@ class Installer {
     }
   }
 
+  /// Another launcher of the family stays installed, but its accessibility helpers (HomeKeyService, InputKeyService)
+  /// would still catch the remote's Home key and open it. They come off the enabled list; the backup has the list as
+  /// it was, and Undo everything puts it back.
+  Future<void> _quietOtherLaunchers() async {
+    final others = profile.otherLaunchersInstalled.where(packageRe.hasMatch).toList();
+    if (others.isEmpty) return;
+    final list = (await tv.run('settings get secure enabled_accessibility_services')).trim();
+    if (list.isEmpty || list == 'null') return;
+    final keep = [
+      for (final c in list.split(':'))
+        if (c.isNotEmpty && !others.any((o) => c.startsWith('$o/'))) c,
+    ];
+    if (keep.length == list.split(':').where((c) => c.isNotEmpty).length) return;
+    final value = keep.join(':');
+    if (!RegExp(r'^[\w.$/:]*$').hasMatch(value)) return; // only component names go into the command
+    await tv.run(
+      value.isEmpty
+          ? 'settings delete secure enabled_accessibility_services'
+          : 'settings put secure enabled_accessibility_services $value',
+    );
+    log.add('home: the other launcher\'s helpers are off while the new launcher is Home');
+  }
+
   Future<void> _giveHomeBack(String stock) async {
     await tv.run('pm enable --user 0 $stock');
     await tv.run('cmd package set-home-activity --user 0 \$($homeQuery $stock | tail -n 1)');
@@ -540,7 +647,7 @@ class Installer {
 
   /// Adds the service without dropping anyone else's; see build-and-install.sh's enable_service for the dance.
   Future<void> enableHomeKeyService() async {
-    final svc = '${launcher.package}/.HomeKeyService';
+    final svc = launcher.componentOf('HomeKeyService');
     final out = await tv.run(
       'cmd appops set ${launcher.package} AUTO_START allow 2>/dev/null; '
       's=\$(settings get secure enabled_accessibility_services); case "\$s" in '
@@ -609,9 +716,12 @@ class Installer {
         RegExp(r'\.(jpe?g|png|webp|ttf|otf)$|^captions\.txt$', caseSensitive: false).hasMatch(parts[1]);
   }
 
-  Future<Map<String, String>?> remoteSums() async {
+  Future<Map<String, String>?> remoteSums() => remoteSumsOf(launcher.themeDir);
+
+  /// Name to MD5 of every file under [dir] on the TV, or null when the shell can't read it.
+  Future<Map<String, String>?> remoteSumsOf(String dir) async {
     final out = await tv.run(
-      'cd ${launcher.themeDir} 2>/dev/null && echo LISTED && find . -type f 2>/dev/null | '
+      'cd $dir 2>/dev/null && echo LISTED && find . -type f 2>/dev/null | '
       'while read f; do md5sum "\$f"; done',
     );
     if (!out.contains('LISTED')) return null;
@@ -637,10 +747,10 @@ class Installer {
     return (send: send, delete: delete, sendBytes: send.fold(0, (a, n) => a + t.files[n]!.length));
   }
 
-  static String restartCommand(String pkg) =>
+  static String restartCommand(String pkg, [String? component]) =>
       'a=\$(settings get secure enabled_accessibility_services); am force-stop $pkg; case "\$($homeQuery | tail -n 1)" in '
       '$pkg/*) am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null ;; *) am start -n '
-      '$pkg/.MainActivity >/dev/null ;; esac; case "\$a" in *$pkg*) sleep 1; settings put secure '
+      '${component ?? '$pkg/.MainActivity'} >/dev/null ;; esac; case "\$a" in *$pkg*) sleep 1; settings put secure '
       'enabled_accessibility_services "\$a"; settings put secure accessibility_enabled 1; sleep 1; settings put '
       "secure enabled_accessibility_services ''; settings put secure accessibility_enabled 0; sleep 1; settings put "
       'secure enabled_accessibility_services "\$a"; settings put secure accessibility_enabled 1 ;; esac';
@@ -675,13 +785,21 @@ class Installer {
         throw StepFailed('Part of the theme didn\'t arrive intact. Try again.', detail: 'checksum differs: $wrong');
       }
     }
-    await tv.run(restartCommand(launcher.package), timeout: const Duration(seconds: 40));
+    await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
   }
 
   // ---- Undo everything ----
 
   /// What Undo everything will do, for its dialog.
+  /// The Home component to give back when Home was another launcher of the family, else null.
+  static String? previousHomeOf(Backup b) {
+    final c = b.homeComponent;
+    if (b.stockLauncher != null || !componentRe.hasMatch(c)) return null;
+    return LauncherInfo.others.contains(c.split('/').first) ? c : null;
+  }
+
   List<String> undoPlan(Backup b, {required bool removeLauncher}) => [
+    if (previousHomeOf(b) != null) 'Make your current launcher Home again. It was never switched off or removed.',
     if (b.stockLauncher != null) 'Turn ${DeviceProfile.homeName(b.stockLauncher)} back on and make it Home again.',
     'Put the accessibility settings back as they were.',
     if (b.launcherVersionBefore != null) ...[
@@ -716,6 +834,9 @@ class Installer {
           : '\$($homeQuery $stock | tail -n 1)';
       await tv.run('cmd package set-home-activity --user 0 $home');
     }
+    // Home was another launcher of the family: it was never switched off, so it only needs to be Home again.
+    final previous = previousHomeOf(b);
+    if (previous != null) await tv.run('cmd package set-home-activity --user 0 $previous');
     String quoted(String v) => "'${v.replaceAll("'", "'\\''")}'";
     await tv.run(
       [
@@ -739,6 +860,7 @@ class Installer {
       );
     }
     if (stock != null) await homeCheck(expect: stock);
+    if (previous != null) await homeCheck(expect: previous.split('/').first);
     await tv.run('rm -f ${Backup.remotePath}; rm -rf ${Backup.themeRemoteDir}');
     if (_localBackup.existsSync())
       _localBackup.renameSync('${_localBackup.path}.undone-${DateTime.now().millisecondsSinceEpoch}');

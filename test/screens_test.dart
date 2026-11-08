@@ -33,6 +33,7 @@ import 'package:tvsetup/ui/wallpaper_tone.dart';
 
 import 'core_test.dart' show deviceDump;
 import 'support/fonts.dart';
+import 'support/night_wave.dart';
 
 class DemoController extends SetupController {
   DemoController(super.env, {this.launcherWasThere = false});
@@ -129,9 +130,7 @@ void main() {
         await precacheImage(wallpaperOf(t), context);
       }
     });
-    // The Night Wave's blurred copy is rendered off the frame; give it real time, then a frame to pick it up.
-    await tester.pump();
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 400)));
+    await waitForNightWave(tester);
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }

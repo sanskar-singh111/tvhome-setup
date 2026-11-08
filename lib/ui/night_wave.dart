@@ -23,6 +23,7 @@ import '../platform/power.dart';
 import 'a11y.dart';
 import 'backdrop_source.dart';
 import 'glass.dart' show saturationMatrix;
+import 'motion.dart';
 import 'tokens.dart';
 
 abstract final class NightWavePalette {
@@ -136,6 +137,9 @@ const _waves = [
 ];
 
 const loopLength = Duration(seconds: 30);
+
+/// The page fading in at launch, over the base colour, while the first frame's layers are drawn.
+const launchFade = Duration(milliseconds: 280);
 
 /// How far a wave has shifted at loop position [t] (0 to 1): a few pixels, back where it started after 30 s.
 Offset waveShift(int wave, double t) {
@@ -543,9 +547,15 @@ class _FramePainter extends CustomPainter {
       return;
     }
     final l = layers;
-    if (l == null || l.size != size) {
-      // Only until the layers are ready (a moment after start or a resize): the same picture, drawn directly.
-      paintNightWaveStill(canvas, size);
+    // At launch nothing is drawn until the layers are ready; the page fades in over the plain base colour instead of
+    // paying for one expensive first frame.
+    if (l == null) return;
+    if (l.size != size) {
+      // While the window is being resized: the current layers stretched, until new ones are drawn for the new size.
+      canvas.save();
+      canvas.scale(size.width / l.size.width, size.height / l.size.height);
+      paintNightWaveFrame(canvas, l, t.value);
+      canvas.restore();
       return;
     }
     paintNightWaveFrame(canvas, l, t.value);
@@ -582,6 +592,7 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
   (Size, double)? _layersFor;
   Timer? _layersDebounce;
   ui.Image? _stillImage;
+  bool _layersFailed = false;
 
   /// The background moves at this rate; the rest of the UI keeps the screen's full rate.
   static const frameInterval = Duration(milliseconds: 30); // about 30 updates a second at 60, 120 or 144 Hz
@@ -648,6 +659,31 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
   @visibleForTesting
   bool get frozen => _frozen;
 
+  /// The layers and the blurred copy are drawn, so the page has faded in.
+  @visibleForTesting
+  bool get ready => _layers != null && _blurred != null;
+
+  /// Widget tests only: image renders started from the widget's own timers never finish under the test clock, so a
+  /// test draws the layers and the blurred copy for the current size in real time here (inside `runAsync`).
+  @visibleForTesting
+  Future<void> debugPrepare() async {
+    final at = _layersFor;
+    if (at == null) return;
+    _layersDebounce?.cancel();
+    _debounce?.cancel();
+    final (size, dpr) = at;
+    final layers = await renderNightWaveLayers(size, dpr);
+    final blurred = await renderBlurredNightWave(size);
+    if (!mounted) return;
+    final oldLayers = _layers, oldBlurred = _blurred;
+    setState(() {
+      _layers = layers;
+      _blurred = blurred;
+    });
+    oldLayers?.dispose();
+    oldBlurred?.image.dispose();
+  }
+
   void _timings(List<ui.FrameTiming> timings) {
     for (final f in timings) {
       debugSample(f.rasterDuration, Duration(microseconds: f.timestampInMicroseconds(ui.FramePhase.rasterFinish)));
@@ -694,7 +730,16 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
     _layersFor = (size, dpr);
     _layersDebounce?.cancel();
     _layersDebounce = Timer(_layers == null ? Duration.zero : const Duration(milliseconds: 150), () async {
-      final l = await renderNightWaveLayers(size, dpr);
+      final NightWaveLayers l;
+      try {
+        l = await renderNightWaveLayers(size, dpr);
+      } catch (e, st) {
+        // Never leave the page invisible: without layers it still fades in, over the plain base colour.
+        debugPrint('night wave: layers failed: $e\n$st');
+        widget.onFrozen?.call('night wave: the background could not be drawn ($e)');
+        if (mounted) setState(() => _layersFailed = true);
+        return;
+      }
       if (!mounted || _layersFor != (size, dpr)) {
         l.dispose();
         return;
@@ -748,11 +793,23 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
           key: _key,
           fit: StackFit.expand,
           children: [
-            // Its own layer, repainted about 30 times a second; nothing else repaints with it.
-            RepaintBoundary(
-              child: CustomPaint(size: size, painter: _FramePainter(_layers, _t, _stillImage)),
+            const ColoredBox(color: NightWavePalette.baseTop),
+            // A short fade-in at launch, once the layers are drawn: opacity only.
+            AnimatedOpacity(
+              opacity: _layers == null && !_layersFailed ? 0 : 1,
+              duration: Motion.fade(context, launchFade),
+              curve: Motion.curve,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Its own layer, repainted about 30 times a second; nothing else repaints with it.
+                  RepaintBoundary(
+                    child: CustomPaint(size: size, painter: _FramePainter(_layers, _t, _stillImage)),
+                  ),
+                  BackdropSource(image: _blurred, origin: _key, child: widget.child),
+                ],
+              ),
             ),
-            BackdropSource(image: _blurred, origin: _key, child: widget.child),
           ],
         );
       },

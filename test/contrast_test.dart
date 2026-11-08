@@ -14,12 +14,12 @@ import 'package:tvsetup/app.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
-import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/ui/a11y.dart';
 import 'package:tvsetup/ui/dotted_path.dart';
 import 'package:tvsetup/ui/wallpaper_tone.dart';
 
 import 'support/fonts.dart';
+import 'support/night_wave.dart';
 
 double _linear(double c) => c <= 0.04045 ? c / 12.92 : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
 double luminance(double r, double g, double b) =>
@@ -62,16 +62,15 @@ void main() {
               ..step = step;
             await t.pumpWidget(const SizedBox());
             await t.pumpWidget(TvSetupApp(env: env, controller: c, a11y: const A11yPrefs(reduceMotion: true)));
-            await t.runAsync(() => precacheImage(wallpaperOf(c.selectedTheme), t.element(find.byType(SetupFlow))));
-            await t.pump(const Duration(seconds: 1));
-            final image = (await t.runAsync(() => captureImage(t.element(find.byType(SetupFlow)))))!;
+            await waitForNightWave(t);
+            final image = (await t.runAsync(() => captureImage(t.element(find.byType(TvSetupApp)))))!;
             final px = (await t.runAsync(() => image.toByteData(format: ui.ImageByteFormat.rawRgba)))!;
             return (image, px);
           }
 
           final (image, behind) = await render(hideLetters: true);
           final (_, shown) = await render(hideLetters: false);
-          final origin = t.getTopLeft(find.byType(SetupFlow));
+          final origin = t.getTopLeft(find.byType(TvSetupApp));
           for (final s in SetupStep.values) {
             final label = find.descendant(of: find.byType(DottedPath), matching: find.text(s.label));
             if (label.evaluate().isEmpty) continue;

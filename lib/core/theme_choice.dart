@@ -10,8 +10,12 @@ import 'installer.dart';
 import 'theme_pack.dart';
 
 class ExistingPictures {
-  const ExistingPictures({required this.count, required this.kinds, this.readable = true});
-  const ExistingPictures.unreadable() : count = 0, kinds = const [], readable = false;
+  const ExistingPictures({required this.count, required this.kinds, this.readable = true, this.fromLauncher});
+  const ExistingPictures.unreadable({this.fromLauncher}) : count = 0, kinds = const [], readable = false;
+
+  /// Set when the pictures belong to another launcher of the family (the one that was Home), not to the launcher this
+  /// app installs. "Keep" then copies that theme into the new launcher; the other launcher keeps its own either way.
+  final String? fromLauncher;
 
   final int count;
 
@@ -21,7 +25,8 @@ class ExistingPictures {
   /// False when the TV doesn't let the shell read the launcher's folder: there may be pictures, and no copy can be made.
   final bool readable;
 
-  bool get worthAsking => !readable || count > 0;
+  /// Another launcher's theme that can't be read can't be copied either, so there is nothing to ask.
+  bool get worthAsking => fromLauncher != null ? readable && count > 0 : !readable || count > 0;
 
   static const _words = {
     'logos': 'logos',
@@ -38,8 +43,8 @@ class ExistingPictures {
 
   /// The pictures in the launcher's folder ([remote], name to MD5) that a theme apply would replace and that aren't
   /// the same file from one of [shipped].
-  static ExistingPictures from(Map<String, String>? remote, List<ThemePack> shipped) {
-    if (remote == null) return const ExistingPictures.unreadable();
+  static ExistingPictures from(Map<String, String>? remote, List<ThemePack> shipped, {String? fromLauncher}) {
+    if (remote == null) return ExistingPictures.unreadable(fromLauncher: fromLauncher);
     final ours = {for (final t in shipped) ...t.sums.entries.map((e) => '${e.key}:${e.value}')};
     final byKind = <String, int>{};
     for (final e in remote.entries) {
@@ -50,7 +55,7 @@ class ExistingPictures {
       byKind[word] = (byKind[word] ?? 0) + 1;
     }
     final kinds = byKind.keys.toList()..sort((a, b) => byKind[b]!.compareTo(byKind[a]!));
-    return ExistingPictures(count: byKind.values.fold(0, (a, b) => a + b), kinds: kinds);
+    return ExistingPictures(count: byKind.values.fold(0, (a, b) => a + b), kinds: kinds, fromLauncher: fromLauncher);
   }
 
   /// "logos, watchlist and wallpapers"

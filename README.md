@@ -69,8 +69,16 @@ dart run tool/emulator_run.dart 127.0.0.1 5561 work/emu-keys [--pem <adb key the
 Run workflow), it also builds an unsigned
 macOS app (ad hoc signed, as Flutter's template does) and a Windows app, each kept as a build artifact for 14 days. The
 macOS job also renders every screen and runs the real Keychain test; the Windows job runs the real Credential Manager
-test. The launcher APK is downloaded only when the `LAUNCHER_APK_URL` and `LAUNCHER_APK_SHA256` repository variables
-are set.
+test. The launcher APK is fetched from a release of this repository when the `LAUNCHER_RELEASE_TAG` and
+`LAUNCHER_APK_SHA256` repository variables are set, and its SHA-256 is checked.
+
+## The launcher
+
+The launcher is the CleanYourTV fork built with its own app ID, `io.github.sanskar_singh111.tvhome`, and signed with
+the release key: `tool/build_launcher.sh` builds and signs it (the key's password comes from the Keychain and is
+never stored), and `tool/fetch_launcher.sh work/launcher-build/tvhome-release.apk` puts it in `assets/launcher/`.
+A TV that already has CleanYourTV's launcher (`com.gathin.tvhome`) keeps it: it's never switched off or removed, the
+new launcher becomes Home in its place, setup can copy its theme across, and Undo everything makes it Home again.
 
 ## Credits and licences
 

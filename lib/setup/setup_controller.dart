@@ -360,7 +360,16 @@ class SetupController extends ChangeNotifier {
     } catch (_) {
       _remoteSums = null;
     }
-    if (profile!.info.installedLauncherVersion == null) {
+    final previous = profile!.previousLauncher;
+    if (profile!.info.installedLauncherVersion == null && previous != null) {
+      // The launcher that is Home now (com.gathin.tvhome): its theme is what the person sees today.
+      Map<String, String>? theirs;
+      try {
+        theirs = await _installer!.remoteSumsOf(Installer.themeDirOf(previous));
+      } catch (_) {}
+      existingPictures = ExistingPictures.from(theirs, env.themes, fromLauncher: previous);
+      log.add('theme on the current launcher: ${existingPictures!.count} pictures of its own');
+    } else if (profile!.info.installedLauncherVersion == null) {
       existingPictures = const ExistingPictures(count: 0, kinds: []);
     } else {
       existingPictures = ExistingPictures.from(_remoteSums, env.themes);

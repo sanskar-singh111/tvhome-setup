@@ -12,6 +12,7 @@ import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
 import 'package:tvsetup/core/setup_log.dart';
+import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/core/tv_shell.dart';
 
@@ -214,6 +215,111 @@ void main() {
       expect(p.send, ['wallpaper.jpg']);
       expect(p.delete, unorderedEquals(['wallpaper.png', 'logos/netflix.png']));
       expect(Installer.themePlan(t, null).send.length, 2);
+    });
+  });
+
+  group('the new launcher next to com.gathin.tvhome', () {
+    const tvhome = LauncherInfo.current;
+    String dumpWithOldLauncherHome() => deviceDump(home: 'com.gathin.tvhome/com.gathin.tvhome.MainActivity')
+        .replaceFirst(
+          'package:com.google.android.tvlauncher',
+          'package:com.google.android.tvlauncher\npackage:com.gathin.tvhome',
+        );
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('tvsetup-two'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    test('components use the full class name, which the app ID no longer matches', () {
+      expect(tvhome.component, 'io.github.sanskar_singh111.tvhome/com.gathin.tvhome.MainActivity');
+      expect(
+        tvhome.componentOf('HomeKeyService'),
+        'io.github.sanskar_singh111.tvhome/com.gathin.tvhome.HomeKeyService',
+      );
+      expect(tvhome.themeUri, 'content://io.github.sanskar_singh111.tvhome.theme');
+    });
+
+    test('Home on the old launcher: it is kept, and the new one can still become Home', () {
+      final p = DeviceProfile(DeviceInfo.parse(dumpWithOldLauncherHome()), tvhome);
+      expect(p.previousLauncher, 'com.gathin.tvhome');
+      expect(p.stockLauncher, isNull);
+      expect(p.launcherOnly, isFalse);
+      expect(p.capabilities.firstWhere((c) => c.title == 'Home button').detail, contains('stays on the TV'));
+    });
+
+    test('taking Home switches nothing off, and only quiets the old launcher\'s helpers', () async {
+      final tv = FakeTv({
+        homeQuery: 'io.github.sanskar_singh111.tvhome/com.gathin.tvhome.MainActivity',
+        'settings get secure enabled_accessibility_services':
+            'com.gathin.tvhome/com.gathin.tvhome.HomeKeyService:com.example.reader/.Service',
+      });
+      final i = Installer(
+        tv: tv,
+        profile: DeviceProfile(DeviceInfo.parse(dumpWithOldLauncherHome()), tvhome),
+        launcher: tvhome,
+        apk: Uint8List(1),
+        theme: ruska(),
+        backupFolder: tmp,
+        log: SetupLog(),
+      );
+      await i.takeHome();
+      expect(tv.commands.where((c) => c.contains('pm disable')), isEmpty);
+      expect(tv.commands.where((c) => c.contains('uninstall')), isEmpty);
+      expect(tv.commands, contains('settings put secure enabled_accessibility_services com.example.reader/.Service'));
+      expect(
+        tv.commands,
+        contains(
+          'cmd package set-home-activity --user 0 io.github.sanskar_singh111.tvhome/com.gathin.tvhome.MainActivity',
+        ),
+      );
+    });
+
+    test('Undo makes the old launcher Home again', () {
+      final b = Backup(
+        tvId: 'x',
+        takenAt: DateTime.now(),
+        homeComponent: 'com.gathin.tvhome/com.gathin.tvhome.MainActivity',
+        stockLauncher: null,
+        stockEnabled: true,
+        a11yServices: 'null',
+        a11yEnabled: '0',
+        scales: const {},
+        launcherVersionBefore: null,
+      );
+      expect(Installer.previousHomeOf(b), 'com.gathin.tvhome/com.gathin.tvhome.MainActivity');
+      final i = Installer(
+        tv: FakeTv({}),
+        profile: DeviceProfile(DeviceInfo.parse(dumpWithOldLauncherHome()), tvhome),
+        launcher: tvhome,
+        apk: Uint8List(1),
+        theme: ruska(),
+        backupFolder: tmp,
+        log: SetupLog(),
+      );
+      expect(i.undoPlan(b, removeLauncher: true).first, contains('current launcher Home again'));
+    });
+
+    test('keeping the theme plans a copy from the old launcher', () {
+      final i = Installer(
+        tv: FakeTv({}),
+        profile: DeviceProfile(DeviceInfo.parse(dumpWithOldLauncherHome()), tvhome),
+        launcher: tvhome,
+        apk: Uint8List(1),
+        theme: null,
+        backupFolder: tmp,
+        log: SetupLog(),
+      );
+      final ids = i
+          .plan(
+            remoteSums: const {},
+            keeping: const ExistingPictures(count: 281, kinds: ['logos'], fromLauncher: 'com.gathin.tvhome'),
+          )
+          .map((c) => c.id);
+      expect(ids, containsAllInOrder(['home', 'copytheme']));
+      expect(ids, isNot(contains('theme')));
+    });
+
+    test('an old launcher\'s theme that can\'t be read isn\'t asked about', () {
+      expect(ExistingPictures.from(null, const [], fromLauncher: 'com.gathin.tvhome').worthAsking, isFalse);
     });
   });
 

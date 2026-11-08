@@ -15,7 +15,12 @@ class LauncherInfo {
   final int minSdk;
   final String activity;
 
-  String get component => '$package/$activity';
+  /// The Java package the launcher's classes live in. It stays com.gathin.tvhome when the app ID changes, so components
+  /// are always written with the full class name: "pkg/.MainActivity" would be expanded with the app ID and not exist.
+  String get classPackage => activity.startsWith('.') ? package : activity.substring(0, activity.lastIndexOf('.'));
+
+  String get component => componentOf('MainActivity');
+  String componentOf(String className) => '$package/$classPackage.$className';
 
   /// Where the launcher reads its theme files on the TV, and the provider that writes them as the launcher.
   String get themeDir => '/sdcard/Android/data/$package/files';
@@ -31,6 +36,15 @@ class LauncherInfo {
     );
   }
 
-  /// The fork's current build, until the launcher moves to its own app ID.
-  static const current = LauncherInfo(package: 'com.gathin.tvhome', versionName: '2.6', minSdk: 26);
+  /// The launcher this app installs: the fork built with its own app ID and signed with the release key.
+  static const current = LauncherInfo(
+    package: 'io.github.sanskar_singh111.tvhome',
+    versionName: '2.6',
+    minSdk: 26,
+    activity: 'com.gathin.tvhome.MainActivity',
+  );
+
+  /// Launchers from the same family under other IDs (CleanYourTV and earlier builds of the fork). Found on a TV, they
+  /// are kept as they are: never switched off or removed.
+  static const others = {'com.gathin.tvhome'};
 }

@@ -20,6 +20,7 @@ import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/setup_log.dart';
+import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/theme_pack.dart';
 
 ThemePack theme(String id) {
@@ -80,27 +81,46 @@ Future<void> main(List<String> a) async {
   say('playback: front ${p.front}, media ${p.media}, inputs ${p.tvSessions}, block ${p.block}');
 
   final log = SetupLog();
-  final t = theme(a.length > 3 && !a[3].startsWith('--') ? a[3] : 'ruska');
-  Installer make(ThemePack th) => Installer(
+  final copy = a.contains('--copy-theme');
+  final t = theme(a.length > 3 && !a[3].startsWith('--') ? a[3] : 'dusk-peaks');
+  // The launcher of the same family that's Home now (com.gathin.tvhome): checked before and after, never touched.
+  final old = profile.previousLauncher ?? (LauncherInfo.others.intersection(info.packages).firstOrNull);
+  Future<Map<String, String>> oldTheme() async => old == null
+      ? const {}
+      : {
+          for (final e
+              in ((await Installer(
+                        tv: link,
+                        profile: profile,
+                        launcher: launcher,
+                        apk: apk,
+                        theme: null,
+                        backupFolder: Directory('${keys.path}/backups'),
+                        log: SetupLog(),
+                      ).remoteSumsOf(Installer.themeDirOf(old))) ??
+                      const <String, String>{})
+                  .entries)
+            e.key: e.value,
+        };
+  Future<String> oldState() async => old == null
+      ? 'none'
+      : '${(await link.run('pm list packages -e $old | grep -c "^package:$old\$"; pm list packages -d $old | grep -c "^package:$old\$"')).trim().replaceAll('\n', ' enabled, ')} disabled';
+  final oldBefore = await oldTheme();
+  say('old launcher $old: ${oldBefore.length} theme files, ${await oldState()}');
+  final keeping = copy && old != null ? ExistingPictures.from(oldBefore, const [], fromLauncher: old) : null;
+  final installer = Installer(
     tv: link,
     profile: profile,
     launcher: launcher,
     apk: apk,
-    theme: th,
+    theme: copy ? null : t,
     backupFolder: Directory('${keys.path}/backups'),
     log: log,
   );
-  final installer = make(t);
-  final before = {
-    for (final e in (await installer.remoteSums() ?? const <String, String>{}).entries)
-      if (Installer.themeOwned(e.key)) e.key: e.value,
-  };
-  Future<String> owners() async => (await link.run(
-    "cd ${launcher.themeDir} && find . -type f -exec stat -c '%U' {} + | sort | uniq -c | tr -s ' ' | tr '\\n' ','",
-  )).trim();
-  final ownersBefore = await owners();
-  say('theme files before setup: ${before.length}, owners $ownersBefore');
-  final plan = installer.plan(remoteSums: await installer.remoteSums());
+  final plan = installer.plan(remoteSums: await installer.remoteSums(), keeping: keeping);
+  say(
+    'plan: ${plan.map((c) => c.id).join(', ')}${copy ? ' (keeping your theme: copy it)' : ' (theme ${t.manifest.id})'}',
+  );
   for (final c in plan) {
     final s = Stopwatch()..start();
     try {
@@ -112,8 +132,30 @@ Future<void> main(List<String> a) async {
       exit(1);
     }
   }
-  final again = Installer.themePlan(t, await installer.remoteSums());
-  say('theme again would send ${again.send} and delete ${again.delete}');
+  final mid = DeviceInfo.parse(await link.run(DeviceInfo.command(launcher.package)));
+  say('after setup: home ${mid.homeComponent}, new launcher ${mid.installedLauncherVersion}, old ${await oldState()}');
+  say('a11y now: ${(await link.run('settings get secure enabled_accessibility_services')).trim()}');
+  final mine = await installer.remoteSums() ?? const {};
+  if (copy) {
+    final copied = {
+      for (final e in oldBefore.entries)
+        if (Installer.themeOwned(e.key) && e.key != 'theme_revision') e.key: e.value,
+    };
+    final wrong = copied.keys.where((n) => mine[n] != copied[n]).toList();
+    say(
+      wrong.isEmpty
+          ? 'new launcher has all ${copied.length} files of your theme, checksums equal'
+          : 'new launcher theme differs in ${wrong.length} files',
+    );
+  } else {
+    say('new launcher theme: ${mine.keys.where(Installer.managed).toList()}');
+  }
+  final oldMid = await oldTheme();
+  say('old launcher theme during: ${_same(oldBefore, oldMid)}');
+  if (a.contains('--shot')) {
+    say('SHOT');
+    await Future<void>.delayed(const Duration(seconds: 6));
+  }
 
   if (a.contains('--keep')) {
     log.lines.forEach(print);
@@ -127,24 +169,18 @@ Future<void> main(List<String> a) async {
   final s = Stopwatch()..start();
   await installer.undoEverything(removeLauncher: true);
   say('ok   Undo everything (${s.elapsedMilliseconds} ms)');
-  final now = {
-    for (final e in (await installer.remoteSums() ?? const <String, String>{}).entries)
-      if (Installer.themeOwned(e.key)) e.key: e.value,
-  };
-  final differ = {...before.keys, ...now.keys}.where((n) => before[n] != now[n]).toList();
-  say(
-    differ.isEmpty
-        ? 'theme after undo: all ${before.length} files match their checksums from before setup'
-        : 'theme after undo: ${differ.length} files differ: ${differ.take(10).join(', ')}',
-  );
-  final ownersAfter = await owners();
-  say('owners after undo: $ownersAfter${ownersAfter == ownersBefore ? ' (same as before)' : ' (DIFFERENT)'}');
   final after = DeviceInfo.parse(await link.run(DeviceInfo.command(launcher.package)));
   say(
-    'after undo: home ${after.homeComponent}, launcher ${after.installedLauncherVersion}, '
-    'a11y ${(await link.run('settings get secure enabled_accessibility_services')).trim()}',
+    'after undo: home ${after.homeComponent}, new launcher ${after.installedLauncherVersion ?? 'removed'}, '
+    'old ${await oldState()}, a11y ${(await link.run('settings get secure enabled_accessibility_services')).trim()}',
   );
+  say('old launcher theme after undo: ${_same(oldBefore, await oldTheme())}');
   print('\n--- log ---');
   log.lines.forEach(print);
   await link.close();
+}
+
+String _same(Map<String, String> a, Map<String, String> b) {
+  final differ = {...a.keys, ...b.keys}.where((n) => a[n] != b[n]).toList();
+  return differ.isEmpty ? 'all ${a.length} files unchanged' : '${differ.length} files CHANGED: ${differ.take(5)}';
 }
