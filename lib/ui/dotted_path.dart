@@ -1,9 +1,7 @@
-// The setup steps as a dotted path from the first step at the top to the last at the bottom. Dots down to the current
-// step turn white as steps finish; that change is an opacity fade, so the path follows the motion rules. Finished
-// steps get a tick and are slightly dimmed; the current one stands out (bigger dot, soft glow, bold label); steps to
+// The setup steps on a straight, solid line from the first step at the top to the last at the bottom. The line turns
+// white down to the current step as steps finish. Finished steps get a tick and are slightly dimmed; the current one stands out (bigger dot, soft glow, bold label); steps to
 // come are plain rings.
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -119,21 +117,11 @@ class _DottedPathState extends State<DottedPath> with SingleTickerProviderStateM
 
 class _PathGeometry {
   _PathGeometry(Size size, int count, double k) {
-    // A gentle S from bottom left to top left, leaving room for the current step's glow.
-    final x = 20 * k, top = 16 * k, bottom = size.height - 16 * k, swing = math.min(22 * k, size.width * 0.12);
-    final up = Path()
-      ..moveTo(x, bottom)
-      ..cubicTo(
-        x + swing * 2,
-        bottom - (bottom - top) * 0.25,
-        x - swing,
-        bottom - (bottom - top) * 0.55,
-        x + swing,
-        bottom - (bottom - top) * 0.7,
-      )
-      ..cubicTo(x + swing * 2, bottom - (bottom - top) * 0.82, x, top + 20, x, top);
-    // Drawn bottom to top above, then flipped, so the list reads top to bottom.
-    path = up.transform(Float64List.fromList([1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, size.height, 0, 1]));
+    // A straight line, first step at the top.
+    final x = 20 * k, top = 16 * k, bottom = size.height - 16 * k;
+    path = Path()
+      ..moveTo(x, top)
+      ..lineTo(x, bottom);
     metric = path.computeMetrics().first;
     nodes = [
       for (var i = 0; i < count; i++) metric.getTangentForOffset(metric.length * i / math.max(1, count - 1))!.position,
@@ -158,15 +146,14 @@ class _PathPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final steps = geo.nodes.length;
     final reached = geo.metric.length * progress / math.max(1, steps - 1);
-    final dot = Paint();
-    final gap = 9 * k;
-    for (var d = 0.0; d <= geo.metric.length; d += gap) {
-      final p = geo.metric.getTangentForOffset(d)!.position;
-      // A dot fades from "to come" to "done" over the last 40 px before the reached point.
-      final t = ((reached - d) / (40 * k) + 1).clamp(0.0, 1.0);
-      dot.color = Color.lerp(Palette.pathTodo, _done, t)!;
-      canvas.drawCircle(p, 1.6 * k, dot);
-    }
+    // A solid line: "done" down to the reached point, "to come" after it. The split moves as steps finish.
+    final line = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2 * k
+      ..strokeCap = StrokeCap.round;
+    final split = reached.clamp(0.0, geo.metric.length);
+    canvas.drawPath(geo.metric.extractPath(split, geo.metric.length), line..color = Palette.pathTodo);
+    if (split > 0) canvas.drawPath(geo.metric.extractPath(0, split), line..color = _done);
     for (var i = 0; i < steps; i++) {
       final c = geo.nodes[i];
       if (i < current) {
