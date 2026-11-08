@@ -2,7 +2,14 @@
 
 #include <optional>
 
+#include <flutter/standard_method_codec.h>
+
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+// The Help menu's one item.
+constexpr UINT kExportLogId = 1001;
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -27,6 +34,16 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  // A Help menu with Export log (Ctrl+L is handled on the Dart side).
+  menu_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "tvsetup/menu",
+      &flutter::StandardMethodCodec::GetInstance());
+  HMENU bar = CreateMenu();
+  HMENU help = CreatePopupMenu();
+  AppendMenuW(help, MF_STRING, kExportLogId, L"Export log\tCtrl+L");
+  AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(help), L"&Help");
+  SetMenu(GetHandle(), bar);
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
   });
@@ -40,6 +57,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  menu_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -64,6 +82,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case WM_COMMAND:
+      if (LOWORD(wparam) == kExportLogId && menu_channel_) {
+        menu_channel_->InvokeMethod("exportLog", nullptr);
+        return 0;
+      }
       break;
   }
 

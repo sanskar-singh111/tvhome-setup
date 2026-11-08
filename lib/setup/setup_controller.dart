@@ -70,7 +70,9 @@ class SetupController extends ChangeNotifier {
   SetupController(this.env) : selectedTheme = env.defaultTheme;
 
   final SetupEnvironment env;
-  final log = SetupLog();
+
+  /// Also written to logs/tv-setup.log in the app's support folder, so it outlives the app.
+  late final log = SetupLog(file: File('${env.supportFolder.path}/logs/tv-setup.log'));
   final _discovery = Discovery();
 
   SetupStep step = SetupStep.findTv;

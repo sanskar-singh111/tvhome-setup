@@ -161,6 +161,22 @@ void main() {
     expect(RegExp(r'^([0-9A-F]{2}:){15}[0-9A-F]{2}$').hasMatch(f), isTrue);
   });
 
+  test('the log file survives the app, is redacted, and rolls over at its cap', () {
+    final dir = Directory.systemTemp.createTempSync('tvsetup-log');
+    final f = File('${dir.path}/logs/tv-setup.log');
+    SetupLog(file: f).add('connected to 192.168.1.50:5555');
+    final again = SetupLog(file: f, maxBytes: 300)..add('second run');
+    expect(f.readAsStringSync(), contains('192.168.1.x:5555'));
+    expect(f.readAsStringSync(), isNot(contains('192.168.1.50')));
+    expect(again.export(appVersion: 't'), allOf(contains('192.168.1.x'), contains('second run')));
+    for (var i = 0; i < 20; i++) {
+      again.add('line $i with some padding to fill the file');
+    }
+    expect(again.olderFile!.existsSync(), isTrue);
+    expect(f.lengthSync(), lessThan(400));
+    dir.deleteSync(recursive: true);
+  });
+
   test('log leaves out addresses and keys', () {
     final s = SetupLog.redact('connected to 192.168.1.50:5555 key 8B:2A:F5:35:55:C4:B5:ED:2D:0B:34:0B:AC:8E:D5:89');
     expect(s, 'connected to 192.168.1.x:5555 key [key fingerprint]');

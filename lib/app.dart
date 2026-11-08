@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart' show MaterialApp, ThemeData, Colors, Material, MaterialType, NoSplash;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
@@ -151,6 +152,60 @@ class _HomeState extends State<_Home> {
   void initState() {
     super.initState();
     _frames; // starts measuring
+    // Help > Export log from the Windows runner's native menu (windows/runner/flutter_window.cpp).
+    _menu.setMethodCallHandler((call) async {
+      if (call.method == 'exportLog') await _exportLog();
+    });
+  }
+
+  static const _menu = MethodChannel('tvsetup/menu');
+
+  /// macOS's menu bar: the usual app and Window menus, and Help > Export log (⌘L). Flutter replaces the whole bar, so
+  /// the standard items are listed here.
+  Widget _withMenus(Widget child) {
+    final exportLog = CallbackShortcuts(
+      // Ctrl+L on Windows; on macOS the menu item's ⌘L.
+      bindings: {const SingleActivator(LogicalKeyboardKey.keyL, control: true): _exportLog},
+      child: Focus(autofocus: true, child: child),
+    );
+    if (defaultTargetPlatform != TargetPlatform.macOS) return exportLog;
+    return PlatformMenuBar(
+      menus: [
+        PlatformMenu(
+          label: 'TV Setup',
+          menus: [
+            const PlatformMenuItemGroup(members: [PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.about)]),
+            const PlatformMenuItemGroup(
+              members: [
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hide),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.hideOtherApplications),
+                PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.showAllApplications),
+              ],
+            ),
+            const PlatformMenuItemGroup(members: [PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.quit)]),
+          ],
+        ),
+        const PlatformMenu(
+          label: 'Window',
+          menus: [
+            PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.minimizeWindow),
+            PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.zoomWindow),
+            PlatformProvidedMenuItem(type: PlatformProvidedMenuItemType.toggleFullScreen),
+          ],
+        ),
+        PlatformMenu(
+          label: 'Help',
+          menus: [
+            PlatformMenuItem(
+              label: 'Export log',
+              shortcut: const SingleActivator(LogicalKeyboardKey.keyL, meta: true),
+              onSelected: _exportLog,
+            ),
+          ],
+        ),
+      ],
+      child: exportLog,
+    );
   }
 
   Future<void> _exportLog() async {
@@ -214,35 +269,37 @@ class _HomeState extends State<_Home> {
       builder: (context, _) {
         final editor = _editorFor(c);
         // Setup runs over the Night Wave; the editor over the chosen theme's wallpaper, which its theme picks change.
-        return AnimatedSwitcher(
-          duration: Motion.fade(context, Motion.enter),
-          reverseDuration: Motion.fade(context, Motion.exit),
-          switchInCurve: Motion.curve,
-          child: editor != null
-              ? WallpaperBackdrop(
-                  key: const ValueKey('editor'),
-                  image: wallpaperOf(c.selectedTheme),
-                  dim: WallpaperTone.dimFor(widget.luminance()),
-                  child: SafeArea(
-                    child: EditorScreen(
-                      e: editor,
-                      wallpaperOf: wallpaperOf,
-                      onExportLog: _exportLog,
-                      onSetUpAnother: widget.onFinish,
+        return _withMenus(
+          AnimatedSwitcher(
+            duration: Motion.fade(context, Motion.enter),
+            reverseDuration: Motion.fade(context, Motion.exit),
+            switchInCurve: Motion.curve,
+            child: editor != null
+                ? WallpaperBackdrop(
+                    key: const ValueKey('editor'),
+                    image: wallpaperOf(c.selectedTheme),
+                    dim: WallpaperTone.dimFor(widget.luminance()),
+                    child: SafeArea(
+                      child: EditorScreen(
+                        e: editor,
+                        wallpaperOf: wallpaperOf,
+                        onExportLog: _exportLog,
+                        onSetUpAnother: widget.onFinish,
+                      ),
+                    ),
+                  )
+                : NightWave(
+                    key: const ValueKey('setup'),
+                    child: SafeArea(
+                      child: SetupFlow(
+                        c: c,
+                        wallpaperOf: wallpaperOf,
+                        onExportLog: _exportLog,
+                        onFinish: widget.onFinish,
+                      ),
                     ),
                   ),
-                )
-              : NightWave(
-                  key: const ValueKey('setup'),
-                  child: SafeArea(
-                    child: SetupFlow(
-                      c: c,
-                      wallpaperOf: wallpaperOf,
-                      onExportLog: _exportLog,
-                      onFinish: widget.onFinish,
-                    ),
-                  ),
-                ),
+          ),
         );
       },
     );
