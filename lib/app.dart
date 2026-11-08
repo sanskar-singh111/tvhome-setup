@@ -12,6 +12,7 @@ import 'core/launcher_info.dart';
 import 'editor/editor_controller.dart';
 import 'editor/editor_screen.dart';
 import 'platform/frame_stats.dart';
+import 'platform/save_log.dart';
 import 'core/secrets/secret_store.dart';
 import 'core/theme_pack.dart';
 import 'setup/setup_controller.dart';
@@ -209,30 +210,34 @@ class _HomeState extends State<_Home> {
   }
 
   Future<void> _exportLog() async {
+    final File? file;
     try {
-      final downloads = await getDownloadsDirectory();
-      final folder = downloads ?? await getApplicationDocumentsDirectory();
-      await c.exportLog(folder);
+      file = await chooseLogFile();
+    } catch (e) {
+      c.log.add('log export: the save dialog failed: $e');
+      return;
+    }
+    if (file == null) return; // cancelled
+    try {
+      await c.exportLogTo(file);
       if (!mounted) return;
       await showGlassDialog<void>(
         context,
         builder: (context) => GlassDialog(
           title: 'Log saved',
-          body: Text(
-            'It is in your ${downloads != null ? 'Downloads' : 'Documents'} folder, named with today\'s date. '
-            'It has no addresses, names or keys in it, so it is safe to share.',
-          ),
+          body: const Text('It has no addresses, names or keys in it, so it is safe to share.'),
           actions: [AppButton(label: 'Close', autofocus: true, onPressed: () => Navigator.of(context).pop())],
         ),
       );
     } on FileSystemException catch (e) {
-      c.log.add('log export failed: ${e.message} ${e.path ?? ''}');
+      // The whole error, OS code included, goes to the log; the person gets the cause in plain words.
+      c.log.add('log export failed: ${e.message}, ${e.osError}, ${e.path ?? ''}');
       if (!mounted) return;
       await showGlassDialog<void>(
         context,
         builder: (context) => GlassDialog(
           title: 'The log could not be saved',
-          body: const Text('Check there is some free space on this computer, then try again.'),
+          body: Text(exportErrorMessage(e)),
           actions: [AppButton(label: 'Close', onPressed: () => Navigator.of(context).pop())],
         ),
       );

@@ -489,11 +489,10 @@ class SetupController extends ChangeNotifier {
   // ---- Log ----
 
   /// Writes the log to [folder] and returns the file.
-  Future<File> exportLog(Directory folder) async {
-    final stamp = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-');
-    final f = File('${folder.path}/tv-setup-log-$stamp.txt');
-    await f.writeAsString(log.export(appVersion: env.appVersion));
-    return f;
+  /// Writes the whole log (earlier sessions included) to [file].
+  Future<void> exportLogTo(File file) async {
+    await file.writeAsString(log.export(appVersion: env.appVersion), flush: true);
+    log.add('log exported');
   }
 
   @override
