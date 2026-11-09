@@ -45,6 +45,10 @@ what didn't change: the wallpaper is cropped once into a screen-sized picture, t
 glass one baked slab that only moves, and each Adjust change repaints only its own layer. Turning Calm focus on or
 off shows the difference: focus steps to the next app and back with the launcher's springs.
 
+Look around without a TV, on the Find TV screen, opens the editor with no connection: themes, Adjust and the mini TV
+(with the launcher's own dock apps) all work, while Put on TV, Undo everything and the backup folder stay off, with
+the note "Connect a TV to apply this."
+
 `test/mini_tv_match_test.dart` sets the mini TV against screenshots of the real launcher on tv-preview
 (`test/launcher_shots/`) for both shipped themes. On 9 November 2026: 96.9 % (Dusk Peaks) and 96.8 % (Ruska) of
 pixels within 24 levels, every text edge within a pixel or two. What's left is the TV decoding the wallpaper in 16-bit

@@ -4,6 +4,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'icons.dart';
 import 'motion.dart';
 import 'tokens.dart';
 
@@ -184,6 +185,70 @@ class _AppButtonState extends State<AppButton> {
                 }
               : null,
           child: body,
+        ),
+      ),
+    );
+  }
+}
+
+/// A quieter way on than a button, in white like all text here: a label with an arrow, underlined. At least 44 px tall
+/// to hit; hover dims it a little and focus shows the same ring as a button.
+class TextLink extends StatefulWidget {
+  const TextLink({super.key, required this.label, required this.onPressed});
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  State<TextLink> createState() => _TextLinkState();
+}
+
+class _TextLinkState extends State<TextLink> {
+  bool _hover = false, _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      link: true,
+      label: widget.label,
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        mouseCursor: SystemMouseCursors.click,
+        onShowHoverHighlight: (v) => setState(() => _hover = v),
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => widget.onPressed())},
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Sizes.minTap),
+            child: AnimatedOpacity(
+              opacity: _hover ? 0.8 : 1,
+              duration: Motion.fade(context, Motion.quick),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(Radii.button),
+                  border: Border.all(color: _focused ? Palette.focusRing : const Color(0x00000000), width: 2),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.s),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        widget.label,
+                        style: Type.label.copyWith(
+                          decoration: TextDecoration.underline,
+                          decorationColor: Palette.white,
+                        ),
+                      ),
+                      const SizedBox(width: Space.s),
+                      const Icon(AppIcons.arrowRight, color: Palette.white, size: 18),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

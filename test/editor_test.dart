@@ -85,6 +85,20 @@ void main() {
     expect(e.unsent, isTrue);
   });
 
+  test('without a TV: the editor works, but there is nothing to send to', () async {
+    final c = SetupController(env)..openDemo();
+    expect([c.demo, c.editing, c.connected, c.scanning], [true, true, false, false]);
+    final e = EditorController(c);
+    expect(e.apps.map((a) => a.package), MiniApps.dockApps, reason: 'the launcher\'s own dock apps');
+    e.set(adj('columns'), 6);
+    e.chooseTheme(env.themes[1]);
+    expect(e.config['dock_opacity'], 70);
+    await e.putOnTv();
+    expect(e.send, SendState.failed, reason: 'even if asked, nothing reaches a TV');
+    c.closeEditor();
+    expect([c.demo, c.editing], [false, false]);
+  });
+
   test('the launcher\'s rules for config values: defaults, ranges, colours', () {
     final d = HomeLook.fromConfig(const {});
     expect(

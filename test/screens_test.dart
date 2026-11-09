@@ -18,6 +18,7 @@ import 'package:tvsetup/core/playback_guard.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/theme_question.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
@@ -268,6 +269,41 @@ void main() {
     expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/10b-editor-changed.png'));
   });
+  testWidgets('12 look around without a TV', (t) async {
+    // A first launch: no TV found or connected yet. scanning stands in for a scan, so the test never touches the
+    // network.
+    final c = DemoController(env)..scanning = true;
+    await shoot(t, c, 'find tv before looking around', compare: false);
+    await t.tap(find.text('Look around without a TV'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(c.demo && c.editing && !c.scanning, isTrue);
+    expect(find.text('No TV connected'), findsOneWidget);
+    expect(find.text('Connect a TV to apply this.'), findsOneWidget);
+    AppButton button(String label) =>
+        t.widget<AppButton>(find.byWidgetPredicate((w) => w is AppButton && w.label == label));
+    expect(button('Put on TV').onPressed, isNull);
+    expect(button('Undo everything').onPressed, isNull);
+    expect(button('Backup folder').onPressed, isNull, reason: 'there is no backup without a TV');
+    expect(button('Find a TV').onPressed, isNotNull);
+
+    // Theme picks, Adjust and the mini TV all work.
+    await t.tap(find.text('Ruska'));
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Names under every app'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(c.selectedTheme.manifest.id, 'ruska');
+    final tv = t.widget<MiniTv>(find.byType(MiniTv));
+    expect(tv.config['always_show_names'], isTrue);
+    expect(tv.config['dock_opacity'], 70, reason: 'Ruska\'s own value');
+    expect(tv.apps.map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+    expect(button('Put on TV').onPressed, isNull, reason: 'still nothing to send to');
+    expect(find.text('Connect a TV to apply this.'), findsOneWidget);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/12-editor-without-tv.png'));
+  });
+
   DemoController withOwnTheme(SetupStep step) => controllerAt(step)
     ..existingPictures = const ExistingPictures(count: 281, kinds: ['mood cards', 'watchlist', 'logos', 'wallpapers']);
 

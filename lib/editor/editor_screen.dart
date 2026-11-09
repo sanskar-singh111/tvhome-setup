@@ -78,13 +78,32 @@ class _Sidebar extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(c.profile?.info.displayName ?? 'Your TV', style: Type.heading, maxLines: 2),
+                Text(
+                  c.demo ? 'Looking around' : c.profile?.info.displayName ?? 'Your TV',
+                  style: Type.heading,
+                  maxLines: 2,
+                ),
                 const SizedBox(height: Space.xs),
                 Row(
                   children: [
-                    Icon(c.connected ? AppIcons.wifi : AppIcons.warning, color: Palette.white, size: 16),
+                    Icon(
+                      c.demo
+                          ? AppIcons.info
+                          : c.connected
+                          ? AppIcons.wifi
+                          : AppIcons.warning,
+                      color: Palette.white,
+                      size: 16,
+                    ),
                     const SizedBox(width: Space.s),
-                    Text(c.connected ? 'Connected' : 'Not connected', style: Type.bodySmall),
+                    Text(
+                      c.demo
+                          ? 'No TV connected'
+                          : c.connected
+                          ? 'Connected'
+                          : 'Not connected',
+                      style: Type.bodySmall,
+                    ),
                   ],
                 ),
               ],
@@ -99,15 +118,23 @@ class _Sidebar extends StatelessWidget {
           AppButton.secondary(
             label: 'Backup folder',
             icon: AppIcons.folder,
-            onPressed: () => revealFolder(c.backupFolder),
+            onPressed: c.demo ? null : () => revealFolder(c.backupFolder),
             expand: true,
           ),
           const SizedBox(height: Space.s),
           AppButton.secondary(label: 'Export log', icon: AppIcons.download, onPressed: onExportLog, expand: true),
           const SizedBox(height: Space.s),
-          AppButton.secondary(label: 'Undo everything', onPressed: () => showUndoDialog(context, c), expand: true),
+          AppButton.secondary(
+            label: 'Undo everything',
+            onPressed: c.demo ? null : () => showUndoDialog(context, c),
+            expand: true,
+          ),
           const SizedBox(height: Space.s),
-          AppButton.secondary(label: 'Set up another TV', onPressed: onSetUpAnother, expand: true),
+          AppButton.secondary(
+            label: c.demo ? 'Find a TV' : 'Set up another TV',
+            onPressed: onSetUpAnother,
+            expand: true,
+          ),
         ],
       ),
     );
@@ -165,6 +192,7 @@ class _Centre extends StatelessWidget {
       SendState.sending => 'Putting it on the TV',
       SendState.sent => 'On your TV now.',
       SendState.failed => e.sendMessage ?? 'It didn\'t reach the TV.',
+      SendState.idle when c.demo => 'Connect a TV to apply this.',
       SendState.idle when c.keepingTheme => 'Your TV keeps its own theme until you replace it.',
       SendState.idle => e.unsent ? 'These changes aren\'t on the TV yet.' : 'This is what your TV shows.',
     };
@@ -216,7 +244,7 @@ class _Centre extends StatelessWidget {
                       AppButton(
                         label: c.keepingTheme ? 'Replace my theme with this' : 'Put on TV',
                         icon: AppIcons.send,
-                        onPressed: e.unsent && c.connected && e.send != SendState.sending
+                        onPressed: !c.demo && e.unsent && c.connected && e.send != SendState.sending
                             ? () async {
                                 if (await confirmThemeReplace(context, c)) await e.putOnTv();
                               }

@@ -466,6 +466,21 @@ class SetupController extends ChangeNotifier {
 
   void closeEditor() {
     editing = false;
+    demo = false;
+    _changed();
+  }
+
+  /// The editor without a TV ("Look around without a TV"): themes, Adjust and the mini TV work; nothing can be sent
+  /// to a TV or undone, and the mini TV shows the launcher's own dock apps.
+  bool demo = false;
+
+  void openDemo() {
+    _scan?.cancel();
+    _scan = null;
+    scanning = false;
+    demo = true;
+    editing = true;
+    log.add('editor: opened without a TV');
     _changed();
   }
 
