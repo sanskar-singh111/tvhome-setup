@@ -3,8 +3,8 @@
 A Windows and macOS app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
 installs the launcher, makes it Home, applies a theme, and can put everything back with Undo everything.
 
-Phase 1 is in progress. The setup flow works end to end against the Android TV emulator; the editor and packaging are
-still to come.
+Phase 1 is in progress. The setup flow works end to end against the Android TV emulator, and the editor has its live
+mini TV; the rest of the editor and packaging are still to come.
 
 ## How it talks to the TV
 
@@ -35,12 +35,29 @@ their edges, and a 30 s loop that only moves and fades cached layers. It stops w
 reduced motion and under dialogs. Glass in setup paints a pre-blurred copy of it instead of blurring live. The app logs
 frame times every 30 s (build and raster, average, 95th percentile, worst, and frames over 8 ms) to the exported log.
 
+## The mini TV
+
+The editor shows the Home screen the theme will make, drawn by the launcher's own rules: its config keys and defaults
+(`lib/editor/home_look.dart`), its layout in whole pixels on a 1080p TV (`home_layout.dart`, ported from
+`activity_main.xml`, `item_app.xml`, `AppAdapter`, `DockDecoration` and `MainActivity`), its font, Outfit, and the
+TV's own apps in the launcher's order (its LEANBACK_LAUNCHER list). Like Night Wave it never blurs and never redraws
+what didn't change: the wallpaper is cropped once into a screen-sized picture, the glow is one tinted mask, the focus
+glass one baked slab that only moves, and each Adjust change repaints only its own layer. Turning Calm focus on or
+off shows the difference: focus steps to the next app and back with the launcher's springs.
+
+`test/mini_tv_match_test.dart` sets the mini TV against screenshots of the real launcher on tv-preview
+(`test/launcher_shots/`) for both shipped themes. On 9 November 2026: 96.9 % (Dusk Peaks) and 96.8 % (Ruska) of
+pixels within 24 levels, every text edge within a pixel or two. What's left is the TV decoding the wallpaper in 16-bit
+colour, the edges of text, and app artwork, which the mini TV can't read from the TV (it draws each app's initial in
+its colour instead). The renders and difference pictures land in `build/mini_tv_match/`.
+
 ## Layout
 
 ```
 lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes)
   setup/     the six setup steps and their controller
+  editor/    the editor screen and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path
 assets/
   themes/    the two shipped themes (manifest.json, config.json, wallpaper.jpg)
@@ -86,6 +103,6 @@ new launcher becomes Home in its place, setup can copy its theme across, and Und
   The Ruska wallpaper was drawn in code by Riku Pirttinokka; Dusk Peaks' shapes by Manas Arora, recoloured here
   (`tool/wallpapers/`).
 - ADB client: flutter_adb by Pepe Tiebosch, BSD-3-Clause, modified.
-- Font: Inter, SIL Open Font License 1.1.
+- Fonts: Inter, and Outfit (the launcher's, for the mini TV), both SIL Open Font License 1.1.
 
 The licence texts are in `licences/`.

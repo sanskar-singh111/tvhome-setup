@@ -16,6 +16,7 @@ class DeviceInfo {
     required this.homeClaimants,
     required this.installedLauncherVersion,
     required this.packages,
+    this.tvApps = const [],
   });
 
   final String manufacturer, brand, model, device, android, fingerprint;
@@ -28,6 +29,9 @@ class DeviceInfo {
   /// Our launcher's versionName if it's already on the TV.
   final String? installedLauncherVersion;
   final Set<String> packages;
+
+  /// Packages with a TV launcher entry (LEANBACK_LAUNCHER), in the TV's order: the apps a TV Home screen lists.
+  final List<String> tvApps;
 
   String get homePackage => homeComponent.split('/').first;
 
@@ -66,6 +70,8 @@ class DeviceInfo {
     'dumpsys package $launcherPackage | grep -m1 versionName',
     'echo @@packages',
     'pm list packages',
+    'echo @@apps',
+    'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER',
   ].join('; ');
 
   static DeviceInfo parse(String out) {
@@ -84,6 +90,9 @@ class DeviceInfo {
         .map((l) => l.substring(8))
         .toSet();
     final home = (s['home'] ?? '').trim().split('\n').last.trim();
+    final apps = <String>{
+      for (final m in RegExp(r'^\s*([A-Za-z0-9_.]+)/', multiLine: true).allMatches(s['apps'] ?? '')) m[1]!,
+    };
     return DeviceInfo(
       manufacturer: props['ro.product.manufacturer'] ?? '',
       brand: props['ro.product.brand'] ?? '',
@@ -96,6 +105,7 @@ class DeviceInfo {
       homeClaimants: claimants,
       installedLauncherVersion: version,
       packages: packages,
+      tvApps: apps.toList(),
     );
   }
 }

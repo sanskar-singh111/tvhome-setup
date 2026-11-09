@@ -45,6 +45,7 @@ class SetupEnvironment {
     required this.themes,
     this.wallpaperLuminance = const {},
     this.appVersion = '0.1.0',
+    this.fixedTime,
   });
   final Directory supportFolder;
 
@@ -64,6 +65,9 @@ class SetupEnvironment {
   static const defaultThemeId = 'dusk-peaks';
   ThemePack get defaultTheme => themes.firstWhere((t) => t.manifest.id == defaultThemeId, orElse: () => themes.first);
   final String appVersion;
+
+  /// A fixed time for the mini TV's clock (screenshots); null follows the clock.
+  final DateTime? fixedTime;
 }
 
 class SetupController extends ChangeNotifier {

@@ -29,6 +29,10 @@ flutter:
     - family: Inter
       fonts:
         - asset: assets/fonts/Inter.ttf
+    # The launcher's font, for the mini TV (from CleanYourTV, SIL OFL 1.1).
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit.ttf
   assets:
     - assets/themes/ruska/
     - assets/themes/dusk-peaks/

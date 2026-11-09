@@ -2,12 +2,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tvsetup/app.dart';
+import 'package:tvsetup/core/device_profile.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
+import 'package:tvsetup/editor/home_layout.dart';
+import 'package:tvsetup/editor/home_look.dart';
+import 'package:tvsetup/editor/mini_apps.dart';
+import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
+
+import 'support/fonts.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -76,4 +84,137 @@ void main() {
     expect(e.sendMessage, contains('isn\'t connected'));
     expect(e.unsent, isTrue);
   });
+
+  test('the launcher\'s rules for config values: defaults, ranges, colours', () {
+    final d = HomeLook.fromConfig(const {});
+    expect(
+      [d.columns, d.dockOpacity, d.ambientGlow, d.appGlow, d.focusOvershoot, d.alwaysShowNames],
+      [5, 100, true, false, true, false],
+    );
+    // Out of range or the wrong type: ignored, not clamped (Config.integer, Config.bool).
+    final odd = HomeLook.fromConfig(const {'columns': 9, 'dock_opacity': 20, 'app_glow': 'yes'});
+    expect([odd.columns, odd.dockOpacity, odd.appGlow], [5, 100, false]);
+    expect(HomeLook.fromConfig(const {'background_color': '#8007080D'}).background, const Color(0xFF07080D));
+    expect(
+      HomeLook.fromConfig(const {
+        'dock_taglines': ['a.b=First', 'a.b=Second', 'bad'],
+      }).dockTaglines,
+      {
+        'a.b': ['First', 'Second'],
+      },
+    );
+  });
+
+  test('the mini TV shows the TV\'s apps in the launcher\'s order', () {
+    // tv-preview's answer to the LEANBACK_LAUNCHER query, cut short.
+    final info = DeviceInfo.parse('''
+@@apps
+3 activities found:
+  Activity #0:
+    priority=3 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+    com.android.tv.settings/.MainSettings
+  Activity #1:
+    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false
+    com.netflix.ninja/pub.Show
+    com.gathin.tvhome/.MainActivity
+    com.mediatek.wwtv.tvcenter/stand.Player
+    org.videolan.vlc/.StartActivity
+    com.google.android.youtube.tv/com.google.android.apps.youtube.tv.activity.ShellActivity
+''');
+    expect(info.tvApps, [
+      'com.android.tv.settings',
+      'com.netflix.ninja',
+      'com.gathin.tvhome',
+      'com.mediatek.wwtv.tvcenter',
+      'org.videolan.vlc',
+      'com.google.android.youtube.tv',
+    ]);
+    // dock_apps first in their order, then the rest by name; never the launcher or the Live TV app.
+    expect(MiniApps.forTv(info.tvApps).map((a) => a.name), ['YouTube', 'Netflix', 'Settings', 'Videolan']);
+    expect(MiniApps.forTv(null).map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+  });
+
+  test('the dock sits where the launcher puts it on a 1080p TV', () {
+    // Measured on tv-preview with five apps per row: cards 139.5 x 78.5 dp from 79 dp, the dock's top at 382.5 dp,
+    // the band from 57 to 902.5 dp and 368.5 to 475 dp.
+    final l = HomeLayout.of(const HomeLook(), appCount: 10);
+    expect(l.cards.first, const Rect.fromLTWH(79, 382.5, 139.5, 78.5));
+    expect(l.cards[1].left, 244.5);
+    expect(l.band, const Rect.fromLTRB(57, 368.5, 902.5, 475));
+    expect(HomeLayout.spanBorders(5, 1656), [0, 331, 662, 993, 1324, 1656]); // the spare pixel goes last
+    // More apps per row: smaller tiles, the same band rules.
+    final eight = HomeLayout.of(const HomeLook(columns: 8), appCount: 8);
+    expect(eight.cards.length, 8);
+    expect(eight.cards.first.width, lessThan(100));
+  });
+
+  testWidgets('an Adjust change repaints only its own layer and bakes nothing new', (t) async {
+    await loadFonts();
+    t.view.physicalSize = const Size(1440, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final ruska = env.themes.firstWhere((x) => x.manifest.id == 'ruska').config;
+    await t.pumpWidget(miniTvAt(ruska));
+    await t.runAsync(
+      () => precacheImage(
+        MemoryImage(File('assets/themes/ruska/wallpaper.jpg').readAsBytesSync()),
+        t.element(find.byType(MiniTv)),
+      ),
+    );
+    await t.pumpAndSettle();
+    final before = Map.of(miniTvPaints);
+
+    for (final o in [30, 45, 60, 75, 90, 100]) {
+      await t.pumpWidget(miniTvAt({...ruska, 'dock_opacity': o}));
+    }
+    Map<String, int> since() => {
+      for (final k in {...before.keys, ...miniTvPaints.keys})
+        if ((miniTvPaints[k] ?? 0) != (before[k] ?? 0)) k: (miniTvPaints[k] ?? 0) - (before[k] ?? 0),
+    };
+    expect(since(), {'dock': 6}, reason: 'six dock opacities: six dock repaints, nothing else');
+
+    // Calm focus off: focus glides to the next app and back with the launcher's swing. Only the glass moves and the
+    // two tiles zoom; the wallpaper, header and glow stay as they were, and nothing is baked again.
+    before
+      ..clear()
+      ..addAll(miniTvPaints);
+    await t.pumpWidget(miniTvAt({...ruska, 'dock_opacity': 100, 'focus_overshoot': true}));
+    for (var i = 0; i < 150; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    final first = since();
+    expect(first.keys.toSet().difference({'glass', 'dock', 'hero', 'bake glass'}), isEmpty, reason: '$first');
+    expect(first['bake glass'] ?? 0, lessThanOrEqualTo(1), reason: 'one slab in the next app\'s colour, once');
+    expect(first['glass'], greaterThan(60), reason: 'the glass moves every frame of the glide');
+
+    // Calm focus back on: the same glide, critically damped, with every picture already baked.
+    before
+      ..clear()
+      ..addAll(miniTvPaints);
+    await t.pumpWidget(miniTvAt({...ruska, 'dock_opacity': 100, 'focus_overshoot': false}));
+    for (var i = 0; i < 150; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    final second = since();
+    expect(second.keys.toSet(), {'glass', 'dock', 'hero'}, reason: '$second');
+  });
 }
+
+/// The mini TV on its own, at the editor's size, with a theme's config as edited.
+Widget miniTvAt(Map<String, Object?> config) => MediaQuery(
+  data: const MediaQueryData(size: Size(1440, 900)),
+  child: Directionality(
+    textDirection: TextDirection.ltr,
+    child: Center(
+      child: SizedBox(
+        width: 880,
+        child: MiniTv(
+          config: config,
+          wallpaper: MemoryImage(File('assets/themes/ruska/wallpaper.jpg').readAsBytesSync()),
+          apps: MiniApps.forTv(null),
+          now: DateTime(2026, 11, 9, 20, 15),
+        ),
+      ),
+    ),
+  ),
+);

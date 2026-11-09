@@ -1,10 +1,11 @@
-// Real fonts for tests that render: Inter from the app's assets and Flutter's Material icon font.
+// Real fonts for tests that render: Inter and Outfit from the app's assets and Flutter's Material icon font.
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 
 Future<void> loadFonts() async {
   final inter = FontLoader('Inter')..addFont(rootBundle.load('assets/fonts/Inter.ttf'));
+  final outfit = FontLoader('Outfit')..addFont(rootBundle.load('assets/fonts/Outfit.ttf'));
   final flutterRoot = Platform.environment['FLUTTER_ROOT'] ?? '/opt/homebrew/share/flutter';
   final icons = FontLoader('MaterialIcons')
     ..addFont(
@@ -14,5 +15,5 @@ Future<void> loadFonts() async {
         ),
       ),
     );
-  await Future.wait([inter.load(), icons.load()]);
+  await Future.wait([inter.load(), outfit.load(), icons.load()]);
 }

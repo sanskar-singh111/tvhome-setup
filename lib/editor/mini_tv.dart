@@ -1,76 +1,903 @@
-// Where the live mini TV goes. For now: a 16:9 screen in a slim TV frame showing the theme's wallpaper, and a note that
-// the live preview comes next. The real one must draw the Home screen with the launcher's own rules (layout, dock,
-// glow, fonts), so what's shown here is what the TV shows.
+// The live mini TV: the launcher's Home screen for the theme being edited, drawn by the launcher's own rules (see
+// home_look.dart for the config keys, home_layout.dart for where things go) and with its font, Outfit, so what's
+// shown here is what the TV shows.
+//
+// It draws in the TV's own units (960 x 540 dp) scaled to fit. Like Night Wave, nothing is redrawn that didn't
+// change: the wallpaper is cropped and scaled once into a picture the size of the screen on this computer, the
+// glow is one small mask tinted with the app's colour, and the focus glass is one baked slab that only moves. The
+// header, the dock and the line above it are separate layers, each repainted only when what it shows changes, so
+// an Adjust change repaints one layer at most. Nothing is blurred.
+//
+// "Calm focus" only shows in motion: when it changes, focus steps to the next app and back with the launcher's own
+// springs (critically damped when calm, a swing past the tile when not). Reduced motion skips that.
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
-import '../ui/glass.dart';
-import '../ui/icons.dart';
 import '../ui/tokens.dart';
+import 'home_layout.dart';
+import 'home_look.dart';
+import 'mini_apps.dart';
 
-class MiniTvPlaceholder extends StatelessWidget {
-  const MiniTvPlaceholder({super.key, required this.wallpaper});
-  final ImageProvider wallpaper;
+class MiniTv extends StatefulWidget {
+  const MiniTv({
+    super.key,
+    required this.config,
+    required this.wallpaper,
+    required this.apps,
+    this.now,
+    this.use24h,
+    this.frame = true,
+  });
+
+  /// The theme's config.json as edited.
+  final Map<String, Object?> config;
+  final ImageProvider? wallpaper;
+  final List<MiniApp> apps;
+
+  /// A fixed time (tests, screenshots); null follows the clock.
+  final DateTime? now;
+
+  /// The TV's 24-hour setting; null follows this computer's.
+  final bool? use24h;
+
+  /// The slim TV frame around the screen. Off, the screen alone (for comparing with a screenshot).
+  final bool frame;
+
+  @override
+  State<MiniTv> createState() => MiniTvState();
+}
+
+class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
+  late HomeLook _look;
+  late HomeLayout _layout;
+  ui.Image? _wallpaper;
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+  Timer? _minute;
+  late DateTime _now;
+
+  /// Which tile has focus, as a position the glass glides along (0 is the first dock app), and each tile's zoom.
+  late final AnimationController _glide = AnimationController.unbounded(vsync: this);
+  late final AnimationController _zoomIn = AnimationController(
+    vsync: this,
+    value: 1,
+    duration: const Duration(milliseconds: 260), // AppAdapter's zoom in
+  );
+  int _focus = 0, _from = 0;
+  Timer? _back;
+
+  final _bakery = _Bakery();
+
+  @override
+  void initState() {
+    super.initState();
+    _apply();
+    _now = widget.now ?? DateTime.now();
+    _scheduleMinute();
+  }
+
+  void _apply() {
+    _look = HomeLook.fromConfig(widget.config);
+    _layout = HomeLayout.of(_look, appCount: widget.apps.length);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _resolve();
+  }
+
+  @override
+  void didUpdateWidget(MiniTv oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = _look;
+    _apply();
+    if (oldWidget.wallpaper != widget.wallpaper) _resolve();
+    if (widget.now != oldWidget.now) _now = widget.now ?? DateTime.now();
+    if (before.focusOvershoot != _look.focusOvershoot || before.advancedEffects != _look.advancedEffects) _showFocus();
+    if (_focus >= _layout.columns) _jumpTo(0);
+  }
+
+  void _resolve() {
+    final provider = widget.wallpaper;
+    if (provider == null) {
+      _stream?.removeListener(_listener!);
+      _stream = null;
+      if (_wallpaper != null) setState(() => _wallpaper = null);
+      return;
+    }
+    final stream = provider.resolve(createLocalImageConfiguration(context));
+    if (stream.key == _stream?.key) return;
+    _stream?.removeListener(_listener!);
+    _listener = ImageStreamListener((info, _) {
+      if (!mounted) return;
+      setState(() => _wallpaper = info.image);
+    });
+    _stream = stream..addListener(_listener!);
+  }
+
+  void _scheduleMinute() {
+    _minute?.cancel();
+    if (widget.now != null) return;
+    final now = DateTime.now();
+    _minute = Timer(Duration(seconds: 60 - now.second, milliseconds: -now.millisecond), () {
+      if (!mounted) return;
+      setState(() => _now = DateTime.now());
+      _scheduleMinute();
+    });
+  }
+
+  /// Steps focus to the next dock app and back, with the launcher's spring and zoom for the current setting.
+  void _showFocus() {
+    _back?.cancel();
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
+    if (!_look.animations || _layout.columns < 2) return;
+    _moveTo(1);
+    _back = Timer(const Duration(milliseconds: 1100), () {
+      if (mounted) _moveTo(0);
+    });
+  }
+
+  void _jumpTo(int i) {
+    _glide.value = i.toDouble();
+    _zoomIn.value = 1;
+    _focus = _from = i;
+  }
+
+  void _moveTo(int i) {
+    setState(() {
+      _from = _focus;
+      _focus = i;
+    });
+    // MainActivity: SpringAnimation on the glass, stiffness and damping by focus_overshoot and advanced_effects.
+    final calm = !_look.focusOvershoot;
+    final stiffness = calm ? (_look.advancedEffects ? 520.0 : 440.0) : (_look.advancedEffects ? 320.0 : 260.0);
+    final ratio = calm ? 1.0 : (_look.advancedEffects ? 0.76 : 0.58);
+    final spring = SpringDescription.withDampingRatio(mass: 1, stiffness: stiffness, ratio: ratio);
+    _glide.animateWith(SpringSimulation(spring, _glide.value, i.toDouble(), _glide.velocity));
+    _zoomIn.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _stream?.removeListener(_listener!);
+    _minute?.cancel();
+    _back?.cancel();
+    _glide.dispose();
+    _zoomIn.dispose();
+    _bakery.dispose();
+    super.dispose();
+  }
+
+  bool get _use24h => widget.use24h ?? MediaQuery.maybeAlwaysUse24HourFormatOf(context) ?? false;
+
+  MiniApp? _app(int i) => i < widget.apps.length ? widget.apps[i] : null;
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Preview of the TV. A live preview comes in a later version.',
-      child: AspectRatio(
-        aspectRatio: 16 / 9,
-        child: DecoratedBox(
-          // The frame: near black, like the TV's bezel, with the same 1 px edge as glass.
-          decoration: BoxDecoration(
-            color: const Color(0xFF05070D),
-            borderRadius: BorderRadius.circular(Radii.card + 2),
-            border: Border.all(color: Palette.glassBorder),
-            boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
+    final look = _look, layout = _layout;
+    final focused = _app(_focus);
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
+    final glowColor = focused?.color ?? const Color(0xFF444444);
+    final screen = LayoutBuilder(
+      builder: (context, box) {
+        final scale = box.maxWidth / HomeLayout.screen.width;
+        Widget layer(CustomPainter p) => RepaintBoundary(
+          child: CustomPaint(size: Size(box.maxWidth, box.maxWidth * 9 / 16), painter: p),
+        );
+        return ClipRect(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              layer(_WallpaperPainter(_bakery, _wallpaper, look.wallpaper, look.background, dpr)),
+              if (look.ambientGlow) layer(_GlowPainter(_bakery, look, glowColor, dpr)),
+              layer(_HeaderPainter(look, _now, _use24h, scale)),
+              layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
+              layer(_DockPainter(look, layout, widget.apps, _focus, _from, _zoomIn, scale)),
+              if (widget.apps.isNotEmpty)
+                layer(_GlassPainter(_bakery, look, layout, _glide, glowColor, look.appGlow, scale, dpr)),
+            ],
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(7),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(Radii.card - 4),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Image(image: wallpaper, fit: BoxFit.cover, excludeFromSemantics: true, gaplessPlayback: true),
-                  Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(Space.l),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 360),
-                        child: GlassCard(
-                          padding: const EdgeInsets.symmetric(horizontal: Space.l, vertical: 14),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(AppIcons.tv, color: Palette.white, size: 22),
-                              const SizedBox(width: Space.m),
-                              Flexible(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text('Live preview', style: Type.label),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      'Coming next: your Home screen, drawn here just as the TV draws it.',
-                                      style: Type.bodySmall,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        );
+      },
+    );
+    final labelled = Semantics(
+      image: true,
+      label: 'Preview of your TV\'s Home screen with ${focused?.name ?? 'no apps'} in focus',
+      child: ExcludeSemantics(
+        child: AspectRatio(aspectRatio: 16 / 9, child: screen),
       ),
     );
+    if (!widget.frame) return labelled;
+    return DecoratedBox(
+      // The frame: near black, like the TV's bezel, with the same 1 px edge as glass.
+      decoration: BoxDecoration(
+        color: const Color(0xFF05070D),
+        borderRadius: BorderRadius.circular(Radii.card + 2),
+        border: Border.all(color: Palette.glassBorder),
+        boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(7),
+        child: ClipRRect(borderRadius: BorderRadius.circular(Radii.card - 4), child: labelled),
+      ),
+    );
+  }
+}
+
+// ---- baked layers ------------------------------------------------------------------------------------------------
+
+/// How often each layer was painted and how many pictures were baked, counted in debug builds only, so a test can
+/// check that an Adjust change repaints just its own layer.
+@visibleForTesting
+final miniTvPaints = <String, int>{};
+
+void _counted(String layer) {
+  assert(() {
+    miniTvPaints[layer] = (miniTvPaints[layer] ?? 0) + 1;
+    return true;
+  }());
+}
+
+/// Pictures drawn once and reused until what they show or their size on screen changes. Each kind keeps one size;
+/// within it, a few variants (the glass in each app's colour) stay, so moving focus back and forth bakes nothing.
+class _Bakery {
+  final _images = <String, ui.Image>{};
+
+  ui.Image get(String kind, String size, String variant, int w, int h, void Function(Canvas c) draw, {int keep = 1}) {
+    final key = '$kind|$size|$variant';
+    final hit = _images[key];
+    if (hit != null) return hit;
+    // Another size: everything of this kind goes. The same size: the oldest variants go, keeping [keep] in all.
+    for (final k in _images.keys.where((k) => k.startsWith('$kind|') && !k.startsWith('$kind|$size|')).toList()) {
+      _images.remove(k)!.dispose();
+    }
+    final same = _images.keys.where((k) => k.startsWith('$kind|$size|')).toList();
+    for (final k in same.take(math.max(0, same.length - keep + 1))) {
+      _images.remove(k)!.dispose();
+    }
+    _counted('bake $kind');
+    final rec = ui.PictureRecorder();
+    draw(Canvas(rec));
+    final pic = rec.endRecording();
+    final image = pic.toImageSync(math.max(1, w), math.max(1, h));
+    pic.dispose();
+    return _images[key] = image;
+  }
+
+  void dispose() {
+    for (final i in _images.values) {
+      i.dispose();
+    }
+    _images.clear();
+  }
+}
+
+/// background_color, then the wallpaper as the launcher shows it: centre-cropped to fill the screen.
+class _WallpaperPainter extends CustomPainter {
+  _WallpaperPainter(this.bakery, this.image, this.on, this.background, this.dpr);
+  final _Bakery bakery;
+  final ui.Image? image;
+  final bool on;
+  final Color background;
+  final double dpr;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('wallpaper');
+    final w = (size.width * dpr).round(), h = (size.height * dpr).round();
+    final img = on ? image : null;
+    final baked = bakery.get('wall', '$w:$h', '${identityHashCode(img)}:${background.toARGB32()}', w, h, (c) {
+      c.drawColor(background, BlendMode.src);
+      if (img == null) return;
+      final src = centerCrop(img.width.toDouble(), img.height.toDouble(), w / h);
+      c.drawImageRect(
+        img,
+        src,
+        Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+    });
+    canvas.drawImageRect(baked, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Offset.zero & size, Paint());
+  }
+
+  /// ImageView.ScaleType.CENTER_CROP: the middle of the picture at the screen's shape.
+  static Rect centerCrop(double iw, double ih, double aspect) {
+    if (iw / ih > aspect) {
+      final cw = ih * aspect;
+      return Rect.fromLTWH((iw - cw) / 2, 0, cw, ih);
+    }
+    final ch = iw / aspect;
+    return Rect.fromLTWH(0, (ih - ch) / 2, iw, ch);
+  }
+
+  @override
+  bool shouldRepaint(_WallpaperPainter o) =>
+      o.image != image || o.on != on || o.background != background || o.dpr != dpr;
+}
+
+/// ambient_glow, glow_style radial (MainActivity.setAmbient): a 480 x 270 white mask stretched over the screen and
+/// tinted with the focused app's colour.
+class _GlowPainter extends CustomPainter {
+  _GlowPainter(this.bakery, this.look, this.color, this.dpr);
+  final _Bakery bakery;
+  final HomeLook look;
+  final Color color;
+  final double dpr;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('glow');
+    const w = 480.0, h = 270.0;
+    final f = look.glowFactor, s = look.glowSize / 100;
+    final mask = bakery.get('glow', '', '$f:$s', w.toInt(), h.toInt(), (c) {
+      Color a(int alpha) => Color.fromARGB(math.min(255, (alpha * math.max(0, f)).round()), 255, 255, 255);
+      c.drawRect(
+        const Rect.fromLTWH(0, 0, w, h),
+        Paint()
+          ..shader = ui.Gradient.radial(
+            Offset(w * 0.32, h * 0.42),
+            w * 0.62 * s,
+            [a(0x5C), a(0x26), a(0x00)],
+            [0, 0.45, 1],
+          ),
+      );
+    });
+    canvas.drawImageRect(
+      mask,
+      const Rect.fromLTWH(0, 0, w, h),
+      Offset.zero & size,
+      Paint()
+        ..filterQuality = FilterQuality.low
+        ..colorFilter = ColorFilter.mode(color.withAlpha(255), BlendMode.srcIn),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GlowPainter o) =>
+      o.color != color || o.look.glowFactor != look.glowFactor || o.look.glowSize != look.glowSize;
+}
+
+/// The focus glass (GlassView): a soft white fill, a bright sheen over the top 45 %, a crisp rim and an outer glow in
+/// thin rings, white or (app_glow) in the app's colour. Baked once per size and colour; gliding only moves it.
+class _GlassPainter extends CustomPainter {
+  _GlassPainter(this.bakery, this.look, this.layout, this.glide, this.accent, this.coloured, this.scale, this.dpr)
+    : super(repaint: glide);
+  final _Bakery bakery;
+  final HomeLook look;
+  final HomeLayout layout;
+  final Animation<double> glide;
+  final Color accent;
+  final bool coloured;
+  final double scale, dpr;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('glass');
+    if (layout.cards.isEmpty) return;
+    final card = layout.cards.first;
+    final z = look.focusScale;
+    const pad = 6.0;
+    final w = card.width * z + 2 * pad, h = card.height * z + 2 * pad;
+    final radius = layout.cardRadius * z;
+    final px = (w * scale * dpr).ceil(), py = (h * scale * dpr).ceil();
+    final k = scale * dpr;
+    final slab = bakery.get('glass', '$px:$py:$radius', '${coloured ? accent.toARGB32() : 0}', px, py, (c) {
+      c.scale(k);
+      paintGlass(c, Size(w, h), radius, coloured ? accent : null);
+    }, keep: 12);
+    // Between two dock tiles, along the glide.
+    final t = glide.value;
+    final i = t.floor().clamp(0, layout.columns - 1), j = (i + 1).clamp(0, layout.columns - 1);
+    final a = layout.cards[i].center, b = layout.cards[math.min(j, layout.cards.length - 1)].center;
+    final c = Offset.lerp(a, b, t - i)!;
+    final dst = Rect.fromCenter(center: c * scale, width: w * scale, height: h * scale);
+    canvas.drawImageRect(
+      slab,
+      Rect.fromLTWH(0, 0, px.toDouble(), py.toDouble()),
+      dst,
+      Paint()..filterQuality = FilterQuality.low,
+    );
+  }
+
+  /// GlassView.onDraw, in dp, for a view of [s] (the slab inset by 6 dp of glow).
+  static void paintGlass(Canvas c, Size s, double radius, Color? accent) {
+    const inset = 6.0;
+    final r = Rect.fromLTRB(inset, inset, s.width - inset, s.height - inset);
+    final rgb = accent == null ? 0xFFFFFF : accent.toARGB32() & 0xFFFFFF;
+    final glowAlpha = accent == null ? 0x30 : 0x70;
+    const rings = 12;
+    const step = inset / rings;
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = step + 0.25; // 0.5 px at density 2
+    for (var i = 0; i < rings; i++) {
+      final o = step * (i + 0.5);
+      final t = 1 - i / rings;
+      ring.color = Color(((glowAlpha * t).round() << 24) | rgb);
+      c.drawRRect(RRect.fromRectAndRadius(r.inflate(o), Radius.circular(radius + o)), ring);
+    }
+    final rr = RRect.fromRectAndRadius(r, Radius.circular(radius));
+    c.drawRRect(
+      rr,
+      Paint()
+        ..shader = ui.Gradient.linear(Offset.zero, Offset(0, s.height), const [Color(0x3DFFFFFF), Color(0x12FFFFFF)]),
+    );
+    c.save();
+    c.clipRect(Rect.fromLTRB(r.left, r.top, r.right, r.top + r.height * 0.45));
+    c.drawRRect(
+      rr,
+      Paint()
+        ..shader = ui.Gradient.linear(Offset.zero, Offset(0, s.height * 0.45), const [
+          Color(0x66FFFFFF),
+          Color(0x00FFFFFF),
+        ]),
+    );
+    c.restore();
+    final rim = accent == null
+        ? const Color(0xCCFFFFFF)
+        : Color(
+            0xE6000000 |
+                ((((rgb >> 16) & 0xFF) + 510) ~/ 3) << 16 |
+                ((((rgb >> 8) & 0xFF) + 510) ~/ 3) << 8 |
+                (((rgb & 0xFF) + 510) ~/ 3),
+          );
+    c.drawRRect(
+      rr,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..color = rim,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GlassPainter o) =>
+      o.look.focusScale != look.focusScale ||
+      o.layout.cards.isEmpty != layout.cards.isEmpty ||
+      (layout.cards.isNotEmpty && o.layout.cards.first != layout.cards.first) ||
+      o.layout.cards.length != layout.cards.length ||
+      o.accent != accent ||
+      o.coloured != coloured ||
+      o.scale != scale ||
+      o.dpr != dpr;
+}
+
+// ---- text -------------------------------------------------------------------------------------------------------
+
+/// Outfit as the launcher sets it: a weight on the variable font, letter spacing in em.
+TextStyle outfit(double size, double weight, Color color, {double em = 0}) => TextStyle(
+  fontFamily: 'Outfit',
+  fontSize: size,
+  fontVariations: [FontVariation('wght', weight)],
+  letterSpacing: em * size,
+  color: color,
+  height: 1.26, // Outfit's own line: ascent 1.0 + descent 0.26 em
+  leadingDistribution: TextLeadingDistribution.proportional,
+);
+
+TextPainter _text(String s, TextStyle style, {double? maxWidth, TextAlign align = TextAlign.left}) => TextPainter(
+  text: TextSpan(text: s, style: style),
+  textDirection: TextDirection.ltr,
+  textAlign: align,
+  maxLines: 1,
+  ellipsis: '…',
+)..layout(maxWidth: maxWidth ?? double.infinity);
+
+/// Paints [t] with its baseline at [baselineY].
+void _atBaseline(Canvas c, TextPainter t, double x, double baselineY) {
+  final b = t.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+  t.paint(c, Offset(x, baselineY - b));
+}
+
+const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const _months = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+/// The header: greeting, clock, AM/PM, the thin divider and the date on the left (activity_main.xml), the pills on
+/// the right. The baselines were measured on tv-preview, since Android's baseline alignment in the clock row isn't
+/// worth re-deriving: the clock at 93 dp and the date half a dp lower, AM/PM 6.25 dp above the clock, the greeting
+/// at 37.5 dp. Every text edge then lands within a pixel of the launcher's.
+class _HeaderPainter extends CustomPainter {
+  _HeaderPainter(this.look, this.now, this.use24h, this.scale);
+  final HomeLook look;
+  final DateTime now;
+  final bool use24h;
+  final double scale;
+
+  /// MainActivity.updateGreeting, English hours.
+  static String greeting(int hour) => hour < 5
+      ? 'Good night'
+      : hour < 12
+      ? 'Good morning'
+      : hour < 17
+      ? 'Good afternoon'
+      : hour < 22
+      ? 'Good evening'
+      : 'Good night';
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('header');
+    canvas.scale(scale);
+    final g = greeting(now.hour) + (look.greetingName.isEmpty ? '' : ', ${look.greetingName}');
+    _atBaseline(canvas, _text(g.toUpperCase(), outfit(12, 500, const Color(0x8CFFFFFF), em: 0.22)), 60, 37.5);
+
+    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
+    final mm = now.minute.toString().padLeft(2, '0');
+    final time = use24h ? '${now.hour.toString().padLeft(2, '0')}:$mm' : '$h12:$mm';
+    const base = 93.0;
+    final clock = _text(time, outfit(52, 300, const Color(0xFFFFFFFF), em: -0.04));
+    _atBaseline(canvas, clock, 56, base);
+    var x = 56 + clock.width + 6;
+    if (!use24h) {
+      final ampm = _text(now.hour < 12 ? 'AM' : 'PM', outfit(15, 500, const Color(0xB3FFFFFF), em: 0.08));
+      _atBaseline(canvas, ampm, x, base - 6.25);
+      x += ampm.width;
+    }
+    x += 16;
+    canvas.drawRect(Rect.fromLTWH(x, 72.5, 1, 26), Paint()..color = const Color(0x33FFFFFF));
+    x += 1 + 16;
+    // date_format "EEEE  d MMMM": Android's resource compiler folds the two spaces into one.
+    final date = '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]}'.toUpperCase();
+    _atBaseline(canvas, _text(date, outfit(14, 400, const Color(0xA6FFFFFF), em: 0.14)), x, base + 0.5);
+
+    // The pills, right to left from the right padding: Settings, [reorder], Wi-Fi, Inputs.
+    final pills = <(String?, String)>[
+      if (look.showInputsPill) (look.iconOnlyButtons ? null : 'Inputs', LauncherIcons.input),
+      if (look.showNetworkPill) (look.iconOnlyButtons ? null : 'Wi-Fi', LauncherIcons.wifi),
+      if (look.reorderButton) (null, LauncherIcons.swapVert),
+      (look.iconOnlyButtons ? null : 'Settings', LauncherIcons.settings),
+    ];
+    var right = HomeLayout.screen.width - 56;
+    final bottom = HomeLayout.pillsBottom;
+    for (final (label, icon) in pills.reversed) {
+      final t = label == null ? null : _text(label, outfit(15, 500, const Color(0xFFFFFFFF), em: 0.01));
+      final w = t == null ? 42.0 : 16 + 22 + 9 + t.width + 20;
+      final r = Rect.fromLTWH(right - w, bottom - 42, w, 42);
+      paintPill(canvas, r);
+      final iconLeft = t == null ? r.left + 10 : r.left + 16;
+      LauncherIcons.paint(canvas, icon, Rect.fromLTWH(iconLeft, r.top + 10, 22, 22), const Color(0xFFFFFFFF));
+      if (t != null) t.paint(canvas, Offset(iconLeft + 22 + 9, r.top + (42 - t.height) / 2 - 0.5));
+      right = r.left - 10;
+    }
+  }
+
+  /// pill_bg.xml, unfocused: white 18 % fading to 8 % downwards, a 1 dp edge, 21 dp corners.
+  static void paintPill(Canvas c, Rect r) {
+    final rr = RRect.fromRectAndRadius(r, const Radius.circular(21));
+    c.drawRRect(
+      rr,
+      Paint()..shader = ui.Gradient.linear(r.topCenter, r.bottomCenter, const [Color(0x2EFFFFFF), Color(0x14FFFFFF)]),
+    );
+    c.drawRRect(
+      rr.deflate(0.5),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = const Color(0x38FFFFFF),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_HeaderPainter o) =>
+      o.now.minute != now.minute ||
+      o.now.hour != now.hour ||
+      o.now.day != now.day ||
+      o.use24h != use24h ||
+      o.scale != scale ||
+      o.look.greetingName != look.greetingName ||
+      o.look.showInputsPill != look.showInputsPill ||
+      o.look.showNetworkPill != look.showNetworkPill ||
+      o.look.reorderButton != look.reorderButton ||
+      o.look.iconOnlyButtons != look.iconOnlyButtons;
+}
+
+/// The line above the dock (showHero): the focused dock app's name in 48 sp light (dock_title), or its tagline in
+/// 30 sp (dock_taglines), 40 dp above the dock's tiles.
+class _HeroPainter extends CustomPainter {
+  _HeroPainter(this.look, this.layout, this.focused, this.scale, this.first);
+  final HomeLook look;
+  final HomeLayout layout;
+  final MiniApp? focused, first;
+  final double scale;
+
+  String get label {
+    final app = focused;
+    if (app == null || !look.dockRow) return '';
+    final lines = look.dockTaglines[app.package];
+    if (lines != null) return lines.first;
+    return look.dockTitle ? app.name : '';
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('hero');
+    final s = label;
+    if (s.isEmpty || layout.cards.isEmpty) return;
+    canvas.scale(scale);
+    final tagline = look.dockTaglines.isNotEmpty;
+    final size0 = tagline ? 30.0 : 48.0;
+    final t = _text(s, outfit(size0, 300, const Color(0xFFFFFFFF), em: tagline ? 0 : -0.02));
+    final top = layout.heroTop(size0 * 1.26);
+    final x = !tagline
+        ? layout.heroLeft
+        : look.taglineCentered
+        ? (HomeLayout.screen.width - t.width) / 2
+        : layout.cards.first.left;
+    t.paint(canvas, Offset(x, top + (size0 * 1.26 - t.height) / 2));
+  }
+
+  @override
+  bool shouldRepaint(_HeroPainter o) =>
+      o.label != label ||
+      o.scale != scale ||
+      o.layout.cards.firstOrNull != layout.cards.firstOrNull ||
+      o.look.taglineCentered != look.taglineCentered ||
+      o.look.dockTaglines.isEmpty != look.dockTaglines.isEmpty;
+}
+
+/// The dock's band (DockDecoration) and every tile (item_app.xml): a dark card with the app's icon and name, or its
+/// banner; the focused one zoomed (AppAdapter's focus listener), names under the tiles with always_show_names.
+class _DockPainter extends CustomPainter {
+  _DockPainter(this.look, this.layout, this.apps, this.focus, this.from, this.zoom, this.scale) : super(repaint: zoom);
+  final HomeLook look;
+  final HomeLayout layout;
+  final List<MiniApp> apps;
+  final int focus, from;
+  final Animation<double> zoom;
+  final double scale;
+
+  /// The zoom's curve: a swing past 1.10 (OvershootInterpolator 1.6) normally, a plain ease with calm focus.
+  double _grow(double t) {
+    if (look.focusOvershoot) {
+      const k = 1.6;
+      final u = t - 1;
+      return u * u * ((k + 1) * u + k) + 1;
+    }
+    return 1 - math.pow(1 - t, 3).toDouble(); // DecelerateInterpolator(1.5)
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('dock');
+    canvas.scale(scale);
+    canvas.clipRect(Rect.fromLTRB(0, layout.gridTop, HomeLayout.screen.width, HomeLayout.screen.height));
+    final band = layout.band;
+    if (band != null) {
+      final rr = RRect.fromRectAndRadius(band, Radius.circular(layout.bandRadius));
+      final fill = Paint();
+      if (look.dockGlass) {
+        fill.shader = ui.Gradient.linear(band.topCenter, band.bottomCenter, const [
+          Color(0x24FFFFFF),
+          Color(0x0DFFFFFF),
+        ]);
+      } else {
+        fill.color = Color(((look.dockOpacity * 2.55).round() << 24) | 0x141416);
+      }
+      canvas.drawRRect(rr, fill);
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1
+          ..color = look.dockGlass ? const Color(0x38FFFFFF) : const Color(0x1FFFFFFF),
+      );
+    }
+    final z = look.focusScale;
+    final t = zoom.value;
+    for (var i = 0; i < layout.cards.length; i++) {
+      final app = i < apps.length ? apps[i] : null;
+      if (app == null) continue; // a free dock slot keeps its place but shows nothing
+      final s = i == focus
+          ? 1 + (z - 1) * _grow(t)
+          : i == from && from != focus
+          ? 1 + (z - 1) * (1 - t)
+          : 1.0;
+      _tile(canvas, layout.cards[i], app, s);
+      final nameAlpha = i == focus ? 1.0 : (look.alwaysShowNames ? 0.75 : 0.0);
+      final shown = !look.dockRow || i >= layout.columns || look.alwaysShowNames;
+      if (shown && nameAlpha > 0 && i < layout.names.length) {
+        final r = layout.names[i].translate(0, i == focus ? 4 : -6);
+        final n = _text(
+          app.name,
+          outfit(14, 500, Color.fromRGBO(255, 255, 255, 0.95 * nameAlpha), em: 0.02),
+          maxWidth: r.width,
+          align: TextAlign.center,
+        );
+        n.paint(canvas, Offset(r.left + (r.width - n.width) / 2, r.top + (r.height - n.height) / 2));
+      }
+    }
+  }
+
+  void _tile(Canvas canvas, Rect card, MiniApp app, double s) {
+    canvas.save();
+    canvas.translate(card.center.dx, card.center.dy);
+    canvas.scale(s);
+    canvas.translate(-card.width / 2, -card.height / 2);
+    final r = Offset.zero & card.size;
+    final rr = RRect.fromRectAndRadius(r, Radius.circular(layout.cardRadius));
+    canvas.clipRRect(rr);
+    final banner = app.banner;
+    if (banner != null) {
+      canvas.drawRect(r, Paint()..color = banner);
+      _bannerMark(canvas, r, app);
+    } else {
+      canvas.drawRect(r, Paint()..color = const Color(0xFF1C1C1E));
+      // The icon: 48 dp, centred, then lifted by its 14 dp bottom margin (FrameLayout centres first and subtracts
+      // the margin after); the label 8 dp from the bottom, in Outfit's default instance (the launcher sets no weight
+      // on it, so the variable font's default, 100, is drawn).
+      final icon = Rect.fromLTWH((r.width - 48) / 2, (r.height - 48) / 2 - 14, 48, 48);
+      _icon(canvas, icon, app);
+      final label = _text(
+        app.name,
+        outfit(13, 100, const Color(0xFFFFFFFF)),
+        maxWidth: r.width - 20,
+        align: TextAlign.center,
+      );
+      label.paint(canvas, Offset((r.width - label.width) / 2, r.height - 8 - label.height));
+    }
+    canvas.restore();
+  }
+
+  static void _icon(Canvas c, Rect r, MiniApp app) {
+    switch (app.mark) {
+      case MiniMark.ring:
+        // tv-preview's stand-in apps: a square in the app's colour with a white ring.
+        c.drawRect(r, Paint()..color = app.color);
+        c.drawCircle(
+          r.center,
+          r.width * 0.245,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = r.width * 0.055
+            ..color = const Color(0xFFFFFFFF),
+        );
+      case MiniMark.initial || MiniMark.play:
+        c.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(r.width * 0.23)), Paint()..color = app.color);
+        final t = _text(app.name.characters.first.toUpperCase(), outfit(26, 600, const Color(0xFFFFFFFF)));
+        t.paint(c, r.center - Offset(t.width / 2, t.height / 2));
+    }
+  }
+
+  static void _bannerMark(Canvas c, Rect r, MiniApp app) {
+    final name = _text(app.name, outfit(r.height * 0.3, 700, const Color(0xFF282828), em: -0.03));
+    final markW = app.mark == MiniMark.play ? r.height * 0.36 : 0.0;
+    final total = markW + (markW > 0 ? r.height * 0.05 : 0) + name.width;
+    var x = (r.width - total) / 2;
+    if (markW > 0) {
+      final m = Rect.fromLTWH(x, r.center.dy - markW * 0.35, markW, markW * 0.7);
+      c.drawRRect(RRect.fromRectAndRadius(m, Radius.circular(markW * 0.18)), Paint()..color = app.color);
+      final tri = Path()
+        ..moveTo(m.left + m.width * 0.4, m.top + m.height * 0.28)
+        ..lineTo(m.left + m.width * 0.66, m.center.dy)
+        ..lineTo(m.left + m.width * 0.4, m.bottom - m.height * 0.28)
+        ..close();
+      c.drawPath(tri, Paint()..color = const Color(0xFFFFFFFF));
+      x += markW + r.height * 0.05;
+    }
+    name.paint(c, Offset(x, r.center.dy - name.height / 2));
+  }
+
+  @override
+  bool shouldRepaint(_DockPainter o) =>
+      o.focus != focus ||
+      o.from != from ||
+      o.scale != scale ||
+      o.apps != apps ||
+      o.layout.columns != layout.columns ||
+      o.layout.cards.length != layout.cards.length ||
+      o.layout.band != layout.band ||
+      o.look.dockOpacity != look.dockOpacity ||
+      o.look.dockGlass != look.dockGlass ||
+      o.look.alwaysShowNames != look.alwaysShowNames ||
+      o.look.focusScale != look.focusScale ||
+      o.look.focusOvershoot != look.focusOvershoot ||
+      o.look.dockRow != look.dockRow;
+}
+
+/// The launcher's pill icons (res/drawable, 24 x 24 vector paths), drawn with a minimal path reader.
+abstract final class LauncherIcons {
+  static const input =
+      'M18,7V4c0,-1.1 -0.9,-2 -2,-2H8C6.9,2 6,2.9 6,4v3H5v6l3,6v3h8v-3l3,-6V7H18zM8,4h8v3h-2V5h-1v2h-2V5h-1v2H8V4z';
+  static const wifi =
+      'M1,9l2,2c4.97,-4.97 13.03,-4.97 18,0l2,-2C16.93,2.93 7.08,2.93 1,9zM9,17l3,3 3,-3c-1.65,-1.66 -4.34,-1.66 -6,0z'
+      'M5,13l2,2c2.76,-2.76 7.24,-2.76 10,0l2,-2C15.14,9.14 8.87,9.14 5,13z';
+  static const settings =
+      'M19.14,12.94c0.04,-0.3 0.06,-0.61 0.06,-0.94c0,-0.32 -0.02,-0.64 -0.07,-0.94l2.03,-1.58c0.18,-0.14 0.23,-0.41 '
+      '0.12,-0.61l-1.92,-3.32c-0.12,-0.22 -0.37,-0.29 -0.59,-0.22l-2.39,0.96c-0.5,-0.38 -1.03,-0.7 -1.62,-0.94L14.4,'
+      '2.81c-0.04,-0.24 -0.24,-0.41 -0.48,-0.41h-3.84c-0.24,0 -0.43,0.17 -0.47,0.41L9.25,5.35C8.66,5.59 8.12,5.92 '
+      '7.63,6.29L5.24,5.33c-0.22,-0.08 -0.47,0 -0.59,0.22L2.74,8.87C2.62,9.08 2.66,9.34 2.86,9.48l2.03,1.58C4.84,'
+      '11.36 4.8,11.69 4.8,12s0.02,0.64 0.07,0.94l-2.03,1.58c-0.18,0.14 -0.23,0.41 -0.12,0.61l1.92,3.32c0.12,0.22 '
+      '0.37,0.29 0.59,0.22l2.39,-0.96c0.5,0.38 1.03,0.7 1.62,0.94l0.36,2.54c0.05,0.24 0.24,0.41 0.48,0.41h3.84c0.24,'
+      '0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,'
+      '-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s'
+      '3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z';
+  static const swapVert = 'M16,17.01V10h-2v7.01h-3L15,21l4,-3.99h-3zM9,3L5,6.99h3V14h2V6.99h3L9,3z';
+
+  static final _cache = <String, Path>{};
+
+  static void paint(Canvas c, String data, Rect box, Color color) {
+    final p = _cache.putIfAbsent(data, () => parse(data));
+    c.save();
+    c.translate(box.left, box.top);
+    c.scale(box.width / 24, box.height / 24);
+    c.drawPath(p, Paint()..color = color);
+    c.restore();
+  }
+
+  /// SVG path data with M L H V C S Z, absolute and relative: what the launcher's icons use.
+  static Path parse(String d) {
+    final p = Path();
+    final tokens = RegExp(r'[MmLlHhVvCcSsZz]|-?\d*\.?\d+(?:[eE][-+]?\d+)?').allMatches(d).map((m) => m[0]!).toList();
+    var i = 0, cmd = 'M';
+    var x = 0.0, y = 0.0, sx = 0.0, sy = 0.0, cx = 0.0, cy = 0.0;
+    double n() => double.parse(tokens[i++]);
+    while (i < tokens.length) {
+      if (RegExp(r'[A-Za-z]').hasMatch(tokens[i])) cmd = tokens[i++];
+      final rel = cmd == cmd.toLowerCase();
+      final ox = rel ? x : 0.0, oy = rel ? y : 0.0;
+      switch (cmd.toUpperCase()) {
+        case 'M':
+          x = ox + n();
+          y = oy + n();
+          p.moveTo(x, y);
+          sx = cx = x;
+          sy = cy = y;
+          cmd = rel ? 'l' : 'L';
+        case 'L':
+          x = ox + n();
+          y = oy + n();
+          p.lineTo(x, y);
+          cx = x;
+          cy = y;
+        case 'H':
+          x = ox + n();
+          p.lineTo(x, y);
+          cx = x;
+          cy = y;
+        case 'V':
+          y = (rel ? y : 0.0) + n();
+          p.lineTo(x, y);
+          cx = x;
+          cy = y;
+        case 'C':
+          final x1 = ox + n(), y1 = oy + n(), x2 = ox + n(), y2 = oy + n();
+          x = ox + n();
+          y = oy + n();
+          p.cubicTo(x1, y1, x2, y2, x, y);
+          cx = x2;
+          cy = y2;
+        case 'S':
+          final x1 = 2 * x - cx, y1 = 2 * y - cy;
+          final x2 = ox + n(), y2 = oy + n();
+          x = ox + n();
+          y = oy + n();
+          p.cubicTo(x1, y1, x2, y2, x, y);
+          cx = x2;
+          cy = y2;
+        case 'Z':
+          p.close();
+          x = cx = sx;
+          y = cy = sy;
+      }
+    }
+    return p;
   }
 }

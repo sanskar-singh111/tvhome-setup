@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/theme_pack.dart';
 import '../setup/setup_controller.dart';
+import 'mini_apps.dart';
 
 enum AdjustKind { toggle, slider, stepper }
 
@@ -125,6 +126,22 @@ class EditorController extends ChangeNotifier {
   }
 
   bool get hasOverrides => _mine.isNotEmpty;
+
+  /// The theme's config.json as edited, for the mini TV.
+  Map<String, Object?> get config => {...theme.config, ..._mine};
+
+  /// The TV's apps as the launcher would order them, worked out once per TV.
+  List<MiniApp> get apps {
+    final tvApps = setup.profile?.info.tvApps;
+    if (!identical(tvApps, _appsFor) || _apps == null) {
+      _appsFor = tvApps;
+      _apps = MiniApps.forTv(tvApps);
+    }
+    return _apps!;
+  }
+
+  List<String>? _appsFor;
+  List<MiniApp>? _apps;
 
   /// The theme as edited: its files, with config.json carrying the changes.
   ThemePack draft() {

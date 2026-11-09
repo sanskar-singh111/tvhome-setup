@@ -79,6 +79,7 @@ void main() {
       launcherApk: Uint8List(1),
       themes: themes,
       wallpaperLuminance: {for (final t in themes) t.manifest.id: await measureLuminance(t.files['wallpaper.jpg']!)},
+      fixedTime: DateTime(2026, 11, 9, 20, 15),
     );
   });
 
