@@ -15,6 +15,7 @@ import 'package:crypto/crypto.dart';
 import 'device_profile.dart';
 import 'launcher_info.dart';
 import 'playback_guard.dart';
+import 'safe_write.dart';
 import 'setup_log.dart';
 import 'theme_choice.dart';
 import 'theme_pack.dart';
@@ -137,6 +138,12 @@ class Installer {
   static String tvIdOf(DeviceInfo info) =>
       md5.convert(utf8.encode('${info.manufacturer}-${info.model}-${info.fingerprint}')).toString().substring(0, 12);
   File get _localBackup => File('${backupFolder.path}/$tvId.json');
+
+  /// Written whole to a temporary name and flushed, then renamed: a record on this computer is never half written.
+  static void _writeLocal(File f, List<int> bytes) {
+    final t = File('${f.path}.new')..writeAsBytesSync(bytes, flush: true);
+    t.renameSync(f.path);
+  }
 
   bool get _sameVersion => info.installedLauncherVersion == launcher.versionName;
 
@@ -300,11 +307,15 @@ class Installer {
     );
     final json = const JsonEncoder.withIndent('  ').convert(b.toJson());
     backupFolder.createSync(recursive: true);
-    _localBackup.writeAsStringSync(json);
-    // On the TV too, in a place that survives removing the launcher. Written only if no record is there yet.
-    await tv.push(Uint8List.fromList(utf8.encode(json)), '${Backup.remotePath}.new');
+    _writeLocal(_localBackup, utf8.encode(json));
+    // On the TV too, in a place that survives removing the launcher. Written only if no record is there yet, and only
+    // once the copy sent is checked whole.
+    final bytes = Uint8List.fromList(utf8.encode(json));
+    await tv.push(bytes, '${Backup.remotePath}.new');
     await tv.run(
-      '[ -f ${Backup.remotePath} ] || mv ${Backup.remotePath}.new ${Backup.remotePath}; rm -f ${Backup.remotePath}.new',
+      'case "\$(md5sum ${Backup.remotePath}.new 2>/dev/null)" in ${md5.convert(bytes)}*) '
+      '[ -f ${Backup.remotePath} ] || mv ${Backup.remotePath}.new ${Backup.remotePath} ;; esac; '
+      'rm -f ${Backup.remotePath}.new; sync',
     );
     log.add('backup: saved (home ${b.homeComponent}, stock ${b.stockLauncher}, a11y ${b.a11yServices})');
     return b;
@@ -342,6 +353,7 @@ class Installer {
         timeout: const Duration(minutes: 2),
       );
     }
+    await tv.run('sync', timeout: const Duration(minutes: 1));
     if (_localTheme.existsSync()) _localTheme.deleteSync(recursive: true);
     var bytes = 0;
     for (final n in names) {
@@ -353,54 +365,64 @@ class Installer {
         );
       File('${_localTheme.path}/$n')
         ..createSync(recursive: true)
-        ..writeAsBytesSync(data);
+        ..writeAsBytesSync(data, flush: true);
       bytes += data.length;
     }
     log.add('backup: saved ${files.length} theme files (${_kb(bytes)}), checked');
     return (files: files, readable: true);
   }
 
-  /// Puts the saved theme back and checks every file's MD5. Only what differs is written; files the setup added are
-  /// removed.
+  /// Whether the launcher can open a file the shell copied into its folder; found out once per TV.
+  bool? _cpReadable;
+
   /// Writes [names] from [fromDir] on the TV into the launcher's theme folder, so the launcher can open them. [sums]
-  /// gives each file's MD5, used to check the first one through the launcher's own provider.
+  /// gives each file's MD5. Every file is checked before it takes the place of the old one (lib/core/safe_write.dart),
+  /// so a write that's cut off never leaves an empty or half-written file, and everything is synced to storage.
   Future<void> _writeThemeFiles(String fromDir, List<String> names, Map<String, String> sums, String why) async {
-    final keep = fromDir, write = names, saved = sums;
+    if (names.isEmpty) return;
     final dir = launcher.themeDir, uri = launcher.themeUri;
-    // How to write: the launcher must be able to open every file. On many TVs a file the shell copies into the
-    // launcher's folder is readable by the launcher, and cp is fast. Where it isn't (theme.sh notes Android 14), each
-    // file goes through the launcher's provider, about a second a file. One file is copied first, then read back
-    // through the provider, which opens it as the launcher: the same check the launcher itself would face.
-    var useCp = false;
-    if (write.isNotEmpty) {
-      final n = write.first;
-      final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
-      final back = (await tv.run(
-        '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; '
-        'cp $keep/$n $dir/$n 2>/dev/null && content read --uri $uri/$n 2>/dev/null | md5sum',
-      )).trim();
-      useCp = back.startsWith(saved[n]!);
-      log.add(
-        '$why: the launcher ${useCp ? 'can' : 'can\'t'} read a copied file, so files go back with '
-        '${useCp ? 'cp' : 'its provider'}',
+    SafeItem item(String n) => (src: '$fromDir/$n', name: n, sum: sums[n]!);
+    final done = <String>{};
+    Future<void> write(List<String> part, {required bool provider}) async {
+      final out = await tv.run(
+        SafeWrite.script(dir: dir, uri: uri, provider: provider, items: [for (final n in part) item(n)]),
+        timeout: Duration(seconds: 30 + (provider ? 3 : 0) * part.length),
       );
+      final r = SafeWrite.parse(out);
+      if (r.recovered.isNotEmpty) log.add('$why: put back ${r.recovered} after an earlier write was cut off');
+      final missing = part.where((n) => !r.ok.contains(n)).toList();
+      if (missing.isNotEmpty || !r.synced) {
+        throw StepFailed(
+          'Part of the theme couldn\'t be written. Your files were kept as they were. Try again.',
+          detail: '$why: not written ${missing.take(10).toList()}${r.synced ? '' : ' (output cut off before sync)'}',
+        );
+      }
+      done.addAll(part);
     }
-    final batch = useCp ? 200 : 50;
-    for (var i = 0; i < write.length; i += batch) {
-      final part = write.sublist(i, min(i + batch, write.length));
-      await tv.run(
-        part
-            .map((n) {
-              final folder = n.contains('/') ? n.substring(0, n.lastIndexOf('/')) : null;
-              final prep = '${folder == null ? '' : 'mkdir -p $dir/$folder 2>/dev/null; '}rm -f $dir/$n 2>/dev/null; ';
-              if (useCp) return '${prep}cp $keep/$n $dir/$n';
-              // theme.sh's put(), from the copy kept on the TV: the provider writes the file as the launcher.
-              return '$prep{ o=\$(content write --uri $uri/$n < $keep/$n 2>&1) && case "\$o" in *\'Unsupported operation\'*) false ;; esac; } '
-                  '|| cp $keep/$n $dir/$n';
-            })
-            .join('; '),
-        timeout: Duration(seconds: 30 + (useCp ? 0 : 2 * part.length)),
+
+    // How to write: the launcher must be able to open every file. On many TVs a file the shell copies into the
+    // launcher's folder is readable by the launcher, and copying is fast. Where it isn't (theme.sh notes Android 14),
+    // each file goes through the launcher's provider, about a second a file. One file is written by copy first, then
+    // read back through the provider, which opens it as the launcher: the same check the launcher itself would face.
+    if (_cpReadable == null) {
+      final n = names.first;
+      await write([n], provider: false);
+      final back = (await tv.run('content read --uri $uri/$n 2>/dev/null | md5sum')).trim();
+      _cpReadable = back.startsWith(sums[n]!);
+      log.add(
+        '$why: the launcher ${_cpReadable! ? 'can' : 'can\'t'} read a copied file, so files are written with '
+        '${_cpReadable! ? 'copy, check and rename' : 'its provider, checked and kept until each one reads back'}',
       );
+      if (_cpReadable!) {
+        done.add(n);
+      } else {
+        done.remove(n);
+      }
+    }
+    final rest = names.where((n) => !done.contains(n)).toList();
+    final batch = _cpReadable! ? 100 : 50;
+    for (var i = 0; i < rest.length; i += batch) {
+      await write(rest.sublist(i, min(i + batch, rest.length)), provider: !_cpReadable!);
     }
   }
 
@@ -459,14 +481,14 @@ class Installer {
         detail: 'checksum differs: $wrong',
       );
     }
-    final rev = List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-    await tv.push(Uint8List.fromList(utf8.encode(rev)), _stage('theme_revision'));
-    await tv.run(_put('theme_revision'));
+    await _writeRevision();
     await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
     log.add('copy theme: ${files.length} files match, and the launcher was restarted');
     return files.length;
   }
 
+  /// Puts the saved theme back and checks every file's MD5. Only what differs is written; files the setup added are
+  /// removed.
   Future<int> restoreTheme(Map<String, String> saved) async {
     final now = await remoteSums();
     if (now == null)
@@ -679,13 +701,23 @@ class Installer {
 
   // ---- theme, sent as a delta ----
 
-  String _stage(String name) => '/data/local/tmp/tvsetup-theme-${name.replaceAll('/', '-')}';
+  /// Theme files are sent here first, then written into the launcher's folder from it.
+  static const sendStage = '/data/local/tmp/tvsetup-theme-send';
 
-  /// theme.sh's put(): through the launcher's ThemeProvider so the file belongs to the launcher, cp as the fallback.
-  String _put(String name) {
-    final dir = launcher.themeDir, uri = launcher.themeUri, s = _stage(name);
-    return 'rm -f $dir/$name 2>/dev/null; { o=\$(content write --uri $uri/$name < $s 2>&1) && case "\$o" in '
-        "*'Unsupported operation'*) false ;; esac; } || cp $s $dir/$name 2>/dev/null; rm -f $s";
+  /// A new revision tells the launcher to drop on-TV layout choices, even when config.json didn't change.
+  Future<void> _writeRevision() async {
+    final rev = Uint8List.fromList(
+      utf8.encode(List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join()),
+    );
+    await tv.run('mkdir -p $sendStage');
+    await tv.push(rev, '$sendStage/theme_revision');
+    await _writeThemeFiles(
+      sendStage,
+      const ['theme_revision'],
+      {'theme_revision': md5.convert(rev).toString()},
+      'theme',
+    );
+    await tv.run('rm -f $sendStage/theme_revision');
   }
 
   /// One rm for everything (fast), then the launcher's provider only for what the shell wasn't allowed to remove:
@@ -763,18 +795,21 @@ class Installer {
     log.add(
       'theme ${t.manifest.id}: send ${p.send}, delete ${p.delete}${remote == null ? ' (folder not readable, sending all)' : ''}',
     );
-    await tv.run('mkdir -p ${launcher.themeDir} 2>/dev/null; true');
+    // Sent to a stage first, then each file is checked and takes the old one's place only when it's whole.
+    final folders = {
+      for (final n in p.send)
+        if (n.contains('/')) n.substring(0, n.lastIndexOf('/')),
+    };
+    await tv.run(
+      ['rm -rf $sendStage', 'mkdir -p $sendStage', for (final f in folders) 'mkdir -p $sendStage/$f'].join('; '),
+    );
     for (final name in p.send) {
-      final folder = name.contains('/') ? name.substring(0, name.indexOf('/')) : null;
-      if (folder != null) await tv.run('mkdir -p ${launcher.themeDir}/$folder 2>/dev/null; true');
-      await tv.push(t.files[name]!, _stage(name));
-      await tv.run(_put(name));
+      await tv.push(t.files[name]!, '$sendStage/$name');
     }
+    await _writeThemeFiles(sendStage, p.send, t.sums, 'theme');
+    await tv.run('rm -rf $sendStage');
     if (p.delete.isNotEmpty) await _deleteAll(p.delete);
-    // A new revision tells the launcher to drop on-TV layout choices, even when config.json didn't change.
-    final rev = List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-    await tv.push(Uint8List.fromList(utf8.encode(rev)), _stage('theme_revision'));
-    await tv.run(_put('theme_revision'));
+    await _writeRevision();
     final after = await remoteSums();
     if (after != null) {
       final wrong = [

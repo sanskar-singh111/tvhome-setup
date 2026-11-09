@@ -11,6 +11,7 @@ import 'package:tvsetup/core/discovery.dart';
 import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
+import 'package:tvsetup/core/safe_write.dart';
 import 'package:tvsetup/core/setup_log.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/theme_pack.dart';
@@ -343,6 +344,16 @@ void main() {
       expect(ids, ['backup', 'install', 'grants', 'home', 'homekey', 'theme', 'check']);
     });
 
+    test('theme files are written checked and renamed, and a file the TV didn\'t write stops the step', () async {
+      final tv = _WritingTv(fail: 'wallpaper.jpg');
+      await expectLater(make(tv).applyTheme(ruska()), throwsA(isA<StepFailed>()));
+      final writes = tv.commands.where((c) => c.contains('w() {')).toList();
+      expect(writes, isNotEmpty);
+      expect(writes.every((c) => c.contains(SafeWrite.suffix) && c.trim().endsWith('echo "@synced"')), isTrue);
+      expect(tv.commands.where((c) => c.contains('rm -f ${launcher.themeDir}/')), isEmpty, reason: 'no bare rm');
+      expect(tv.commands.where((c) => c.contains('am force-stop')), isEmpty, reason: 'the launcher is not restarted');
+    });
+
     test('the first backup wins', () async {
       final tv = FakeTv({'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n'});
       final i = make(tv);
@@ -442,5 +453,19 @@ class _HomeTv extends FakeTv {
   Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
     commands.add(command);
     return command == homeQuery ? home() : '';
+  }
+}
+
+/// Answers the writes of lib/core/safe_write.dart as a TV would: each file written, except [fail].
+class _WritingTv extends FakeTv {
+  _WritingTv({this.fail}) : super({});
+  final String? fail;
+  @override
+  Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+    commands.add(command);
+    if (command.contains('echo LISTED')) return 'LISTED\n';
+    if (!command.contains('w() {')) return '';
+    final names = RegExp(r'echo "@ok ([^"]+)"').allMatches(command).map((m) => m[1]!);
+    return [for (final n in names) n == fail ? '@bad $n' : '@ok $n', '@synced'].join('\n');
   }
 }
