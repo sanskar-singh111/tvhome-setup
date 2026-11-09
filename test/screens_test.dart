@@ -4,6 +4,7 @@ library;
 // Renders every setup step, the Undo everything dialog and the reduced-transparency look to test/goldens/, at
 // 1440 x 900. Run with --update-goldens after a deliberate design change and look at the pictures.
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -306,6 +307,104 @@ void main() {
 
   DemoController withOwnTheme(SetupStep step) => controllerAt(step)
     ..existingPictures = const ExistingPictures(count: 281, kinds: ['mood cards', 'watchlist', 'logos', 'wallpapers']);
+
+  // Every setup screen at the smallest window and at full size: nothing overflows, and every button under the card
+  // (Back, the next step) is wholly on screen, however long the step's content. The pictures go to
+  // build/setup_sizes/ for looking over; Review changes at 960 x 640 is also kept as a screenshot.
+  final setupScreens = <String, DemoController Function()>{
+    'find-tv-with-steps': () => controllerAt(SetupStep.findTv),
+    'allow': () => controllerAt(SetupStep.allow),
+    'model-check': () => controllerAt(SetupStep.modelCheck),
+    'model-check-playing': () => controllerAt(SetupStep.modelCheck)
+      ..playback = Playback.parse(
+        '@@front\n mCurrentFocus=Window{1 u0 com.netflix.ninja/.Main}\n'
+        '@@media\nSessions Stack\n package=com.netflix.ninja\n state=PlaybackState {state=3}\n@@tvinput\nsessionStateMap:\n',
+      ),
+    'review': () => controllerAt(SetupStep.review, theme: 1),
+    'review-keeping-theme': () {
+      final c = withOwnTheme(SetupStep.review)..themeChoice = ThemeChoice.keep;
+      c.plan = Installer(
+        tv: _NoTv(),
+        profile: c.profile!,
+        launcher: launcher,
+        apk: Uint8List(1),
+        theme: null,
+        backupFolder: env.supportFolder,
+        log: c.log,
+      ).plan(remoteSums: const {}, keeping: c.existingPictures);
+      return c;
+    },
+    'installing': () {
+      final c = controllerAt(SetupStep.installing);
+      for (final (i, ch) in c.plan.indexed) {
+        c.progress[ch.id] = i < 3 ? TaskStatus.done : (i == 3 ? TaskStatus.running : TaskStatus.waiting);
+      }
+      return c;
+    },
+    'installing-stopped': () {
+      final c = controllerAt(SetupStep.installing);
+      for (final (i, ch) in c.plan.indexed) {
+        c.progress[ch.id] = i < 3 ? TaskStatus.done : (i == 3 ? TaskStatus.failed : TaskStatus.waiting);
+      }
+      c.failure = 'Something is playing on the TV. Stop it first.';
+      return c;
+    },
+    'done': () => controllerAt(SetupStep.done),
+  };
+  for (final size in const [Size(960, 640), Size(1440, 900)]) {
+    for (final e in setupScreens.entries) {
+      testWidgets('${e.key} at $size keeps its buttons on screen', (t) async {
+        final c = e.value();
+        final name = '${e.key}-${size.width.toInt()}x${size.height.toInt()}';
+        final keep = e.key == 'review' && size.width == 960;
+        await shoot(t, c, keep ? '4c-review-changes-960x640' : name, size: size, compare: keep);
+        if (e.key == 'find-tv-with-steps') {
+          // The longest step: Find TV with the steps for turning on debugging open.
+          await t.tap(find.text('How to turn on debugging'));
+          for (var i = 0; i < 10; i++) {
+            await t.pump(const Duration(milliseconds: 60));
+          }
+        }
+        expect(t.takeException(), isNull);
+        final view = Offset.zero & size;
+        final buttons = find
+            .byWidgetPredicate((w) => w is AppButton)
+            .evaluate()
+            .where((el) => Scrollable.maybeOf(el) == null);
+        if (e.key != 'installing') expect(buttons, isNotEmpty, reason: 'only a running install has no buttons');
+        for (final el in buttons) {
+          final r = t.getRect(find.byElementPredicate((x) => x == el));
+          expect(
+            view.contains(r.topLeft) && view.contains(r.bottomRight - const Offset(1, 1)),
+            isTrue,
+            reason: '${(el.widget as AppButton).label} at $r is outside the ${size.width} x ${size.height} window',
+          );
+        }
+        if (e.key == 'review') {
+          // Scrolling the list moves the list only: Back and Make these changes stay where they are, and the last
+          // change comes into view.
+          Rect at(String label) => t.getRect(find.byWidgetPredicate((w) => w is AppButton && w.label == label));
+          final back = at('Back'), make = at('Make these changes');
+          await t.drag(find.text('On the TV'), const Offset(0, -2000));
+          for (var i = 0; i < 20; i++) {
+            await t.pump(const Duration(milliseconds: 50)); // Night Wave never settles
+          }
+          expect([at('Back'), at('Make these changes')], [back, make]);
+          final last = t.getRect(find.text(c.plan.last.title));
+          expect(last.bottom, lessThanOrEqualTo(back.top), reason: 'the last change shows above the buttons');
+          await t.drag(find.text(c.plan.last.title), const Offset(0, 2000));
+          for (var i = 0; i < 20; i++) {
+            await t.pump(const Duration(milliseconds: 50)); // Night Wave never settles
+          }
+        }
+        final image = await captureImage(t.element(find.byType(TvSetupApp)));
+        final png = await t.runAsync(() async => (await image.toByteData(format: ui.ImageByteFormat.png))!);
+        File('build/setup_sizes/$name.png')
+          ..parent.createSync(recursive: true)
+          ..writeAsBytesSync(png!.buffer.asUint8List());
+      });
+    }
+  }
 
   testWidgets('11 replace theme question', (t) async {
     final c = withOwnTheme(SetupStep.review);

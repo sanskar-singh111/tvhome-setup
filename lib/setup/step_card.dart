@@ -18,25 +18,128 @@ class StepCard extends StatelessWidget {
   final List<Widget> children;
   final Widget actions;
 
+  /// The title and lead stay at the top and the buttons at the bottom; when the window is too short for everything,
+  /// only the step's own content scrolls between them, so Back and the next step are always on screen.
   @override
   Widget build(BuildContext context) {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: Sizes.stepCard),
+      // The right padding is split: 12 px for the card, 20 px inside each part, so the scroll area's thumb can sit in
+      // the margin beside the content instead of over it.
       child: Glass(
-        padding: const EdgeInsets.fromLTRB(32, 32, 32, 28),
+        padding: const EdgeInsets.fromLTRB(32, 32, 32 - _ScrollArea.gutter, 28),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Semantics(header: true, child: Text(title, style: Type.title)),
-            if (lead != null) ...[const SizedBox(height: Space.m), Text(lead!, style: Type.body)],
+            Padding(
+              padding: const EdgeInsets.only(right: _ScrollArea.gutter),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(header: true, child: Text(title, style: Type.title)),
+                  if (lead != null) ...[const SizedBox(height: Space.m), Text(lead!, style: Type.body)],
+                ],
+              ),
+            ),
             const SizedBox(height: Space.xl),
-            ...children,
+            Flexible(
+              child: _ScrollArea(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: children,
+                ),
+              ),
+            ),
             const SizedBox(height: Space.xl),
-            actions,
+            Padding(
+              padding: const EdgeInsets.only(right: _ScrollArea.gutter),
+              child: actions,
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Scrolls its child when it doesn't fit: the edge where more is hidden fades (top, bottom or both) and a slim thumb
+/// shows in the margin beside it. Nothing fades and no thumb shows when it all fits. Wheel, trackpad, keys and focus
+/// scroll it.
+class _ScrollArea extends StatefulWidget {
+  const _ScrollArea({required this.child});
+  final Widget child;
+
+  /// The margin on the right the thumb sits in.
+  static const gutter = 20.0;
+
+  @override
+  State<_ScrollArea> createState() => _ScrollAreaState();
+}
+
+class _ScrollAreaState extends State<_ScrollArea> {
+  final _controller = ScrollController();
+  bool _above = false, _below = false;
+
+  static const _fade = 28.0;
+
+  bool _update(ScrollMetrics m) {
+    final above = m.pixels > m.minScrollExtent + 0.5, below = m.pixels < m.maxScrollExtent - 0.5;
+    if (above != _above || below != _below) {
+      setState(() {
+        _above = above;
+        _below = below;
+      });
+    }
+    return false;
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scroll = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) => _update(n.metrics),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) => _update(n.metrics),
+        child: RawScrollbar(
+          controller: _controller,
+          thumbVisibility: _above || _below,
+          thickness: 4,
+          radius: const Radius.circular(2),
+          crossAxisMargin: 8,
+          thumbColor: const Color(0x66FFFFFF),
+          child: SingleChildScrollView(
+            controller: _controller,
+            padding: const EdgeInsets.only(right: _ScrollArea.gutter),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+    if (!_above && !_below) return scroll;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (r) {
+        final a = _fade / math.max(r.height, 1);
+        return LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            _above ? const Color(0x00FFFFFF) : const Color(0xFFFFFFFF),
+            const Color(0xFFFFFFFF),
+            const Color(0xFFFFFFFF),
+            _below ? const Color(0x00FFFFFF) : const Color(0xFFFFFFFF),
+          ],
+          stops: [0, a, 1 - a, 1],
+        ).createShader(r);
+      },
+      child: scroll,
     );
   }
 }

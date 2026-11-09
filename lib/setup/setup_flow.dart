@@ -75,10 +75,12 @@ class SetupFlow extends StatelessWidget {
                       ),
                     ),
                   ),
+                // The card gets the window's height less a margin; StepCard scrolls its own content inside that, so
+                // its buttons never leave the screen.
                 Positioned.fill(
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(vertical: Space.xxxl, horizontal: Space.l),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: h < 760 ? Space.xl : Space.xxxl, horizontal: Space.l),
+                    child: Center(
                       child: _StepSwitcher(stepKey: c.step, child: card),
                     ),
                   ),
