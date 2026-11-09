@@ -13,7 +13,13 @@ FORK="$(cd "${1:-../cleanyourtv}" && pwd)"
 OUT="$PWD/work/launcher-build"
 ID=io.github.sanskar_singh111.tvhome
 KEY="$HOME/.tvhome-signing/tvhome-release.p12"
-export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
+# Always JDK 17: the Android build fails under newer JDKs (jlink), whatever JAVA_HOME the shell has.
+JAVA_HOME="$(brew --prefix openjdk@17 2>/dev/null || echo /opt/homebrew/opt/openjdk@17)"
+if [ ! -x "$JAVA_HOME/bin/java" ] || ! "$JAVA_HOME/bin/java" -version 2>&1 | grep -q 'version "17'; then
+  echo "JDK 17 not found at $JAVA_HOME. Install it with: brew install openjdk@17" >&2
+  exit 1
+fi
+export JAVA_HOME
 export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 export PATH="$JAVA_HOME/bin:$PATH"
 BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"

@@ -52,6 +52,7 @@ class Backup {
     required this.launcherVersionBefore,
     this.themeFiles,
     this.themeReadable = true,
+    this.themeMissing = false,
   });
 
   final String tvId;
@@ -71,6 +72,9 @@ class Backup {
   /// False when the TV didn't let the shell read the launcher's folder (some firmware locks Android/data).
   final bool themeReadable;
 
+  /// The launcher had never made its theme folder (installed but not opened yet), so there was no theme to save.
+  final bool themeMissing;
+
   static const remotePath = '/data/local/tmp/tvsetup-backup.json';
   static const themeRemoteDir = '/data/local/tmp/tvsetup-theme-backup';
   static const scaleKeys = ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'];
@@ -88,6 +92,7 @@ class Backup {
     'launcher_version_before': launcherVersionBefore,
     'theme_files': themeFiles,
     'theme_readable': themeReadable,
+    'theme_missing': themeMissing,
   };
 
   factory Backup.fromJson(Map<String, dynamic> m) => Backup(
@@ -102,6 +107,7 @@ class Backup {
     launcherVersionBefore: m['launcher_version_before'] as String?,
     themeFiles: m['theme_files'] == null ? null : Map<String, String>.from(m['theme_files'] as Map),
     themeReadable: (m['theme_readable'] as bool?) ?? true,
+    themeMissing: (m['theme_missing'] as bool?) ?? false,
   );
 }
 
@@ -304,6 +310,7 @@ class Installer {
       launcherVersionBefore: info.installedLauncherVersion,
       themeFiles: snapshot?.files,
       themeReadable: snapshot?.readable ?? true,
+      themeMissing: snapshot?.missing ?? false,
     );
     final json = const JsonEncoder.withIndent('  ').convert(b.toJson());
     backupFolder.createSync(recursive: true);
@@ -328,11 +335,17 @@ class Installer {
 
   /// Copies the launcher's theme files aside on the TV (survives removing the launcher) and onto this computer,
   /// each checked against the TV's own MD5.
-  Future<({Map<String, String>? files, bool readable})> _snapshotTheme() async {
+  Future<({Map<String, String>? files, bool readable, bool missing})> _snapshotTheme() async {
     final sums = await remoteSums();
     if (sums == null) {
+      // Not there at all, as opposed to there but closed to the shell: Android/data lists, and the folder isn't in it.
+      final dir = launcher.themeDir, data = dir.substring(0, dir.indexOf('/${launcher.package}/'));
+      if ((await tv.run('ls $data >/dev/null 2>&1 && [ ! -e $dir ] && echo MISSING')).contains('MISSING')) {
+        log.add('backup: the launcher hasn\'t made its theme folder yet, so there is no theme to save');
+        return (files: const <String, String>{}, readable: true, missing: true);
+      }
       log.add('backup: the launcher\'s theme folder can\'t be read on this TV, so it can\'t be saved');
-      return (files: null, readable: false);
+      return (files: null, readable: false, missing: false);
     }
     final files = {
       for (final e in sums.entries)
@@ -369,7 +382,7 @@ class Installer {
       bytes += data.length;
     }
     log.add('backup: saved ${files.length} theme files (${_kb(bytes)}), checked');
-    return (files: files, readable: true);
+    return (files: files, readable: true, missing: false);
   }
 
   /// Whether the launcher can open a file the shell copied into its folder; found out once per TV.
@@ -839,7 +852,9 @@ class Installer {
     'Put the accessibility settings back as they were.',
     if (b.launcherVersionBefore != null) ...[
       'Keep the launcher, which was on the TV before this app.',
-      if (!b.themeReadable)
+      if (b.themeMissing)
+        'This launcher hasn\'t saved a theme yet, so there\'s nothing to put back.'
+      else if (!b.themeReadable)
         'Its theme can\'t be put back: this TV doesn\'t let other apps read the launcher\'s files, so none were saved.'
       else if (b.themeFiles == null || b.themeFiles!.isEmpty)
         'Remove this app\'s theme, so the launcher looks as it did.'

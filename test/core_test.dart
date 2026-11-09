@@ -436,6 +436,24 @@ void main() {
       expect(lines.join(' '), isNot(contains('Remove the launcher')));
     });
 
+    test('a launcher that never made its theme folder: Undo says there is nothing to put back', () async {
+      final tv = FakeTv({'echo MISSING': 'MISSING', 'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n'});
+      final i = Installer(
+        tv: tv,
+        profile: DeviceProfile(DeviceInfo.parse(deviceDump(launcherLine: '    versionName=2.6')), launcher),
+        launcher: launcher,
+        apk: Uint8List(4),
+        theme: ruska(),
+        backupFolder: tmp,
+        log: SetupLog(),
+      );
+      final b = Backup.fromJson((await i.backup()).toJson());
+      expect(b.themeMissing, isTrue);
+      final lines = i.undoPlan(b, removeLauncher: true).join(' ');
+      expect(lines, contains('This launcher hasn\'t saved a theme yet, so there\'s nothing to put back.'));
+      expect(lines, isNot(contains('can\'t be put back')));
+    });
+
     test('nothing changes while something is playing', () async {
       final tv = FakeTv({
         'dumpsys window displays': '@@front\n mCurrentFocus=Window{1 u0 com.netflix.ninja/.Main}\n@@media\nSessions Stack\n package=com.netflix.ninja\n state=PlaybackState {state=3}\n@@tvinput\nsessionStateMap:\n',
