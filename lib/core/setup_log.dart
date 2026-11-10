@@ -17,6 +17,9 @@ class SetupLog {
 
   List<String> get lines => List.unmodifiable(_lines);
 
+  /// Called with each message as it's added (the frame stats take them as the actions slow frames follow).
+  void Function(String message)? onAdd;
+
   File? get olderFile => file == null ? null : File('${file!.path}.1');
 
   void add(String message) {
@@ -25,7 +28,11 @@ class SetupLog {
     final line = '$stamp  ${redact(message)}';
     _lines.add(line);
     _write(line);
+    onAdd?.call(message);
   }
+
+  /// An action too frequent to write down (a slider being dragged), passed on for matching slow frames only.
+  void mark(String message) => onAdd?.call(message);
 
   void _write(String line) {
     final f = file;

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tvsetup/app.dart';
 import 'package:tvsetup/core/device_profile.dart';
 import 'package:tvsetup/core/launcher_info.dart';
+import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
 import 'package:tvsetup/editor/home_layout.dart';
@@ -162,6 +163,41 @@ void main() {
     expect(eight.cards.first.width, lessThan(100));
   });
 
+  testWidgets('switching theme draws pictures baked ahead, and bakes nothing in that frame', (t) async {
+    await loadFonts();
+    t.view.physicalSize = const Size(1440, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final dusk = env.themes.firstWhere((x) => x.manifest.id == 'dusk-peaks');
+    final ruska = env.themes.firstWhere((x) => x.manifest.id == 'ruska');
+    ImageProvider wall(ThemePack x) => MemoryImage(x.files['wallpaper.jpg']!);
+    final duskWall = wall(dusk), ruskaWall = wall(ruska);
+    Widget at(ThemePack x, ImageProvider w, ImageProvider other, ThemePack otherTheme) =>
+        miniTvAt(x.config, wallpaper: w, preload: [(config: otherTheme.config, wallpaper: other)]);
+    await t.pumpWidget(at(dusk, duskWall, ruskaWall, ruska));
+    // The editor opens; decoding and baking run in the background.
+    for (var i = 0; i < 40; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    final before = Map.of(miniTvPaints);
+    expect(before['bake glass'] ?? 0, greaterThanOrEqualTo(2), reason: 'Ruska\'s glass in each app\'s colour too');
+
+    await t.pumpWidget(at(ruska, ruskaWall, duskWall, dusk));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t.pump();
+    await t.pump();
+    final since = {
+      for (final k in miniTvPaints.keys)
+        if ((miniTvPaints[k] ?? 0) != (before[k] ?? 0)) k: miniTvPaints[k]! - (before[k] ?? 0),
+    };
+    expect(since.keys.where((k) => k.startsWith('bake') || k.endsWith('unbaked')), isEmpty, reason: '$since');
+    expect(since['wallpaper'], greaterThanOrEqualTo(1), reason: 'the new wallpaper was drawn');
+    // Closing the mini TV stops what's left of the preloading.
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  });
+
   testWidgets('an Adjust change repaints only its own layer and bakes nothing new', (t) async {
     await loadFonts();
     t.view.physicalSize = const Size(1440, 900);
@@ -169,12 +205,7 @@ void main() {
     addTearDown(t.view.reset);
     final ruska = env.themes.firstWhere((x) => x.manifest.id == 'ruska').config;
     await t.pumpWidget(miniTvAt(ruska));
-    await t.runAsync(
-      () => precacheImage(
-        MemoryImage(File('assets/themes/ruska/wallpaper.jpg').readAsBytesSync()),
-        t.element(find.byType(MiniTv)),
-      ),
-    );
+    await t.runAsync(() => precacheImage(ruskaWallpaper, t.element(find.byType(MiniTv))));
     await t.pumpAndSettle();
     final before = Map.of(miniTvPaints);
 
@@ -215,7 +246,14 @@ void main() {
 }
 
 /// The mini TV on its own, at the editor's size, with a theme's config as edited.
-Widget miniTvAt(Map<String, Object?> config) => MediaQuery(
+/// One picture for every pump, as the editor's AssetImage is: a new one each time would count as another wallpaper.
+final ruskaWallpaper = MemoryImage(File('assets/themes/ruska/wallpaper.jpg').readAsBytesSync());
+
+Widget miniTvAt(
+  Map<String, Object?> config, {
+  ImageProvider? wallpaper,
+  List<({Map<String, Object?> config, ImageProvider? wallpaper})> preload = const [],
+}) => MediaQuery(
   data: const MediaQueryData(size: Size(1440, 900)),
   child: Directionality(
     textDirection: TextDirection.ltr,
@@ -224,8 +262,9 @@ Widget miniTvAt(Map<String, Object?> config) => MediaQuery(
         width: 880,
         child: MiniTv(
           config: config,
-          wallpaper: MemoryImage(File('assets/themes/ruska/wallpaper.jpg').readAsBytesSync()),
+          wallpaper: wallpaper ?? ruskaWallpaper,
           apps: MiniApps.forTv(null),
+          preload: preload,
           now: DateTime(2026, 11, 9, 20, 15),
         ),
       ),

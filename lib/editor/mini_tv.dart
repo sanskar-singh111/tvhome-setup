@@ -11,6 +11,7 @@
 // "Calm focus" only shows in motion: when it changes, focus steps to the next app and back with the launcher's own
 // springs (critically damped when calm, a swing past the tile when not). Reduced motion skips that.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -31,6 +32,7 @@ class MiniTv extends StatefulWidget {
     this.now,
     this.use24h,
     this.frame = true,
+    this.preload = const [],
   });
 
   /// The theme's config.json as edited.
@@ -46,6 +48,10 @@ class MiniTv extends StatefulWidget {
 
   /// The slim TV frame around the screen. Off, the screen alone (for comparing with a screenshot).
   final bool frame;
+
+  /// The other looks it may be switched to (each theme as edited): their wallpapers, glow and focus glass are
+  /// decoded and baked in the background once this is on screen, so switching draws them straight away.
+  final List<({Map<String, Object?> config, ImageProvider? wallpaper})> preload;
 
   @override
   State<MiniTv> createState() => MiniTvState();
@@ -71,6 +77,9 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   Timer? _back;
 
   final _bakery = _Bakery();
+
+  /// What was last preloaded for (the size on screen and the looks), so it runs again only when one changes.
+  String? _preloadedFor;
 
   @override
   void initState() {
@@ -173,6 +182,85 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     super.dispose();
   }
 
+  void _schedulePreload(Size size, double scale, double dpr) {
+    final looks = [(config: widget.config, wallpaper: widget.wallpaper), ...widget.preload];
+    final key =
+        '${size.width}:$dpr:${widget.apps.length}:${Object.hashAll([for (final l in widget.apps) l.color])}:'
+        '${jsonEncode([for (final l in looks) '${l.wallpaper.hashCode}${jsonEncode(l.config)}'])}';
+    if (key == _preloadedFor) return;
+    _preloadedFor = key;
+    // After this frame, never inside it.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _preloadAll(key, looks, size, scale, dpr));
+  }
+
+  /// Decodes each look's wallpaper (off the UI thread) and bakes its wallpaper, glow and focus glass in every app's
+  /// colour, one picture at a time with a frame between, stopping if the size or the looks change meanwhile.
+  Future<void> _preloadAll(
+    String key,
+    List<({Map<String, Object?> config, ImageProvider? wallpaper})> looks,
+    Size size,
+    double scale,
+    double dpr,
+  ) async {
+    bool stale() => !mounted || _preloadedFor != key;
+    Future<void> breathe() => Future<void>.delayed(const Duration(milliseconds: 16));
+    final w = (size.width * dpr).round(), h = (size.height * dpr).round();
+    for (final l in looks) {
+      if (stale()) return;
+      final look = HomeLook.fromConfig(l.config);
+      final provider = l.wallpaper;
+      final img = provider == null || !look.wallpaper ? null : await _decode(provider);
+      if (stale()) {
+        img?.dispose();
+        return;
+      }
+      final v = _WallpaperPainter.variant(provider, img != null, look.background);
+      await _bakery.bake('wall', '$w:$h', v, w, h, (c) {
+        _WallpaperPainter.drawInto(c, img, look.background, Size(w.toDouble(), h.toDouble()));
+      }, keep: _keepWalls);
+      img?.dispose();
+      await breathe();
+      if (stale()) return;
+      if (look.ambientGlow) {
+        await _bakery.bake('glow', '', _GlowPainter.variant(look), _GlowPainter.w.toInt(), _GlowPainter.h.toInt(), (c) {
+          _GlowPainter.drawMask(c, look);
+        }, keep: _keepWalls);
+        await breathe();
+      }
+      final layout = HomeLayout.of(look, appCount: widget.apps.length);
+      if (layout.cards.isEmpty) continue;
+      final g = _GlassPainter.geometry(look, layout, scale, dpr);
+      final accents = look.appGlow ? {for (final a in widget.apps) a.color} : const <Color>{};
+      for (final accent in <Color?>[null, ...accents]) {
+        if (stale()) return;
+        await _bakery.bake('glass', g.key, '${accent?.toARGB32() ?? 0}', g.px, g.py, (c) {
+          c.scale(scale * dpr);
+          _GlassPainter.paintGlass(c, Size(g.w, g.h), g.radius, accent);
+        }, keep: _keepGlass);
+        await breathe();
+      }
+    }
+  }
+
+  /// The decoded picture, through the image cache like any other image (decoding runs off the UI thread).
+  Future<ui.Image?> _decode(ImageProvider provider) {
+    final done = Completer<ui.Image?>();
+    final stream = provider.resolve(createLocalImageConfiguration(context));
+    late final ImageStreamListener listener;
+    listener = ImageStreamListener(
+      (info, _) {
+        stream.removeListener(listener);
+        if (!done.isCompleted) done.complete(info.image);
+      },
+      onError: (_, _) {
+        stream.removeListener(listener);
+        if (!done.isCompleted) done.complete(null);
+      },
+    );
+    stream.addListener(listener);
+    return done.future;
+  }
+
   bool get _use24h => widget.use24h ?? MediaQuery.maybeAlwaysUse24HourFormatOf(context) ?? false;
 
   MiniApp? _app(int i) => i < widget.apps.length ? widget.apps[i] : null;
@@ -186,6 +274,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     final screen = LayoutBuilder(
       builder: (context, box) {
         final scale = box.maxWidth / HomeLayout.screen.width;
+        _schedulePreload(Size(box.maxWidth, box.maxWidth * 9 / 16), scale, dpr);
         Widget layer(CustomPainter p) => RepaintBoundary(
           child: CustomPaint(size: Size(box.maxWidth, box.maxWidth * 9 / 16), painter: p),
         );
@@ -193,7 +282,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              layer(_WallpaperPainter(_bakery, _wallpaper, look.wallpaper, look.background, dpr)),
+              layer(_WallpaperPainter(_bakery, _wallpaper, widget.wallpaper, look.wallpaper, look.background, dpr)),
               if (look.ambientGlow) layer(_GlowPainter(_bakery, look, glowColor, dpr)),
               layer(_HeaderPainter(look, _now, _use24h, scale)),
               layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
@@ -243,15 +332,43 @@ void _counted(String layer) {
   }());
 }
 
-/// Pictures drawn once and reused until what they show or their size on screen changes. Each kind keeps one size;
-/// within it, a few variants (the glass in each app's colour) stay, so moving focus back and forth bakes nothing.
-class _Bakery {
+/// Pictures drawn once and reused until what they show or their size on screen changes. Nothing is baked inside a
+/// frame: a layer whose picture isn't ready draws itself directly for those few frames and asks for it here; the
+/// picture is rasterized off the UI thread (Picture.toImage), and the layers repaint once it lands. Each kind keeps
+/// one size; within it, up to [keep] variants (each theme's wallpaper, the glass in each app's colour) stay.
+class _Bakery extends ChangeNotifier {
   final _images = <String, ui.Image>{};
+  final _pending = <String>{};
+  bool _gone = false;
 
-  ui.Image get(String kind, String size, String variant, int w, int h, void Function(Canvas c) draw, {int keep = 1}) {
+  ui.Image? lookup(String kind, String size, String variant) => _images['$kind|$size|$variant'];
+
+  Future<void> bake(
+    String kind,
+    String size,
+    String variant,
+    int w,
+    int h,
+    void Function(Canvas c) draw, {
+    int keep = 1,
+  }) async {
     final key = '$kind|$size|$variant';
-    final hit = _images[key];
-    if (hit != null) return hit;
+    if (_gone || _images.containsKey(key) || !_pending.add(key)) return;
+    _counted('bake $kind');
+    final rec = ui.PictureRecorder();
+    draw(Canvas(rec));
+    final pic = rec.endRecording();
+    final ui.Image image;
+    try {
+      image = await pic.toImage(math.max(1, w), math.max(1, h));
+    } finally {
+      pic.dispose();
+      _pending.remove(key);
+    }
+    if (_gone) {
+      image.dispose();
+      return;
+    }
     // Another size: everything of this kind goes. The same size: the oldest variants go, keeping [keep] in all.
     for (final k in _images.keys.where((k) => k.startsWith('$kind|') && !k.startsWith('$kind|$size|')).toList()) {
       _images.remove(k)!.dispose();
@@ -260,49 +377,62 @@ class _Bakery {
     for (final k in same.take(math.max(0, same.length - keep + 1))) {
       _images.remove(k)!.dispose();
     }
-    _counted('bake $kind');
-    final rec = ui.PictureRecorder();
-    draw(Canvas(rec));
-    final pic = rec.endRecording();
-    final image = pic.toImageSync(math.max(1, w), math.max(1, h));
-    pic.dispose();
-    return _images[key] = image;
+    _images[key] = image;
+    notifyListeners();
   }
 
+  @override
   void dispose() {
+    _gone = true;
     for (final i in _images.values) {
       i.dispose();
     }
     _images.clear();
+    super.dispose();
   }
 }
 
+/// How many variants of each kind stay baked: a few themes' wallpapers, the glass in a dozen colours.
+const _keepWalls = 4, _keepGlass = 16;
+
 /// background_color, then the wallpaper as the launcher shows it: centre-cropped to fill the screen.
 class _WallpaperPainter extends CustomPainter {
-  _WallpaperPainter(this.bakery, this.image, this.on, this.background, this.dpr);
+  _WallpaperPainter(this.bakery, this.image, this.source, this.on, this.background, this.dpr) : super(repaint: bakery);
   final _Bakery bakery;
   final ui.Image? image;
+
+  /// Which picture [image] is (its provider), so a theme's bake is found again after a switch.
+  final Object? source;
   final bool on;
   final Color background;
   final double dpr;
+
+  static String variant(Object? source, bool shown, Color background) =>
+      '${shown ? source.hashCode : 'none'}:${background.toARGB32()}';
+
+  static void drawInto(Canvas c, ui.Image? img, Color background, Size s) {
+    c.drawRect(Offset.zero & s, Paint()..color = background);
+    if (img == null) return;
+    final src = centerCrop(img.width.toDouble(), img.height.toDouble(), s.width / s.height);
+    c.drawImageRect(img, src, Offset.zero & s, Paint()..filterQuality = FilterQuality.high);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     _counted('wallpaper');
     final w = (size.width * dpr).round(), h = (size.height * dpr).round();
     final img = on ? image : null;
-    final baked = bakery.get('wall', '$w:$h', '${identityHashCode(img)}:${background.toARGB32()}', w, h, (c) {
-      c.drawColor(background, BlendMode.src);
-      if (img == null) return;
-      final src = centerCrop(img.width.toDouble(), img.height.toDouble(), w / h);
-      c.drawImageRect(
-        img,
-        src,
-        Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
-        Paint()..filterQuality = FilterQuality.high,
-      );
-    });
-    canvas.drawImageRect(baked, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Offset.zero & size, Paint());
+    final v = variant(source, img != null, background);
+    final baked = bakery.lookup('wall', '$w:$h', v);
+    if (baked != null) {
+      canvas.drawImageRect(baked, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Offset.zero & size, Paint());
+      return;
+    }
+    _counted('wallpaper unbaked');
+    drawInto(canvas, img, background, size);
+    bakery.bake('wall', '$w:$h', v, w, h, (c) {
+      drawInto(c, img, background, Size(w.toDouble(), h.toDouble()));
+    }, keep: _keepWalls);
   }
 
   /// ImageView.ScaleType.CENTER_CROP: the middle of the picture at the screen's shape.
@@ -317,43 +447,59 @@ class _WallpaperPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WallpaperPainter o) =>
-      o.image != image || o.on != on || o.background != background || o.dpr != dpr;
+      o.image != image || o.source != source || o.on != on || o.background != background || o.dpr != dpr;
 }
 
 /// ambient_glow, glow_style radial (MainActivity.setAmbient): a 480 x 270 white mask stretched over the screen and
 /// tinted with the focused app's colour.
 class _GlowPainter extends CustomPainter {
-  _GlowPainter(this.bakery, this.look, this.color, this.dpr);
+  _GlowPainter(this.bakery, this.look, this.color, this.dpr) : super(repaint: bakery);
   final _Bakery bakery;
   final HomeLook look;
   final Color color;
   final double dpr;
 
+  static const w = 480.0, h = 270.0;
+
+  static String variant(HomeLook look) => '${look.glowFactor}:${look.glowSize}';
+
+  /// The white mask, 480 x 270 as the launcher paints it.
+  static void drawMask(Canvas c, HomeLook look) {
+    final f = look.glowFactor, s = look.glowSize / 100;
+    Color a(int alpha) => Color.fromARGB(math.min(255, (alpha * math.max(0, f)).round()), 255, 255, 255);
+    c.drawRect(
+      const Rect.fromLTWH(0, 0, w, h),
+      Paint()
+        ..shader = ui.Gradient.radial(
+          Offset(w * 0.32, h * 0.42),
+          w * 0.62 * s,
+          [a(0x5C), a(0x26), a(0x00)],
+          [0, 0.45, 1],
+        ),
+    );
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     _counted('glow');
-    const w = 480.0, h = 270.0;
-    final f = look.glowFactor, s = look.glowSize / 100;
-    final mask = bakery.get('glow', '', '$f:$s', w.toInt(), h.toInt(), (c) {
-      Color a(int alpha) => Color.fromARGB(math.min(255, (alpha * math.max(0, f)).round()), 255, 255, 255);
-      c.drawRect(
-        const Rect.fromLTWH(0, 0, w, h),
-        Paint()
-          ..shader = ui.Gradient.radial(
-            Offset(w * 0.32, h * 0.42),
-            w * 0.62 * s,
-            [a(0x5C), a(0x26), a(0x00)],
-            [0, 0.45, 1],
-          ),
-      );
-    });
+    final tint = ColorFilter.mode(color.withAlpha(255), BlendMode.srcIn);
+    final mask = bakery.lookup('glow', '', variant(look));
+    if (mask == null) {
+      _counted('glow unbaked');
+      canvas.saveLayer(Offset.zero & size, Paint()..colorFilter = tint);
+      canvas.scale(size.width / w, size.height / h);
+      drawMask(canvas, look);
+      canvas.restore();
+      bakery.bake('glow', '', variant(look), w.toInt(), h.toInt(), (c) => drawMask(c, look), keep: _keepWalls);
+      return;
+    }
     canvas.drawImageRect(
       mask,
       const Rect.fromLTWH(0, 0, w, h),
       Offset.zero & size,
       Paint()
         ..filterQuality = FilterQuality.low
-        ..colorFilter = ColorFilter.mode(color.withAlpha(255), BlendMode.srcIn),
+        ..colorFilter = tint,
     );
   }
 
@@ -366,7 +512,7 @@ class _GlowPainter extends CustomPainter {
 /// thin rings, white or (app_glow) in the app's colour. Baked once per size and colour; gliding only moves it.
 class _GlassPainter extends CustomPainter {
   _GlassPainter(this.bakery, this.look, this.layout, this.glide, this.accent, this.coloured, this.scale, this.dpr)
-    : super(repaint: glide);
+    : super(repaint: Listenable.merge([glide, bakery]));
   final _Bakery bakery;
   final HomeLook look;
   final HomeLayout layout;
@@ -379,29 +525,53 @@ class _GlassPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     _counted('glass');
     if (layout.cards.isEmpty) return;
-    final card = layout.cards.first;
-    final z = look.focusScale;
-    const pad = 6.0;
-    final w = card.width * z + 2 * pad, h = card.height * z + 2 * pad;
-    final radius = layout.cardRadius * z;
-    final px = (w * scale * dpr).ceil(), py = (h * scale * dpr).ceil();
-    final k = scale * dpr;
-    final slab = bakery.get('glass', '$px:$py:$radius', '${coloured ? accent.toARGB32() : 0}', px, py, (c) {
-      c.scale(k);
-      paintGlass(c, Size(w, h), radius, coloured ? accent : null);
-    }, keep: 12);
+    final g = geometry(look, layout, scale, dpr);
+    final v = '${coloured ? accent.toARGB32() : 0}';
+    final slab = bakery.lookup('glass', g.key, v);
+    if (slab == null) {
+      _counted('glass unbaked');
+      bakery.bake('glass', g.key, v, g.px, g.py, (c) {
+        c.scale(scale * dpr);
+        paintGlass(c, Size(g.w, g.h), g.radius, coloured ? accent : null);
+      }, keep: _keepGlass);
+    }
+    final w = g.w, h = g.h, px = g.px, py = g.py;
     // Between two dock tiles, along the glide.
     final t = glide.value;
     final i = t.floor().clamp(0, layout.columns - 1), j = (i + 1).clamp(0, layout.columns - 1);
     final a = layout.cards[i].center, b = layout.cards[math.min(j, layout.cards.length - 1)].center;
     final c = Offset.lerp(a, b, t - i)!;
     final dst = Rect.fromCenter(center: c * scale, width: w * scale, height: h * scale);
+    if (slab == null) {
+      canvas.save();
+      canvas.translate(dst.left, dst.top);
+      canvas.scale(scale);
+      paintGlass(canvas, Size(w, h), g.radius, coloured ? accent : null);
+      canvas.restore();
+      return;
+    }
     canvas.drawImageRect(
       slab,
       Rect.fromLTWH(0, 0, px.toDouble(), py.toDouble()),
       dst,
       Paint()..filterQuality = FilterQuality.low,
     );
+  }
+
+  /// The slab's size in dp (the zoomed tile plus 6 dp of glow all round), its corners, and its size in pixels.
+  static ({double w, double h, double radius, int px, int py, String key}) geometry(
+    HomeLook look,
+    HomeLayout layout,
+    double scale,
+    double dpr,
+  ) {
+    final card = layout.cards.first;
+    final z = look.focusScale;
+    const pad = 6.0;
+    final w = card.width * z + 2 * pad, h = card.height * z + 2 * pad;
+    final radius = layout.cardRadius * z;
+    final px = (w * scale * dpr).ceil(), py = (h * scale * dpr).ceil();
+    return (w: w, h: h, radius: radius, px: px, py: py, key: '$px:$py:$radius');
   }
 
   /// GlassView.onDraw, in dp, for a view of [s] (the slab inset by 6 dp of glow).

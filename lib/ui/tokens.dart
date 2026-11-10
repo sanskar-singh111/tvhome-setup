@@ -46,6 +46,10 @@ abstract final class Palette {
   /// A switch's track when it's off.
   static const switchTrack = Color(0x33FFFFFF);
 
+  /// A switch's track when it's on: Night Wave's edge blue, so On and Off differ in colour, not just in where the
+  /// knob sits.
+  static const switchOn = Color(0xFF4C86FF);
+
   /// Undo everything's confirm button.
   static const danger = Color(0xFFB3261E);
   static const dangerHover = Color(0xFFC4352C);

@@ -267,8 +267,15 @@ class _HomeState extends State<_Home> {
     super.dispose();
   }
 
+  /// Each action in the log (and each one only marked) is what the next slow frames are matched to; the frame lines
+  /// themselves aren't actions.
+  void _noteActions() => c.log.onAdd = (m) {
+    if (!m.startsWith('frames: ') && !m.startsWith('slow frame')) _frames.note(m);
+  };
+
   @override
   Widget build(BuildContext context) {
+    _noteActions(); // again for a new setup's controller
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {

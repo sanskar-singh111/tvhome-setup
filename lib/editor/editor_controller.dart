@@ -106,6 +106,7 @@ class EditorController extends ChangeNotifier {
 
   void set(Adjustment a, Object shown) {
     final value = a.inverted && shown is bool ? !shown : shown;
+    setup.log.mark('adjust ${a.key} = $value');
     final base = theme.config[a.key] ?? a.fallback;
     if (value == base) {
       _mine.remove(a.key);
@@ -121,6 +122,7 @@ class EditorController extends ChangeNotifier {
   }
 
   void reset() {
+    setup.log.add('editor: reset ${theme.manifest.id} to the theme');
     _mine.clear();
     _changedLocally();
   }
@@ -128,7 +130,10 @@ class EditorController extends ChangeNotifier {
   bool get hasOverrides => _mine.isNotEmpty;
 
   /// The theme's config.json as edited, for the mini TV.
-  Map<String, Object?> get config => {...theme.config, ..._mine};
+  Map<String, Object?> get config => configOf(theme);
+
+  /// Any theme's config.json with the changes made to it here.
+  Map<String, Object?> configOf(ThemePack t) => {...t.config, ...?_overrides[t.manifest.id]};
 
   /// The TV's apps as the launcher would order them, worked out once per TV.
   List<MiniApp> get apps {

@@ -223,7 +223,17 @@ class _Centre extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: Space.xl),
-                  MiniTv(config: e.config, wallpaper: wallpaperOf(c.selectedTheme), apps: e.apps, now: c.env.fixedTime),
+                  MiniTv(
+                    config: e.config,
+                    wallpaper: wallpaperOf(c.selectedTheme),
+                    apps: e.apps,
+                    now: c.env.fixedTime,
+                    // The other themes, so switching to one draws it at once.
+                    preload: [
+                      for (final t in c.env.themes)
+                        if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
+                    ],
+                  ),
                   const SizedBox(height: Space.xl),
                   Row(
                     children: [

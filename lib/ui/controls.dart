@@ -104,7 +104,14 @@ class _GlassSwitchState extends State<GlassSwitch> {
                     // Off is a white 20% track, so the switch reads as a control on any background.
                     color: Palette.switchTrack,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: _focus ? Palette.white : Palette.outline, width: _focus ? 2 : 1),
+                    border: Border.all(
+                      color: _focus
+                          ? Palette.white
+                          : on
+                          ? Palette.switchOn
+                          : Palette.outline,
+                      width: _focus ? 2 : 1,
+                    ),
                   ),
                   child: Stack(
                     children: [
@@ -114,7 +121,7 @@ class _GlassSwitchState extends State<GlassSwitch> {
                           opacity: on ? 1 : 0,
                           duration: Motion.fade(context, Motion.quick),
                           child: DecoratedBox(
-                            decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(7)),
+                            decoration: BoxDecoration(color: Palette.switchOn, borderRadius: BorderRadius.circular(7)),
                           ),
                         ),
                       ),
@@ -127,10 +134,7 @@ class _GlassSwitchState extends State<GlassSwitch> {
                           child: Container(
                             width: knob,
                             height: knob,
-                            decoration: BoxDecoration(
-                              color: on ? Palette.ink : Palette.white,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
+                            decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(6)),
                           ),
                         ),
                       ),
