@@ -34,7 +34,7 @@ class EditorScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([e, e.setup]),
+      listenable: Listenable.merge([e, e.setup, e.art]),
       builder: (context, _) => Padding(
         padding: const EdgeInsets.all(Space.l),
         child: Row(
@@ -227,6 +227,7 @@ class _Centre extends StatelessWidget {
                     config: e.config,
                     wallpaper: wallpaperOf(c.selectedTheme),
                     apps: e.apps,
+                    art: e.art.images,
                     now: c.env.fixedTime,
                     // The other themes, so switching to one draws it at once.
                     preload: [

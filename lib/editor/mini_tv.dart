@@ -19,6 +19,7 @@ import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
 import '../ui/tokens.dart';
+import '../core/app_art.dart';
 import 'home_layout.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
@@ -33,6 +34,7 @@ class MiniTv extends StatefulWidget {
     this.use24h,
     this.frame = true,
     this.preload = const [],
+    this.art = const {},
   });
 
   /// The theme's config.json as edited.
@@ -52,6 +54,9 @@ class MiniTv extends StatefulWidget {
   /// The other looks it may be switched to (each theme as edited): their wallpapers, glow and focus glass are
   /// decoded and baked in the background once this is on screen, so switching draws them straight away.
   final List<({Map<String, Object?> config, ImageProvider? wallpaper})> preload;
+
+  /// The TV's own app pictures by package, already decoded (AppArtImages); an app without one gets its letter tile.
+  final Map<String, ui.Image> art;
 
   @override
   State<MiniTv> createState() => MiniTvState();
@@ -286,7 +291,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
               if (look.ambientGlow) layer(_GlowPainter(_bakery, look, glowColor, dpr)),
               layer(_HeaderPainter(look, _now, _use24h, scale)),
               layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
-              layer(_DockPainter(look, layout, widget.apps, _focus, _from, _zoomIn, scale)),
+              layer(_DockPainter(look, layout, widget.apps, widget.art, _focus, _from, _zoomIn, scale)),
               if (widget.apps.isNotEmpty)
                 layer(_GlassPainter(_bakery, look, layout, _glide, glowColor, look.appGlow, scale, dpr)),
             ],
@@ -825,11 +830,15 @@ class _HeroPainter extends CustomPainter {
 
 /// The dock's band (DockDecoration) and every tile (item_app.xml): a dark card with the app's icon and name, or its
 /// banner; the focused one zoomed (AppAdapter's focus listener), names under the tiles with always_show_names.
+/// The TV's own pictures are drawn when there are some ([art]), each app's initial in its colour otherwise. They're
+/// drawn straight from the decoded pictures: no decode, bake or text layout for them inside a frame.
 class _DockPainter extends CustomPainter {
-  _DockPainter(this.look, this.layout, this.apps, this.focus, this.from, this.zoom, this.scale) : super(repaint: zoom);
+  _DockPainter(this.look, this.layout, this.apps, this.art, this.focus, this.from, this.zoom, this.scale)
+    : super(repaint: zoom);
   final HomeLook look;
   final HomeLayout layout;
   final List<MiniApp> apps;
+  final Map<String, ui.Image> art;
   final int focus, from;
   final Animation<double> zoom;
   final double scale;
@@ -904,8 +913,15 @@ class _DockPainter extends CustomPainter {
     final r = Offset.zero & card.size;
     final rr = RRect.fromRectAndRadius(r, Radius.circular(layout.cardRadius));
     canvas.clipRRect(rr);
+    final img = art[app.package];
     final banner = app.banner;
-    if (banner != null) {
+    if (img != null && AppArt.isBanner(img.width, img.height)) {
+      // The app's banner, centre-cropped over the card (ImageView CENTER_CROP); the card's fill shows only where the
+      // banner is see-through.
+      canvas.drawRect(r, Paint()..color = const Color(0xFF1C1C1E));
+      final src = _WallpaperPainter.centerCrop(img.width.toDouble(), img.height.toDouble(), r.width / r.height);
+      canvas.drawImageRect(img, src, r, Paint()..filterQuality = FilterQuality.medium);
+    } else if (banner != null) {
       canvas.drawRect(r, Paint()..color = banner);
       _bannerMark(canvas, r, app);
     } else {
@@ -914,7 +930,19 @@ class _DockPainter extends CustomPainter {
       // the margin after); the label 8 dp from the bottom, in Outfit's default instance (the launcher sets no weight
       // on it, so the variable font's default, 100, is drawn).
       final icon = Rect.fromLTWH((r.width - 48) / 2, (r.height - 48) / 2 - 14, 48, 48);
-      _icon(canvas, icon, app);
+      if (img != null) {
+        // The app's own icon, fitted into the 48 dp square (ImageView FIT_CENTER).
+        final s = math.min(icon.width / img.width, icon.height / img.height);
+        final dst = Rect.fromCenter(center: icon.center, width: img.width * s, height: img.height * s);
+        canvas.drawImageRect(
+          img,
+          Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+          dst,
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+      } else {
+        _icon(canvas, icon, app);
+      }
       final label = _text(
         app.name,
         outfit(13, 100, const Color(0xFFFFFFFF)),
@@ -971,6 +999,7 @@ class _DockPainter extends CustomPainter {
       o.from != from ||
       o.scale != scale ||
       o.apps != apps ||
+      !identical(o.art, art) ||
       o.layout.columns != layout.columns ||
       o.layout.cards.length != layout.cards.length ||
       o.layout.band != layout.band ||

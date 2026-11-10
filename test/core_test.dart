@@ -52,7 +52,19 @@ class FakeTv implements TvShell {
   final pushed = <String, Uint8List>{};
   final files = <String, Uint8List>{};
   final Map<String, String> answers;
+
+  /// Byte answers for runBytes, by a part of the command, like [answers].
+  final bytes = <String, Uint8List>{};
   FakeTv(this.answers);
+
+  @override
+  Future<Uint8List> runBytes(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+    commands.add(command);
+    for (final e in bytes.entries) {
+      if (command.contains(e.key)) return e.value;
+    }
+    return Uint8List(0);
+  }
 
   @override
   Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {

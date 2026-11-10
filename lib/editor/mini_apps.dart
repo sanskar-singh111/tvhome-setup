@@ -1,7 +1,8 @@
 // The apps the mini TV shows. The launcher fills its dock from dock_apps (its own list, in this order) with the apps
-// the TV has, then the free slots with the TV's other apps (fill_dock). This app can't read an app's artwork over
-// ADB, so each tile is drawn as the launcher draws an app without a banner: its icon (here a square in the app's
-// colour with its initial) and its name. The colour is also what the glow takes, as the launcher's would.
+// the TV has, then the free slots with the TV's other apps (fill_dock). With launcher 2.8 the mini TV draws each app's
+// own picture from the TV (core/app_art.dart); without one, a tile is drawn as the launcher draws an app without a
+// banner: its icon (here a square in the app's colour with its initial) and its name. The colour is also what the glow
+// takes, as the launcher's would.
 import 'dart:ui' show Color;
 
 enum MiniMark { initial, ring, play }

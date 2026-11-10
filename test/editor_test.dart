@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -16,6 +17,9 @@ import 'package:tvsetup/editor/mini_apps.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 
+import 'package:tvsetup/editor/app_art_images.dart';
+
+import 'support/app_pictures.dart';
 import 'support/fonts.dart';
 
 void main() {
@@ -243,6 +247,45 @@ void main() {
     final second = since();
     expect(second.keys.toSet(), {'glass', 'dock', 'hero'}, reason: '$second');
   });
+
+  testWidgets('the TV\'s app pictures arrive in one repaint, and focus and Adjust bake nothing for them', (t) async {
+    await loadFonts();
+    t.view.physicalSize = const Size(1440, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final ruska = env.themes.firstWhere((x) => x.manifest.id == 'ruska').config;
+    await t.pumpWidget(miniTvAt(ruska));
+    await t.runAsync(() => precacheImage(ruskaWallpaper, t.element(find.byType(MiniTv))));
+    await t.pumpAndSettle();
+    final images = AppArtImages();
+    addTearDown(images.dispose);
+    await t.runAsync(() async => images.update(await appPictures(MiniApps.forTv(null))));
+    expect(images.images.length, 5);
+
+    var before = Map.of(miniTvPaints);
+    Map<String, int> since() => {
+      for (final k in {...before.keys, ...miniTvPaints.keys})
+        if ((miniTvPaints[k] ?? 0) != (before[k] ?? 0)) k: (miniTvPaints[k] ?? 0) - (before[k] ?? 0),
+    };
+    await t.pumpWidget(miniTvAt(ruska, art: images.images));
+    await t.pump();
+    expect(since(), {'dock': 1}, reason: 'the pictures arrive: the dock repaints once, nothing else');
+
+    before = Map.of(miniTvPaints);
+    for (final o in [30, 60, 100]) {
+      await t.pumpWidget(miniTvAt({...ruska, 'dock_opacity': o}, art: images.images));
+    }
+    expect(since(), {'dock': 3});
+
+    before = Map.of(miniTvPaints);
+    await t.pumpWidget(miniTvAt({...ruska, 'dock_opacity': 100, 'focus_overshoot': true}, art: images.images));
+    for (var i = 0; i < 150; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    final glide = since();
+    expect(glide.keys.toSet().difference({'glass', 'dock', 'hero', 'bake glass'}), isEmpty, reason: '$glide');
+    expect(glide['bake glass'] ?? 0, lessThanOrEqualTo(1));
+  });
 }
 
 /// The mini TV on its own, at the editor's size, with a theme's config as edited.
@@ -253,6 +296,7 @@ Widget miniTvAt(
   Map<String, Object?> config, {
   ImageProvider? wallpaper,
   List<({Map<String, Object?> config, ImageProvider? wallpaper})> preload = const [],
+  Map<String, ui.Image> art = const {},
 }) => MediaQuery(
   data: const MediaQueryData(size: Size(1440, 900)),
   child: Directionality(
@@ -265,6 +309,7 @@ Widget miniTvAt(
           wallpaper: wallpaper ?? ruskaWallpaper,
           apps: MiniApps.forTv(null),
           preload: preload,
+          art: art,
           now: DateTime(2026, 11, 9, 20, 15),
         ),
       ),

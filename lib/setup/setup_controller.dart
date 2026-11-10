@@ -9,6 +9,7 @@ import 'package:flutter_adb/adb_crypto.dart';
 import 'package:flutter_adb/adb_pairing.dart';
 
 import '../core/adb/key_store.dart';
+import '../core/app_art.dart';
 import '../core/adb/tv_link.dart';
 import '../core/device_profile.dart';
 import '../core/discovery.dart';
@@ -19,6 +20,7 @@ import '../core/secrets/secret_store.dart';
 import '../core/setup_log.dart';
 import '../core/theme_choice.dart';
 import '../core/theme_pack.dart';
+import '../editor/mini_apps.dart';
 
 enum SetupStep { findTv, allow, modelCheck, review, installing, done }
 
@@ -247,6 +249,8 @@ class SetupController extends ChangeNotifier {
   Future<void> backToFind() async {
     await _link?.close();
     _link = null;
+    _art = null;
+    appArt = const {};
     linkState = LinkState.idle;
     goTo(SetupStep.findTv);
   }
@@ -262,6 +266,9 @@ class SetupController extends ChangeNotifier {
     try {
       final info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
       profile = DeviceProfile(info, env.launcher);
+      _art = AppArt(AppArt.folderFor(env.supportFolder, Installer.tvIdOf(info)));
+      _artGot.clear();
+      appArt = const {};
       themeChoice = _choices.of(Installer.tvIdOf(info));
       existingPictures = null;
       if (themeChoice != null) log.add('theme choice remembered for this TV: ${themeChoice!.name}');
@@ -272,6 +279,7 @@ class SetupController extends ChangeNotifier {
       );
       playback = Playback.parse(await link.run(Playback.command));
       log.add('playback: ${playback!.block ?? 'clear'}');
+      unawaited(refreshAppArt());
     } catch (e) {
       checkError = 'The TV stopped answering. Check it is on and try again.';
       log.add('model: failed $e');
@@ -293,6 +301,67 @@ class SetupController extends ChangeNotifier {
     }
     checking = false;
     _changed();
+  }
+
+  // ---- App pictures ----
+
+  /// Each app's Home tile picture from this TV, by package (launcher 2.8 and later). Empty before a TV is connected;
+  /// the editor shows the letter tile for any app missing here, and always in demo mode.
+  Map<String, Uint8List> appArt = const {};
+  AppArt? _art;
+
+  /// Apps whose picture is here (kept or read), so never asked again.
+  final Set<String> _artGot = {};
+  Future<void>? _artRun;
+
+  /// Shows what this computer kept for the TV, then reads from the TV only the pictures it doesn't have: each app's is
+  /// read once per TV. Runs after Model check and again after setup (the launcher may only then be new enough, or an
+  /// app's picture may have failed); one run at a time.
+  Future<void> refreshAppArt() {
+    final before = _artRun;
+    final run = () async {
+      await before;
+      await _refreshAppArt();
+    }();
+    _artRun = run;
+    return run;
+  }
+
+  Future<void> _refreshAppArt() async {
+    final art = _art, link = _link, p = profile;
+    if (art == null || link == null || p == null || !link.isOpen) return;
+    final apps = [for (final a in MiniApps.forTv(p.info.tvApps)) a.package];
+    final kept = await art.cached(apps.where((a) => !appArt.containsKey(a)));
+    if (kept.isNotEmpty && identical(_art, art)) {
+      _artGot.addAll(kept.keys);
+      appArt = {...appArt, ...kept};
+      log.add('app art: ${kept.length} kept on this computer');
+      _changed();
+    }
+    final ask = apps.where((a) => !_artGot.contains(a)).toList();
+    if (ask.isEmpty) return;
+    String? version;
+    try {
+      final s = await link.run('dumpsys package ${env.launcher.package} | grep -m1 versionName');
+      version = RegExp(r'versionName=(\S+)').firstMatch(s)?[1];
+    } catch (_) {
+      return;
+    }
+    if (!AppArt.serves(version)) {
+      log.add('app art: launcher ${version ?? 'not installed'} has none, letter tiles for now');
+      return;
+    }
+    final r = await art.fetch(link, env.launcher, ask);
+    if (!identical(_art, art)) return; // another TV since
+    _artGot.addAll(r.got.keys);
+    log.add(
+      'app art: ${r.got.length} of ${ask.length} read from the TV'
+      '${r.missing.isEmpty ? '' : ', letter tiles for ${r.missing.join(', ')}'}',
+    );
+    if (r.got.isNotEmpty) {
+      appArt = {...appArt, ...r.got};
+      _changed();
+    }
   }
 
   bool get canContinueFromModel =>
@@ -421,6 +490,8 @@ class SetupController extends ChangeNotifier {
       }
     }
     goTo(SetupStep.done);
+    // The launcher may only now be one that has app pictures.
+    unawaited(refreshAppArt());
   }
 
   bool get installFinished => step == SetupStep.installing && progress.values.every((s) => s == TaskStatus.done);

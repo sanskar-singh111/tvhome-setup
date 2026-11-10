@@ -97,6 +97,10 @@ class TvLink implements TvShell {
       adb.run(_open, command).timeout(timeout);
 
   @override
+  Future<Uint8List> runBytes(String command, {Duration timeout = const Duration(seconds: 30)}) =>
+      adb.runBytes(_open, command).timeout(timeout);
+
+  @override
   Future<void> push(Uint8List data, String remote) => adb.push(_open, data, remote);
 
   @override

@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/theme_pack.dart';
 import '../setup/setup_controller.dart';
+import 'app_art_images.dart';
 import 'mini_apps.dart';
 
 enum AdjustKind { toggle, slider, stepper }
@@ -84,6 +85,26 @@ class EditorController extends ChangeNotifier {
   EditorController(this.setup) {
     // What setup just put on the TV counts as already there; a TV that kept its own theme has none of ours.
     _onTv = setup.keepingTheme ? null : _key();
+    setup.addListener(_syncArt);
+    _syncArt();
+  }
+
+  /// The TV's app pictures for the mini TV, decoded off the UI thread. None in demo mode: the launcher's own dock
+  /// apps are shown as letter tiles there.
+  final art = AppArtImages();
+
+  void _syncArt() {
+    final bytes = setup.demo ? const <String, Uint8List>{} : setup.appArt;
+    art.update(bytes).then((changed) {
+      if (changed) setup.log.mark('editor: ${art.images.length} app pictures shown');
+    });
+  }
+
+  @override
+  void dispose() {
+    setup.removeListener(_syncArt);
+    art.dispose();
+    super.dispose();
   }
 
   final SetupController setup;

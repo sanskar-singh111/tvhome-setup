@@ -52,8 +52,16 @@ the note "Connect a TV to apply this."
 `test/mini_tv_match_test.dart` sets the mini TV against screenshots of the real launcher on tv-preview
 (`test/launcher_shots/`) for both shipped themes. On 9 November 2026: 96.9 % (Dusk Peaks) and 96.8 % (Ruska) of
 pixels within 24 levels, every text edge within a pixel or two. What's left is the TV decoding the wallpaper in 16-bit
-colour, the edges of text, and app artwork, which the mini TV can't read from the TV (it draws each app's initial in
-its colour instead). The renders and difference pictures land in `build/mini_tv_match/`.
+colour and the edges of text. The renders and difference pictures land in `build/mini_tv_match/`.
+
+**The TV's own app pictures.** Launcher 2.8 hands out each app's tile picture (its banner, or its icon when it has
+none) through its provider, read-only, for apps Home shows: `app_art/<package>.png`, drawn by the launcher's own rules
+once per app version and cached on the TV. After Model check (and again after setup, when the launcher may only then
+be 2.8) the app reads the ones it doesn't have, three at a time, checks each is a PNG of a sensible size, and keeps it
+on this computer per TV (`app-art/<tv id>/` in the support folder), so each is read from a TV once. An older launcher
+is never asked. The pictures are decoded off the UI thread and arrive in the mini TV in one dock repaint; any app
+without one, and every app in Look around without a TV, keeps its letter tile. `tool/emulator_art_test.dart` checks it
+against an emulator, and `tool/editor_frames_test.dart` times the editor's frames with letters and with pictures.
 
 ## Layout
 

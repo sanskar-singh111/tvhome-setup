@@ -28,6 +28,9 @@ Future<String> run(AdbConnection c, String command) async {
   return utf8.decode(await readAll(s), allowMalformed: true);
 }
 
+/// Runs a command with `exec:` and returns its output as bytes, untouched (a picture, say).
+Future<Uint8List> runBytes(AdbConnection c, String command) async => readAll(await c.open('exec:$command'));
+
 Future<void> writeAll(AdbConnection c, AdbStream s, Uint8List data) async {
   final n = chunkSize(c);
   for (var i = 0; i < data.length; i += n) {

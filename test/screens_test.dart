@@ -29,11 +29,13 @@ import 'package:tvsetup/ui/backdrop.dart';
 import 'package:tvsetup/ui/buttons.dart';
 import 'package:tvsetup/ui/controls.dart';
 import 'package:tvsetup/ui/glass.dart';
+import 'package:tvsetup/editor/mini_apps.dart';
 import 'package:tvsetup/ui/icons.dart';
 import 'package:tvsetup/ui/tokens.dart';
 import 'package:tvsetup/ui/wallpaper_tone.dart';
 
 import 'core_test.dart' show deviceDump;
+import 'support/app_pictures.dart';
 import 'support/fonts.dart';
 import 'support/night_wave.dart';
 
@@ -270,6 +272,21 @@ void main() {
     expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/10b-editor-changed.png'));
   });
+  testWidgets('13 editor with the TV\'s app pictures', (t) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    final pictures = await t.runAsync(() => appPictures(MiniApps.forTv(c.profile!.info.tvApps)));
+    c.appArt = pictures!;
+    await shoot(t, c, 'editor with pictures', compare: false);
+    // Decoded off the UI thread, then shown in one dock repaint. Each decode step answers in real time and goes on
+    // at the next pump.
+    for (var i = 0; i < 30; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    final tv = t.widget<MiniTv>(find.byType(MiniTv));
+    expect(tv.art.length, tv.apps.length, reason: 'every app has its picture');
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/13-editor-app-pictures.png'));
+  });
   testWidgets('12 look around without a TV', (t) async {
     // A first launch: no TV found or connected yet. scanning stands in for a scan, so the test never touches the
     // network.
@@ -300,6 +317,7 @@ void main() {
     expect(tv.config['always_show_names'], isTrue);
     expect(tv.config['dock_opacity'], 70, reason: 'Ruska\'s own value');
     expect(tv.apps.map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+    expect(tv.art, isEmpty, reason: 'letter tiles without a TV');
     expect(button('Put on TV').onPressed, isNull, reason: 'still nothing to send to');
     expect(find.text('Connect a TV to apply this.'), findsOneWidget);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/12-editor-without-tv.png'));
