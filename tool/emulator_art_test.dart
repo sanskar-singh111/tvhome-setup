@@ -2,11 +2,11 @@
 // connect, Model check (which reads the pictures when the launcher has them), then the editor rendered with them.
 //
 //   EMU_HOST=127.0.0.1 EMU_PORT=5561 EMU_PEM=<adb key the emulator trusts> EMU_SUPPORT=<folder kept between runs> \
-//   EMU_EXPECT=none|read|kept EMU_SHOT=<png> flutter test tool/emulator_art_test.dart
+//   EMU_EXPECT=none|read|kept EMU_LABELS=launcher|package EMU_SHOT=<png> flutter test tool/emulator_art_test.dart
 //
 // none: the launcher is older than 2.8, so nothing is asked and nothing appears in its theme folder. read: pictures
-// are read from the TV. kept: a second run shows the pictures kept on this computer and asks the TV for none. It changes
-// nothing on the TV.
+// are read from the TV. kept: a second run shows the pictures kept on this computer and asks the TV for none. Labels
+// come from the launcher (2.9 and later) or from package info. It changes nothing on the TV.
 // ignore_for_file: avoid_print
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -51,7 +51,9 @@ void main() {
       expect(c.connected, isTrue);
       await c.refreshAppArt(); // the run Model check started, and one more that finds nothing left to read
     });
-    for (final l in c.log.lines.where((l) => l.contains('app art') || l.contains('model:'))) {
+    for (final l in c.log.lines.where(
+      (l) => l.contains('app art') || l.contains('app labels') || l.contains('model:'),
+    )) {
       print(l);
     }
     print('pictures shown, in order: $shown; now ${c.appArt.keys.toList()}');
@@ -69,6 +71,13 @@ void main() {
         expect(c.log.lines.where((l) => l.contains('read from the TV')), isEmpty, reason: 'each is read once per TV');
     }
     print('TV apps: $apps');
+    print('labels: ${c.appLabels}');
+    final labelsFrom = e0['EMU_LABELS'];
+    if (labelsFrom != null) {
+      expect(c.appLabels, isNotEmpty);
+      final from = labelsFrom == 'launcher' ? 'from the launcher' : 'from package info';
+      expect(c.log.lines.where((l) => l.contains('app labels:') && l.contains(from)), isNotEmpty);
+    }
 
     // The editor as it opens after setup, with the pictures.
     final shot = e0['EMU_SHOT'];
@@ -93,6 +102,7 @@ void main() {
     }
     final tv = t.widget<MiniTv>(find.byType(MiniTv));
     print('mini TV: ${tv.apps.length} apps, ${tv.art.length} with the TV\'s picture');
+    print('mini TV order: ${[for (final a in tv.apps) a.name].join(' | ')}');
     await t.runAsync(() async {
       final img = await captureImage(find.byType(TvSetupApp).evaluate().single);
       final png = await img.toByteData(format: ui.ImageByteFormat.png);

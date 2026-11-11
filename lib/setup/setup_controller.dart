@@ -10,6 +10,7 @@ import 'package:flutter_adb/adb_pairing.dart';
 
 import '../core/adb/key_store.dart';
 import '../core/app_art.dart';
+import '../core/app_labels.dart';
 import '../core/adb/tv_link.dart';
 import '../core/device_profile.dart';
 import '../core/discovery.dart';
@@ -251,6 +252,8 @@ class SetupController extends ChangeNotifier {
     _link = null;
     _art = null;
     appArt = const {};
+    appLabels = const {};
+    homeApps = null;
     linkState = LinkState.idle;
     goTo(SetupStep.findTv);
   }
@@ -269,6 +272,8 @@ class SetupController extends ChangeNotifier {
       _art = AppArt(AppArt.folderFor(env.supportFolder, Installer.tvIdOf(info)));
       _artGot.clear();
       appArt = const {};
+      appLabels = const {};
+      homeApps = null;
       themeChoice = _choices.of(Installer.tvIdOf(info));
       existingPictures = null;
       if (themeChoice != null) log.add('theme choice remembered for this TV: ${themeChoice!.name}');
@@ -310,13 +315,22 @@ class SetupController extends ChangeNotifier {
   Map<String, Uint8List> appArt = const {};
   AppArt? _art;
 
-  /// Apps whose picture is here (kept or read), so never asked again.
-  final Set<String> _artGot = {};
+  /// Each app's label as the TV's Home shows it, by package: all of them from launcher 2.9 and later, only the plain
+  /// text ones from package info before. The mini TV names (and orders) the rest itself, and always in demo mode.
+  Map<String, String> appLabels = const {};
+
+  /// The apps the TV's Home shows, from launcher 2.9 and later (its label list); null before, and the mini TV works
+  /// them out from the TV's entries.
+  List<String>? homeApps;
+
+  /// The versionCode each app's picture here is of (kept or read), so it's asked again only once the app updates.
+  final Map<String, int> _artGot = {};
   Future<void>? _artRun;
 
-  /// Shows what this computer kept for the TV, then reads from the TV only the pictures it doesn't have: each app's is
-  /// read once per TV. Runs after Model check and again after setup (the launcher may only then be new enough, or an
-  /// app's picture may have failed); one run at a time.
+  /// Reads the TV's app labels, shows the pictures this computer kept for the apps' current versions, then reads from
+  /// the TV only the pictures it doesn't have: each app's is read once per TV and app version. Runs after Model check
+  /// and again after setup (the launcher may only then be new enough, an app may have updated, or its picture may have
+  /// failed); one run at a time.
   Future<void> refreshAppArt() {
     final before = _artRun;
     final run = () async {
@@ -330,30 +344,48 @@ class SetupController extends ChangeNotifier {
   Future<void> _refreshAppArt() async {
     final art = _art, link = _link, p = profile;
     if (art == null || link == null || p == null || !link.isOpen) return;
-    final apps = [for (final a in MiniApps.forTv(p.info.tvApps)) a.package];
-    final kept = await art.cached(apps.where((a) => !appArt.containsKey(a)));
+    Map<String, int> versions;
+    String? launcher;
+    try {
+      versions = AppArt.parseVersions(await link.run(AppArt.versionsCommand));
+      final s = await link.run('dumpsys package ${env.launcher.package} | grep -m1 versionName');
+      launcher = RegExp(r'versionName=(\S+)').firstMatch(s)?[1];
+    } catch (_) {
+      return;
+    }
+    if (!identical(_art, art)) return; // another TV since
+    await _refreshLabels(link, launcher, art);
+    if (!identical(_art, art)) return;
+    final home = homeApps;
+    final apps = [for (final a in MiniApps.forTv(home ?? p.info.tvApps, fromHome: home != null)) a.package];
+
+    final want = {
+      for (final a in apps)
+        if (versions[a] case final v? when _artGot[a] != v) a: v,
+    };
+    final kept = await art.cached(want);
     if (kept.isNotEmpty && identical(_art, art)) {
-      _artGot.addAll(kept.keys);
+      for (final k in kept.keys) {
+        _artGot[k] = want[k]!;
+      }
       appArt = {...appArt, ...kept};
       log.add('app art: ${kept.length} kept on this computer');
       _changed();
     }
-    final ask = apps.where((a) => !_artGot.contains(a)).toList();
+    final ask = {
+      for (final e in want.entries)
+        if (_artGot[e.key] != e.value) e.key: e.value,
+    };
     if (ask.isEmpty) return;
-    String? version;
-    try {
-      final s = await link.run('dumpsys package ${env.launcher.package} | grep -m1 versionName');
-      version = RegExp(r'versionName=(\S+)').firstMatch(s)?[1];
-    } catch (_) {
-      return;
-    }
-    if (!AppArt.serves(version)) {
-      log.add('app art: launcher ${version ?? 'not installed'} has none, letter tiles for now');
+    if (!AppArt.serves(launcher)) {
+      log.add('app art: launcher ${launcher ?? 'not installed'} has none, letter tiles for now');
       return;
     }
     final r = await art.fetch(link, env.launcher, ask);
-    if (!identical(_art, art)) return; // another TV since
-    _artGot.addAll(r.got.keys);
+    if (!identical(_art, art)) return;
+    for (final k in r.got.keys) {
+      _artGot[k] = ask[k]!;
+    }
     log.add(
       'app art: ${r.got.length} of ${ask.length} read from the TV'
       '${r.missing.isEmpty ? '' : ', letter tiles for ${r.missing.join(', ')}'}',
@@ -362,6 +394,30 @@ class SetupController extends ChangeNotifier {
       appArt = {...appArt, ...r.got};
       _changed();
     }
+  }
+
+  /// The labels from the launcher when it lists them, else the plain-text ones from package info.
+  Future<void> _refreshLabels(TvLink link, String? launcher, AppArt art) async {
+    var labels = const <String, String>{}, from = 'package info';
+    List<String>? home;
+    try {
+      if (AppLabels.serves(launcher)) {
+        labels = AppLabels.parseQuery(await link.run(AppLabels.query(env.launcher)));
+        from = 'the launcher';
+        if (labels.isNotEmpty) home = labels.keys.toList();
+      }
+      if (labels.isEmpty) {
+        labels = AppLabels.parsePackageInfo(await link.run(AppLabels.packageInfoCommand));
+        from = 'package info';
+      }
+    } catch (_) {
+      return;
+    }
+    if (!identical(_art, art) || (mapEquals(labels, appLabels) && listEquals(home, homeApps))) return;
+    appLabels = labels;
+    homeApps = home;
+    log.add('app labels: ${labels.length} from $from');
+    _changed();
   }
 
   bool get canContinueFromModel =>

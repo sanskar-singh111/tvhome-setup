@@ -1,6 +1,6 @@
 {
   "package": "io.github.sanskar_singh111.tvhome",
-  "versionName": "2.8",
+  "versionName": "2.9",
   "minSdk": 26,
   "activity": "com.gathin.tvhome.MainActivity"
 }

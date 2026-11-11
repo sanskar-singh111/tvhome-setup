@@ -2,7 +2,8 @@
 // the TV has, then the free slots with the TV's other apps (fill_dock). With launcher 2.8 the mini TV draws each app's
 // own picture from the TV (core/app_art.dart); without one, a tile is drawn as the launcher draws an app without a
 // banner: its icon (here a square in the app's colour with its initial) and its name. The colour is also what the glow
-// takes, as the launcher's would.
+// takes, as the launcher's would. Names are the TV's own labels where it gave them (core/app_labels.dart), so the
+// second row's order by name matches the TV's; otherwise, and in demo mode, the names below.
 import 'dart:ui' show Color;
 
 enum MiniMark { initial, ring, play }
@@ -53,32 +54,38 @@ abstract final class MiniApps {
     'com.android.tv.settings': ('Settings', Color(0xFF5F6368)),
   };
 
-  /// What the launcher never shows as a tile: itself, its family, and hidden_apps (the Live TV app).
-  static const _never = {'io.github.sanskar_singh111.tvhome', 'com.gathin.tvhome', 'com.mediatek.wwtv.tvcenter'};
+  /// What the launcher doesn't show as a tile by default: itself, its family, and hidden_apps (the Live TV app). A
+  /// TV's own list (launcher 2.9) can show the family's other launcher.
+  static const _self = 'io.github.sanskar_singh111.tvhome';
+  static const _never = {_self, 'com.gathin.tvhome', 'com.mediatek.wwtv.tvcenter'};
 
   /// The TV's apps (its LEANBACK_LAUNCHER entries) in the launcher's order: dock_apps first in their order, then the
-  /// rest by name (AppAdapter.reload). Without a TV (or a TV that didn't say), the launcher's own dock list stands in.
-  static List<MiniApp> forTv(List<String>? tvApps) {
+  /// rest by name (AppAdapter.reload, ignoring case). Without a TV (or a TV that didn't say), the launcher's own dock
+  /// list stands in. [labels] are the TV's names by package; an app without one keeps the name here. [fromHome]: the
+  /// list is the launcher's own (launcher 2.9, the apps Home shows), taken as it is; otherwise the apps the launcher
+  /// never shows by default are left out.
+  static List<MiniApp> forTv(List<String>? tvApps, {Map<String, String> labels = const {}, bool fromHome = false}) {
     final have = [
       for (final p in (tvApps == null || tvApps.isEmpty ? dockApps : tvApps))
-        if (!_never.contains(p)) p,
+        if (fromHome ? p != _self : !_never.contains(p)) p,
     ];
     final dock = [
       for (final p in dockApps)
-        if (have.contains(p)) of(p),
+        if (have.contains(p)) of(p, label: labels[p]),
     ];
     final rest = [
       for (final p in have)
-        if (!dockApps.contains(p)) of(p),
+        if (!dockApps.contains(p)) of(p, label: labels[p]),
     ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return [...dock, ...rest];
   }
 
   /// A known app by its name and colour; any other by a name made from its package and a calm colour of its own.
-  static MiniApp of(String package) {
+  /// [label], the TV's name for it, comes first.
+  static MiniApp of(String package, {String? label}) {
     final k = known[package];
-    if (k != null) return MiniApp(package, k.$1, k.$2);
-    return MiniApp(package, nameFrom(package), _palette[package.hashCode.abs() % _palette.length]);
+    if (k != null) return MiniApp(package, label ?? k.$1, k.$2);
+    return MiniApp(package, label ?? nameFrom(package), _palette[package.hashCode.abs() % _palette.length]);
   }
 
   /// "com.sonyliv" is "Sonyliv", "org.videolan.vlc" is "Videolan": the maker, or the app when that's all there is.

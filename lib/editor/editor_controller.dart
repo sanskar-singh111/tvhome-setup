@@ -156,17 +156,22 @@ class EditorController extends ChangeNotifier {
   /// Any theme's config.json with the changes made to it here.
   Map<String, Object?> configOf(ThemePack t) => {...t.config, ...?_overrides[t.manifest.id]};
 
-  /// The TV's apps as the launcher would order them, worked out once per TV.
+  /// The TV's apps as the launcher would order them, by the TV's own labels (and, from launcher 2.9, exactly the apps
+  /// its Home shows): worked out again only when the TV or its labels change. Demo mode keeps the mini TV's own list.
   List<MiniApp> get apps {
-    final tvApps = setup.profile?.info.tvApps;
-    if (!identical(tvApps, _appsFor) || _apps == null) {
+    final home = setup.demo ? null : setup.homeApps;
+    final tvApps = home ?? setup.profile?.info.tvApps;
+    final labels = setup.demo ? const <String, String>{} : setup.appLabels;
+    if (!identical(tvApps, _appsFor) || !identical(labels, _labelsFor) || _apps == null) {
       _appsFor = tvApps;
-      _apps = MiniApps.forTv(tvApps);
+      _labelsFor = labels;
+      _apps = MiniApps.forTv(tvApps, labels: labels, fromHome: home != null);
     }
     return _apps!;
   }
 
   List<String>? _appsFor;
+  Map<String, String>? _labelsFor;
   List<MiniApp>? _apps;
 
   /// The theme as edited: its files, with config.json carrying the changes.

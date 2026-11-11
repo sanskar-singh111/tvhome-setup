@@ -151,6 +151,29 @@ void main() {
     // dock_apps first in their order, then the rest by name; never the launcher or the Live TV app.
     expect(MiniApps.forTv(info.tvApps).map((a) => a.name), ['YouTube', 'Netflix', 'Settings', 'Videolan']);
     expect(MiniApps.forTv(null).map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+    // The TV's own labels name the tiles and set the second row's order, ignoring case; the dock keeps its order.
+    final labels = {
+      'com.android.tv.settings': 'zettings',
+      'org.videolan.vlc': 'VLC',
+      'com.netflix.ninja': 'Netflix TV',
+    };
+    expect(MiniApps.forTv(info.tvApps, labels: labels).map((a) => a.name), [
+      'YouTube',
+      'Netflix TV',
+      'VLC',
+      'zettings',
+    ]);
+    expect(MiniApps.forTv(info.tvApps, labels: labels).first.color, MiniApps.of('com.google.android.youtube.tv').color);
+    // Launcher 2.9's own list is what Home shows, the other launcher of the family too; never this app's launcher.
+    final home = ['com.gathin.tvhome', 'com.netflix.ninja', 'io.github.sanskar_singh111.tvhome', 'org.videolan.vlc'];
+    expect(
+      MiniApps.forTv(
+        home,
+        labels: {'com.gathin.tvhome': 'Home', 'org.videolan.vlc': 'VLC'},
+        fromHome: true,
+      ).map((a) => a.name),
+      ['Netflix', 'Home', 'VLC'],
+    );
   });
 
   test('the dock sits where the launcher puts it on a 1080p TV', () {

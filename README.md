@@ -58,10 +58,18 @@ colour and the edges of text. The renders and difference pictures land in `build
 none) through its provider, read-only, for apps Home shows: `app_art/<package>.png`, drawn by the launcher's own rules
 once per app version and cached on the TV. After Model check (and again after setup, when the launcher may only then
 be 2.8) the app reads the ones it doesn't have, three at a time, checks each is a PNG of a sensible size, and keeps it
-on this computer per TV (`app-art/<tv id>/` in the support folder), so each is read from a TV once. An older launcher
-is never asked. The pictures are decoded off the UI thread and arrive in the mini TV in one dock repaint; any app
-without one, and every app in Look around without a TV, keeps its letter tile. `tool/emulator_art_test.dart` checks it
-against an emulator, and `tool/editor_frames_test.dart` times the editor's frames with letters and with pictures.
+on this computer per TV and app version (`app-art/<tv id>/<package>@<versionCode>.png` in the support folder; the
+versionCodes come from one `pm list packages`), so each is read once per app version: when an app updates, its new
+picture is read and replaces the old one. An older launcher is never asked. The pictures are decoded off the UI thread
+and arrive in the mini TV in one dock repaint; any app without one, and every app in Look around without a TV, keeps
+its letter tile.
+
+**The TV's own app names.** Launcher 2.9 also lists the apps Home shows with their labels (`content query` on
+`app_labels`: the app's own label in the TV's language, cleaned as a tile name is). The mini TV then shows exactly
+those apps, named and ordered as the TV has them (dock apps first, the rest by label). With an older launcher the
+labels come from package info, which only has the ones an app gives as plain text, and the rest keep the mini TV's own
+names; Look around without a TV always does. `tool/emulator_art_test.dart` checks pictures and labels against an
+emulator, and `tool/editor_frames_test.dart` times the editor's frames with letters and with pictures.
 
 ## Layout
 

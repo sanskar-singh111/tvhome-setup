@@ -276,6 +276,9 @@ void main() {
     final c = controllerAt(SetupStep.done)..editing = true;
     final pictures = await t.runAsync(() => appPictures(MiniApps.forTv(c.profile!.info.tvApps)));
     c.appArt = pictures!;
+    // The TV's own label names a tile; this TV has only dock apps, which keep their order.
+    final before = [for (final a in MiniApps.forTv(c.profile!.info.tvApps)) a.package];
+    c.appLabels = {before[1]: 'Its TV label'};
     await shoot(t, c, 'editor with pictures', compare: false);
     // Decoded off the UI thread, then shown in one dock repaint. Each decode step answers in real time and goes on
     // at the next pump.
@@ -285,6 +288,8 @@ void main() {
     }
     final tv = t.widget<MiniTv>(find.byType(MiniTv));
     expect(tv.art.length, tv.apps.length, reason: 'every app has its picture');
+    expect([for (final a in tv.apps) a.package], before);
+    expect(tv.apps[1].name, 'Its TV label');
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/13-editor-app-pictures.png'));
   });
   testWidgets('12 look around without a TV', (t) async {
