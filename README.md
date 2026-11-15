@@ -119,9 +119,12 @@ raster on average, p95 2.0 ms; dragging the Adjust sheet for 30 s 2.2 ms average
 
 ```bash
 flutter build apk --debug                        # signed with the debug key
-tool/build_android_release.sh                    # signed with the phone app's release key
+tool/build_android_release.sh                    # signed with the phone app's release key, one APK per CPU type
 tool/android_icons.sh                            # the launcher icon, from lib/ui/app_icon.dart
 ```
+
+Releases ship as two APKs instead of one with every CPU type in it (about 56 MB): `app-arm64-v8a-release.apk` for
+nearly every phone, and `app-armeabi-v7a-release.apk` for old 32-bit ones.
 
 The phone app has its own release key, never the launcher's: `~/.tvsetup-android-signing/tvsetup-android-release.p12`
 (PKCS12, alias `tvsetup-android`, RSA 4096, valid to 2056), its password in the login Keychain (service
@@ -174,8 +177,8 @@ dart run tool/emulator_run.dart 127.0.0.1 5561 work/emu-keys [--pem <adb key the
 ## Cloud builds
 
 `.github/workflows/ci.yml` runs format, analyzer and tests on Linux for every push to `main`, then builds the Android
-APK on Linux (artifact `TV-Setup-android`, kept 14 days, signed with the runner's throwaway debug key: fine for
-testing, but it can't update a release). Run by hand (Actions > CI > Run workflow), it also builds an unsigned
+APKs on Linux, split per CPU type (artifact `TV-Setup-android-unsigned`, arm64 and armv7, kept 14 days). They are
+unsigned, for checking only: no signing key or password is ever put in GitHub, and releases are signed on the Mac. Run by hand (Actions > CI > Run workflow), it also builds an unsigned
 macOS app (ad hoc signed, as Flutter's template does) and a Windows app, each kept as a build artifact for 14 days. The
 macOS job also renders every screen and runs the real Keychain test; the Windows job runs the real Credential Manager
 test. The launcher APK is fetched from a release of this repository when the `LAUNCHER_RELEASE_TAG` and

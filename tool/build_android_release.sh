@@ -5,8 +5,9 @@
 #
 # The key is ~/.tvsetup-android-signing/tvsetup-android-release.p12, alias tvsetup-android. Its password is read from
 # the login Keychain (service tvsetup-android-release-keystore, account tvsetup) into this build's environment only,
-# never printed or written to a file; android/app/build.gradle.kts picks it up. The APK lands in
-# build/app/outputs/flutter-apk/app-release.apk, and its certificate's SHA-256 is printed to check against the key's.
+# never printed or written to a file; android/app/build.gradle.kts picks it up. Two APKs, one per CPU type,
+# land in build/app/outputs/flutter-apk/: app-arm64-v8a-release.apk (most phones) and app-armeabi-v7a-release.apk (old
+# 32-bit phones). Each one's certificate SHA-256 is printed to check against the key's.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 KEY="$HOME/.tvsetup-android-signing/tvsetup-android-release.p12"
@@ -18,8 +19,12 @@ export JAVA_HOME
 export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 TVSETUP_ANDROID_KEYSTORE_PASS="$(security find-generic-password -s tvsetup-android-release-keystore -a tvsetup -w)"
 export TVSETUP_ANDROID_KEYSTORE="$KEY" TVSETUP_ANDROID_KEYSTORE_PASS
-flutter build apk --release
+flutter build apk --release --split-per-abi --target-platform android-arm,android-arm64
 unset TVSETUP_ANDROID_KEYSTORE_PASS
 BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
-"${BT}apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | grep 'certificate SHA-256'
-shasum -a 256 build/app/outputs/flutter-apk/app-release.apk
+for abi in arm64-v8a armeabi-v7a; do
+  APK="build/app/outputs/flutter-apk/app-$abi-release.apk"
+  echo "$APK ($(du -h "$APK" | cut -f1))"
+  "${BT}apksigner" verify --print-certs "$APK" | grep 'certificate SHA-256'
+  shasum -a 256 "$APK"
+done

@@ -47,7 +47,9 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // CI sets TVSETUP_ANDROID_UNSIGNED=1: its APKs are for checking only and carry no signature at all.
+            signingConfig = if (System.getenv("TVSETUP_ANDROID_UNSIGNED") == "1") null
+                else signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }
