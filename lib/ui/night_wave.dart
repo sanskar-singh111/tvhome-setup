@@ -466,8 +466,12 @@ class SpotLayer {
 /// Everything blurred, drawn once for one window size: the base with its haze, each wave's body and glows, each
 /// highlight's glow (only its own small area), and the bright spots. Plus the paths, so frames don't rebuild them.
 class NightWaveLayers {
-  NightWaveLayers._(this.size, this.base, this.waves, this.edges, this.spots, this.hot);
+  NightWaveLayers._(this.size, this.base, this.waves, this.edges, this.spots, this.hot, {required this.coresBaked});
   final Size size;
+
+  /// Phone: the thin bright lines along the edges are in the half-resolution wave and highlight pictures too, so a
+  /// frame only moves and fades pictures; it strokes no path at all.
+  final bool coresBaked;
   final BakedLayer base, hot;
   final List<BakedLayer> waves;
   final List<Path> edges;
@@ -480,8 +484,9 @@ class NightWaveLayers {
   }
 }
 
-/// Renders the layers for a window of [size] on a screen of [devicePixelRatio].
-Future<NightWaveLayers> renderNightWaveLayers(Size size, double devicePixelRatio) async {
+/// Renders the layers for a window of [size] on a screen of [devicePixelRatio]. With [bakeCores] (phones) the thin
+/// lines are drawn into the pictures as well.
+Future<NightWaveLayers> renderNightWaveLayers(Size size, double devicePixelRatio, {bool bakeCores = false}) async {
   final px = devicePixelRatio * halfResolution;
   final full = Offset.zero & size;
   // Waves move a few pixels; their images reach a little past the window so no edge shows.
@@ -490,20 +495,39 @@ Future<NightWaveLayers> renderNightWaveLayers(Size size, double devicePixelRatio
   final hot = BakedLayer(await _bake(full, px, (c) => _paintHotSpots(c, size)), full);
   final waves = <BakedLayer>[], edges = <Path>[], spots = <List<SpotLayer>>[];
   for (final w in _waves) {
-    waves.add(BakedLayer(await _bake(roomy, px, (c) => _paintWaveSoft(c, size, w)), roomy));
     final edge = w.edge(size);
+    waves.add(
+      BakedLayer(
+        await _bake(roomy, px, (c) {
+          _paintWaveSoft(c, size, w);
+          // Inside the dim layer already, so at full strength here.
+          if (bakeCores) _paintWaveCore(c, size, w, edge, 1);
+        }),
+        roomy,
+      ),
+    );
     edges.add(edge);
     final mine = <SpotLayer>[];
     for (final at in w.spots) {
       final (p, r) = _spotAt(size, edge, at);
       final region = _spotRegion(size, p, r);
       mine.add(
-        SpotLayer(BakedLayer(await _bake(region, px, (c) => _paintSpotSoft(c, size, edge, p, r)), region), p, r),
+        SpotLayer(
+          BakedLayer(
+            await _bake(region, px, (c) {
+              _paintSpotSoft(c, size, edge, p, r);
+              if (bakeCores) _paintSpotCore(c, edge, p, r, 1, 1);
+            }),
+            region,
+          ),
+          p,
+          r,
+        ),
       );
     }
     spots.add(mine);
   }
-  return NightWaveLayers._(size, base, waves, edges, spots, hot);
+  return NightWaveLayers._(size, base, waves, edges, spots, hot, coresBaked: bakeCores);
 }
 
 /// One frame of the background at loop position [t], from the pre-drawn layers: move and fade images, and draw the
@@ -515,13 +539,13 @@ void paintNightWaveFrame(Canvas c, NightWaveLayers l, double t) {
     final shift = waveShift(i, t);
     c.translate(shift.dx, shift.dy);
     l.waves[i].draw(c);
-    _paintWaveCore(c, l.size, _waves[i], l.edges[i], _keep);
+    if (!l.coresBaked) _paintWaveCore(c, l.size, _waves[i], l.edges[i], _keep);
     for (var j = 0; j < l.spots[i].length; j++) {
       final o = spotOpacity(i, j, t);
       if (o < 0.005) continue;
       final spot = l.spots[i][j];
       spot.glow.draw(c, o);
-      _paintSpotCore(c, l.edges[i], spot.at, spot.r, o, _keep);
+      if (!l.coresBaked) _paintSpotCore(c, l.edges[i], spot.at, spot.r, o, _keep);
     }
     c.restore();
   }
@@ -566,8 +590,14 @@ class _FramePainter extends CustomPainter {
 }
 
 class NightWave extends StatefulWidget {
-  const NightWave({super.key, required this.child, this.onFrozen});
+  const NightWave({super.key, required this.child, this.onFrozen, this.phone = false});
   final Widget child;
+
+  /// A phone or tablet: the background is updated by a 30 a second timer instead of a ticker, which asks for a frame on
+  /// every screen refresh (120 a second on a 120 Hz phone). Every part of it, the thin lines too, is a half-resolution
+  /// picture, so a frame only moves and fades pictures. Merging them into one picture per update was tried and was
+  /// slower: that is an extra offscreen pass on every update.
+  final bool phone;
 
   /// Told (for the log) when the background had to freeze because drawing stayed too slow.
   final void Function(String message)? onFrozen;
@@ -594,6 +624,10 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
   Timer? _layersDebounce;
   ui.Image? _stillImage;
   bool _layersFailed = false;
+
+  /// Phone: the timer that moves the loop on, and the clock it reads.
+  Timer? _timer;
+  final _clock = Stopwatch();
 
   /// The background moves at this rate; the rest of the UI keeps the screen's full rate.
   static const frameInterval = Duration(milliseconds: 30); // about 30 updates a second at 60, 120 or 144 Hz
@@ -647,7 +681,19 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
       _stillFor = why;
       widget.onFrozen?.call(why == null ? 'night wave: moving again' : 'night wave: still image, $why');
     }
-    if (run && !_ticker.isActive) {
+    if (widget.phone) {
+      if (run && _timer == null) {
+        _from = _t.value;
+        _clock
+          ..reset()
+          ..start();
+        _timer = Timer.periodic(frameInterval, (_) => _advance(_clock.elapsed));
+      } else if (!run && _timer != null) {
+        _timer!.cancel();
+        _timer = null;
+        _clock.stop();
+      }
+    } else if (run && !_ticker.isActive) {
       _from = _t.value;
       _lastUpdate = null;
       _ticker.start();
@@ -661,12 +707,19 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
     final last = _lastUpdate;
     if (last != null && elapsed - last < frameInterval) return;
     _lastUpdate = elapsed;
+    _advance(elapsed);
+  }
+
+  void _advance(Duration elapsed) {
     _t.value = (_from + elapsed.inMicroseconds / loopLength.inMicroseconds) % 1;
     debugUpdates++;
   }
 
   @visibleForTesting
-  bool get running => _ticker.isActive;
+  bool get running => _ticker.isActive || _timer != null;
+
+  @visibleForTesting
+  NightWaveLayers? get debugLayers => _layers;
 
   @visibleForTesting
   bool get frozen => _frozen;
@@ -684,7 +737,7 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
     _layersDebounce?.cancel();
     _debounce?.cancel();
     final (size, dpr) = at;
-    final layers = await renderNightWaveLayers(size, dpr);
+    final layers = await renderNightWaveLayers(size, dpr, bakeCores: widget.phone);
     final blurred = await renderBlurredNightWave(size);
     if (!mounted) return;
     final oldLayers = _layers, oldBlurred = _blurred;
@@ -744,7 +797,7 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
     _layersDebounce = Timer(_layers == null ? Duration.zero : const Duration(milliseconds: 150), () async {
       final NightWaveLayers l;
       try {
-        l = await renderNightWaveLayers(size, dpr);
+        l = await renderNightWaveLayers(size, dpr, bakeCores: widget.phone);
       } catch (e, st) {
         // Never leave the page invisible: without layers it still fades in, over the plain base colour.
         debugPrint('night wave: layers failed: $e\n$st');
@@ -789,6 +842,7 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
     _blurred?.image.dispose();
     _layers?.dispose();
     _stillImage?.dispose();
+    _timer?.cancel();
     _ticker.dispose();
     _t.dispose();
     super.dispose();

@@ -21,7 +21,8 @@ class GlassField extends StatefulWidget {
 
   final TextEditingController controller;
 
-  /// An example of what to type, shown in white at reduced weight; placeholder text is still white.
+  /// An example of what to type, shown faint (white at [Palette.fieldHint]'s strength, light weight) so it never reads
+  /// as something already typed. It goes as soon as anything is typed.
   final String hint;
   final ValueChanged<String>? onSubmitted;
   final TextInputType? keyboardType;
@@ -78,7 +79,10 @@ class _GlassFieldState extends State<GlassField> {
               isCollapsed: true,
               border: InputBorder.none,
               hintText: widget.hint,
-              hintStyle: Type.body.copyWith(fontVariations: const [FontVariation.weight(300)]),
+              hintStyle: Type.body.copyWith(
+                color: Palette.fieldHint,
+                fontVariations: const [FontVariation.weight(300)],
+              ),
               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               semanticCounterText: widget.semanticLabel,
             ),

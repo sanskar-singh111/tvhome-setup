@@ -126,6 +126,58 @@ void main() {
     });
   }
 
+  group('on a phone', () {
+    Future<NightWaveState> phone(WidgetTester t) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 2.75;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        const Directionality(
+          textDirection: TextDirection.ltr,
+          child: NightWave(phone: true, child: SizedBox.expand()),
+        ),
+      );
+      await t.pump();
+      return wave(t);
+    }
+
+    testWidgets('it updates 30 times a second from a timer, and asks for no frames in between', (t) async {
+      final w = (await phone(t))..debugUpdates = 0;
+      expect(w.running, isTrue);
+      var asked = 0;
+      for (var i = 0; i < 120; i++) {
+        await t.pump(const Duration(microseconds: 1000000 ~/ 120));
+        if (t.binding.hasScheduledFrame) asked++;
+      }
+      expect(w.debugUpdates, inInclusiveRange(28, 34));
+      // Only the timer's own updates ask for a frame; a ticker would ask on all 120.
+      expect(asked, lessThanOrEqualTo(34));
+    });
+
+    testWidgets('its layers carry the thin lines too, so a frame strokes no path', (t) async {
+      final w = await phone(t);
+      await t.runAsync(w.debugPrepare);
+      final l = w.debugLayers!;
+      expect(l.coresBaked, isTrue);
+      // Half resolution: 1080 x 2400 pixels at 2.75 per dp is 393 x 873 dp, drawn at 1.375 pixels per dp.
+      expect(l.base.image.width, (1080 / 2).ceil());
+      final rec = ui.PictureRecorder();
+      final c = _CountingCanvas(Canvas(rec));
+      paintNightWaveFrame(c, l, 0.3);
+      rec.endRecording().dispose();
+      expect(c.paths, 0);
+      expect(c.images, greaterThan(0));
+    });
+
+    testWidgets('a still background stops the timer', (t) async {
+      final w = await phone(t);
+      lowEndDevice.value = '2.4 GB of memory';
+      addTearDown(() => lowEndDevice.value = null);
+      await t.pump();
+      expect(w.running, isFalse);
+    });
+  });
+
   testWidgets('it stands still while the computer saves power, and moves again after', (t) async {
     await show(t);
     powerSaving.value = true;
@@ -187,4 +239,35 @@ void main() {
     }
     layers.dispose();
   });
+}
+
+/// Counts what a frame draws.
+class _CountingCanvas implements Canvas {
+  _CountingCanvas(this._c);
+  final Canvas _c;
+  int paths = 0, images = 0;
+
+  @override
+  void drawPath(Path path, Paint paint) {
+    paths++;
+    _c.drawPath(path, paint);
+  }
+
+  @override
+  void drawImageRect(ui.Image image, Rect src, Rect dst, Paint paint) {
+    images++;
+    _c.drawImageRect(image, src, dst, paint);
+  }
+
+  @override
+  void save() => _c.save();
+
+  @override
+  void restore() => _c.restore();
+
+  @override
+  void translate(double dx, double dy) => _c.translate(dx, dy);
+
+  @override
+  dynamic noSuchMethod(Invocation i) => throw UnimplementedError('a frame drew ${i.memberName}');
 }

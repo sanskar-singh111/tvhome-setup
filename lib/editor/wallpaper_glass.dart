@@ -1,7 +1,8 @@
 // The editor's wallpaper, dimmed, blurred and saturated once into a small picture, for the glass over it to paint
 // instead of blurring live. Used on Android, where a live blur behind the Adjust sheet would be redone on every frame
 // it moves or the mini TV animates. Like the Night Wave's copy, it's redrawn only when the wallpaper, its dim or the
-// screen size changes; until the new one is ready, glass keeps the old one (or its plain tint at the very start).
+// screen size changes; until the new one is ready, glass keeps the old one (or its plain tint at the very start). Each
+// theme's copy is kept while the screen size stays, so switching back and forth between themes draws nothing new.
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -31,11 +32,20 @@ class _WallpaperGlassState extends State<WallpaperGlass> {
   ImageStreamListener? _listener;
   Timer? _debounce;
 
+  /// The copies made for this screen size, by picture and dim.
+  final _kept = <(ImageProvider, double, Size), BackdropImage>{};
+
   void _want(Size size) {
     final key = (widget.image, widget.dim, size);
     if (_for == key || size.isEmpty) return;
     _for = key;
     _debounce?.cancel();
+    // Called while building: the kept copy is used by this same build.
+    final kept = _kept[key];
+    if (kept != null) {
+      _copy = kept;
+      return;
+    }
     // Straight away the first time; after a resize, once it has settled.
     _debounce = Timer(_copy == null ? Duration.zero : const Duration(milliseconds: 150), () => _resolve(key));
   }
@@ -53,9 +63,12 @@ class _WallpaperGlassState extends State<WallpaperGlass> {
         copy.image.dispose();
         return;
       }
-      final old = _copy;
+      // Another size makes the others useless.
+      for (final k in _kept.keys.where((k) => k.$3 != key.$3).toList()) {
+        _kept.remove(k)!.image.dispose();
+      }
+      _kept[key] = copy;
       setState(() => _copy = copy);
-      old?.image.dispose();
     }, onError: (_, _) => _stopListening());
     _stream = stream;
     _listener = l;
@@ -73,7 +86,9 @@ class _WallpaperGlassState extends State<WallpaperGlass> {
   void dispose() {
     _debounce?.cancel();
     _stopListening();
-    _copy?.image.dispose();
+    for (final c in _kept.values) {
+      c.image.dispose();
+    }
     super.dispose();
   }
 

@@ -1,0 +1,301 @@
+// The connection to the TV dropping while the app counts what is on it, or while setup takes its backup. Found on a
+// real phone: Continue tapped again while a slow count ran started a count per tap, and when the connection closed
+// each one took the part of the listing that had arrived (133, 44, ... 12 of 315 pictures) and entered Review changes.
+//
+// The rules tested here: a count is whole or not used; a step is never entered twice at once; a drop part way
+// reconnects and counts again from the start; going Back meanwhile stops the count without moving on; the backup
+// checks the full list before setup goes on.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_adb/adb_crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tvsetup/app.dart' show shippedThemes, loadShippedTheme;
+import 'package:tvsetup/core/adb/tv_link.dart';
+import 'package:tvsetup/core/discovery.dart';
+import 'package:tvsetup/core/installer.dart';
+import 'package:tvsetup/core/launcher_info.dart';
+import 'package:tvsetup/core/playback_guard.dart';
+import 'package:tvsetup/core/secrets/secret_store.dart';
+import 'package:tvsetup/core/theme_pack.dart';
+import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/setup/setup_controller.dart';
+
+import 'core_test.dart' show deviceDump;
+
+/// How the next listings end.
+enum Cut {
+  /// The text stops part way and the connection still looks up (the end marker never arrives).
+  partial,
+
+  /// The connection goes: the answer never completes.
+  dropped,
+}
+
+/// One TV, shared by every connection the app opens to it.
+class ScriptedTv {
+  ScriptedTv({required this.home, this.launcherInstalled = false});
+  final String home;
+  final bool launcherInstalled;
+
+  /// Folder on the TV to its files (name to contents).
+  final folders = <String, Map<String, Uint8List>>{};
+
+  /// What happens to the next listings, in order; once empty, listings arrive whole.
+  final cuts = <Cut>[];
+
+  /// While set, a listing waits for it before answering (to go Back meanwhile).
+  Completer<void>? hold;
+
+  int opens = 0;
+  final listings = <String>[];
+
+  void addFiles(String dir, Iterable<String> names) =>
+      (folders[dir] ??= {}).addAll({for (final n in names) n: Uint8List.fromList(utf8.encode('picture $n'))});
+
+  String listing(String dir) {
+    final files = folders[dir];
+    if (files == null) return '@end unreadable\n';
+    return [
+      'LISTED',
+      for (final e in files.entries) '${md5.convert(e.value)}  ./${e.key}',
+      '@end ${files.length}',
+      '',
+    ].join('\n');
+  }
+}
+
+class DropLink extends TvLink {
+  DropLink(this.tv, super.host, super.port, super.crypto);
+  final ScriptedTv tv;
+  final _states = StreamController<LinkState>.broadcast();
+  LinkState _now = LinkState.idle;
+
+  void _set(LinkState s) {
+    _now = s;
+    if (!_states.isClosed) _states.add(s);
+  }
+
+  @override
+  Stream<LinkState> get states => _states.stream;
+  @override
+  LinkState get state => _now;
+  @override
+  bool get isOpen => _now == LinkState.connected;
+  @override
+  bool get encrypted => false;
+
+  @override
+  Future<bool> open() async {
+    tv.opens++;
+    _set(LinkState.connected);
+    return true;
+  }
+
+  @override
+  Future<void> close() async {
+    _set(LinkState.idle);
+    await _states.close();
+  }
+
+  void _check() {
+    if (!isOpen) throw const LinkDropped('not connected');
+  }
+
+  @override
+  Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+    _check();
+    if (command.contains('echo LISTED')) {
+      final dir = RegExp(r'cd (\S+)').firstMatch(command)![1]!;
+      tv.listings.add(dir);
+      final hold = tv.hold;
+      if (hold != null) await hold.future;
+      _check();
+      final whole = tv.listing(dir);
+      if (tv.cuts.isEmpty) return whole;
+      switch (tv.cuts.removeAt(0)) {
+        case Cut.partial:
+          return whole.substring(0, whole.length ~/ 3);
+        case Cut.dropped:
+          _set(LinkState.lost);
+          throw const LinkDropped();
+      }
+    }
+    if (command.contains('@@props')) {
+      return deviceDump(home: tv.home, launcherLine: tv.launcherInstalled ? '    versionName=2.5' : '');
+    }
+    if (command == Playback.command) {
+      return '@@front\n  mCurrentFocus=Window{1 u0 com.google.android.tvlauncher/.MainActivity}\n'
+          '@@media\n  Sessions Stack - have 0 sessions:\n@@tvinput\n  sessionStateMap:\n  mCallbacks:\n';
+    }
+    return '';
+  }
+
+  @override
+  Future<Uint8List> runBytes(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+    _check();
+    return Uint8List(0);
+  }
+
+  @override
+  Future<void> push(Uint8List data, String remote) async => _check();
+
+  @override
+  Future<Uint8List> pull(String remote) async {
+    _check();
+    final name = remote.substring(Backup.themeRemoteDir.length + 1);
+    return tv.folders[LauncherInfo.current.themeDir]![name]!;
+  }
+
+  @override
+  Future<String> install(Uint8List apk) async => 'Success';
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const gathin = 'com.gathin.tvhome';
+  late List<ThemePack> themes;
+  setUpAll(() async => themes = [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)]);
+
+  Future<(SetupController, ScriptedTv)> atModelCheck(ScriptedTv tv) async {
+    final env = SetupEnvironment(
+      supportFolder: Directory.systemTemp.createTempSync('tvsetup-drop'),
+      secrets: MemorySecretStore(),
+      launcher: LauncherInfo.current,
+      launcherApk: Uint8List(1),
+      themes: themes,
+      openLink: (host, port, AdbCrypto crypto) => DropLink(tv, host, port, crypto),
+    );
+    final c = SetupController(env);
+    await c.connect(const FoundTv(host: '192.168.1.50', port: 5555, name: 'TV', by: FoundBy.typed));
+    expect(c.step, SetupStep.modelCheck);
+    expect(c.canContinueFromModel, isTrue);
+    return (c, tv);
+  }
+
+  /// A TV whose Home is the older launcher, with [n] pictures in its theme.
+  ScriptedTv gathinTv(int n) =>
+      ScriptedTv(home: '$gathin/.MainActivity')
+        ..addFiles(Installer.themeDirOf(gathin), [for (var i = 0; i < n; i++) 'logos/app$i.png']);
+
+  int stepEntries(SetupController c, String label) => c.log.lines.where((l) => l.endsWith('step: $label')).length;
+
+  test('a listing without its end marker is never used as a partial count', () {
+    final tv = gathinTv(315);
+    final whole = tv.listing(Installer.themeDirOf(gathin));
+    expect(Installer.parseSums(whole, 'd')!.length, 315);
+    expect(() => Installer.parseSums(whole.substring(0, 2000), 'd'), throwsA(isA<IncompleteListing>()));
+    final fewer = whole.replaceFirst(RegExp(r'^[0-9a-f]{32}  \./logos/app7\.png\n', multiLine: true), '');
+    expect(() => Installer.parseSums(fewer, 'd'), throwsA(isA<IncompleteListing>()));
+    expect(Installer.parseSums('@end unreadable\n', 'd'), isNull);
+    expect(() => Installer.parseSums('', 'd'), throwsA(isA<IncompleteListing>()));
+  });
+
+  test('a count cut off part way reconnects and counts again from the start', () async {
+    final (c, tv) = await atModelCheck(gathinTv(315));
+    tv.cuts.add(Cut.partial);
+    await c.goReview();
+    expect(c.step, SetupStep.review);
+    expect(c.existingPictures!.count, 315);
+    expect(tv.opens, 2);
+    expect(c.log.lines.where((l) => l.contains('counting again from the start')), hasLength(1));
+    expect(c.log.lines.where((l) => l.contains('pictures of its own')), [endsWith('315 pictures of its own')]);
+  });
+
+  test('a connection that drops mid-count is opened again, and the count starts over', () async {
+    final (c, tv) = await atModelCheck(gathinTv(315));
+    tv.cuts.addAll([Cut.dropped, Cut.dropped]);
+    await c.goReview();
+    expect(c.step, SetupStep.review);
+    expect(c.existingPictures!.count, 315);
+    expect(tv.opens, 3);
+    expect(c.failure, isNull);
+  });
+
+  test('when it keeps dropping, it stays on Model check and says so, with no count', () async {
+    final (c, tv) = await atModelCheck(gathinTv(315));
+    tv.cuts.addAll(List.filled(SetupController.countAttempts, Cut.dropped));
+    await c.goReview();
+    expect(c.step, SetupStep.modelCheck);
+    expect(c.existingPictures, isNull);
+    expect(c.plan, isEmpty);
+    expect(c.checkError, contains('dropped while counting'));
+    expect(stepEntries(c, 'Review changes'), 0);
+    expect(c.preparingReview, isFalse);
+  });
+
+  test('Continue tapped again and again while counting counts once and enters Review changes once', () async {
+    final (c, tv) = await atModelCheck(gathinTv(315));
+    tv.hold = Completer();
+    final taps = [for (var i = 0; i < 11; i++) c.goReview()];
+    expect(c.preparingReview, isTrue);
+    tv.hold!.complete();
+    tv.hold = null;
+    await Future.wait(taps);
+    expect(stepEntries(c, 'Review changes'), 1);
+    expect(tv.listings.where((d) => d == Installer.themeDirOf(gathin)), hasLength(1));
+    expect(c.existingPictures!.count, 315);
+  });
+
+  test('going Back while it counts stops the count and stays on Find TV', () async {
+    final (c, tv) = await atModelCheck(gathinTv(315));
+    tv.hold = Completer();
+    final counting = c.goReview();
+    await pumpEventQueue();
+    await c.backToFind();
+    tv.hold!.complete();
+    await counting;
+    expect(c.step, SetupStep.findTv);
+    expect(stepEntries(c, 'Review changes'), 0);
+    expect(c.existingPictures, isNull);
+    expect(tv.opens, 1, reason: 'no reconnect after the person went Back');
+  });
+
+  test('a connect tapped twice makes one attempt (one Allow prompt on the TV)', () async {
+    final tv = gathinTv(3);
+    final env = SetupEnvironment(
+      supportFolder: Directory.systemTemp.createTempSync('tvsetup-drop'),
+      secrets: MemorySecretStore(),
+      launcher: LauncherInfo.current,
+      launcherApk: Uint8List(1),
+      themes: themes,
+      openLink: (host, port, AdbCrypto crypto) => DropLink(tv, host, port, crypto),
+    );
+    final c = SetupController(env);
+    const t = FoundTv(host: '192.168.1.50', port: 5555, name: 'TV', by: FoundBy.typed);
+    await Future.wait([c.connect(t), c.connect(t)]);
+    expect(tv.opens, 1);
+    expect(stepEntries(c, 'Allow on TV'), 1);
+  });
+
+  test('the backup starts again after a drop, and setup goes on only with the full list checked', () async {
+    final tv = ScriptedTv(home: 'com.google.android.tvlauncher/.MainActivity', launcherInstalled: true)
+      ..addFiles(LauncherInfo.current.themeDir, [for (var i = 0; i < 40; i++) 'watchlist/w$i.jpg']);
+    final (c, _) = await atModelCheck(tv);
+    await c.goReview();
+    expect(c.step, SetupStep.review);
+    c.plan = c.plan.where((p) => p.id == 'backup').toList();
+    tv.cuts.addAll([Cut.dropped, Cut.partial]);
+    await c.makeChanges();
+    expect(c.failure, isNull);
+    expect(c.step, SetupStep.done);
+    expect(c.log.lines.where((l) => l.contains('backup: the connection dropped')), hasLength(2));
+    expect(c.log.lines.where((l) => l.contains('backup: saved 40 theme files')), hasLength(1));
+  });
+
+  test('the backup gives up after repeated drops, and setup stops there', () async {
+    final tv = ScriptedTv(home: 'com.google.android.tvlauncher/.MainActivity', launcherInstalled: true)
+      ..addFiles(LauncherInfo.current.themeDir, [for (var i = 0; i < 40; i++) 'watchlist/w$i.jpg']);
+    final (c, _) = await atModelCheck(tv);
+    await c.goReview();
+    tv.cuts.addAll(List.filled(SetupController.countAttempts, Cut.dropped));
+    await c.makeChanges();
+    expect(c.step, SetupStep.installing);
+    expect(c.failure, isNotNull);
+    expect(c.progress['backup'], TaskStatus.failed);
+    expect(c.log.lines.where((l) => l.contains('backup: saved')), isEmpty);
+  });
+}

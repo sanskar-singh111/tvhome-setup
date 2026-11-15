@@ -306,10 +306,10 @@ void main() {
     }
     expect(c.demo && c.editing && !c.scanning, isTrue);
     expect(find.text('No TV connected'), findsOneWidget);
-    expect(find.text('Connect a TV to apply this.'), findsOneWidget);
+    expect(find.text('Connect a TV to apply this'), findsOneWidget);
     AppButton button(String label) =>
         t.widget<AppButton>(find.byWidgetPredicate((w) => w is AppButton && w.label == label));
-    expect(button('Put on TV').onPressed, isNull);
+    expect(find.text('Put on TV'), findsNothing, reason: 'without a TV only the note shows');
     expect(button('Undo everything').onPressed, isNull);
     expect(button('Backup folder').onPressed, isNull, reason: 'there is no backup without a TV');
     expect(button('Find a TV').onPressed, isNotNull);
@@ -326,8 +326,8 @@ void main() {
     expect(tv.config['dock_opacity'], 70, reason: 'Ruska\'s own value');
     expect(tv.apps.map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
     expect(tv.art, isEmpty, reason: 'letter tiles without a TV');
-    expect(button('Put on TV').onPressed, isNull, reason: 'still nothing to send to');
-    expect(find.text('Connect a TV to apply this.'), findsOneWidget);
+    expect(find.text('Put on TV'), findsNothing, reason: 'still nothing to send to');
+    expect(find.text('Connect a TV to apply this'), findsOneWidget);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/12-editor-without-tv.png'));
   });
 
@@ -536,6 +536,28 @@ void main() {
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p10b-editor-adjust-open.png'));
   });
+  testWidgets('p12 look around without a TV on a phone: the note, no Put on TV', (t) async {
+    final c = DemoController(env)
+      ..demo = true
+      ..editing = true;
+    await shootPhone(t, c, 'p12-editor-without-tv');
+    expect(find.text('Connect a TV to apply this'), findsOneWidget);
+    expect(find.text('Put on TV'), findsNothing);
+  });
+  for (final (bar, name) in const [(48.0, 'three-button'), (24.0, 'gesture')]) {
+    testWidgets('p10c editor with the $name navigation bar keeps Adjust and Put on TV above it', (t) async {
+      t.view.padding = FakeViewPadding(bottom: bar);
+      t.view.viewPadding = FakeViewPadding(bottom: bar);
+      addTearDown(t.view.reset);
+      final c = controllerAt(SetupStep.done)..editing = true;
+      await shootPhone(t, c, 'p10c-editor-nav-bar', compare: name == 'three-button');
+      final bottom = phone.height - bar;
+      expect(t.getRect(find.text('Adjust')).bottom, lessThanOrEqualTo(bottom - Space.s));
+      await t.scrollUntilVisible(find.text('Put on TV'), 100, scrollable: find.byType(Scrollable).first);
+      await t.pump();
+      expect(t.getRect(find.widgetWithText(AppButton, 'Put on TV')).bottom, lessThanOrEqualTo(bottom - 76));
+    });
+  }
   for (final size in const [phone, Size(360, 640)]) {
     for (final e in setupScreens.entries) {
       testWidgets('phone: ${e.key} at $size keeps its buttons on screen', (t) async {

@@ -5,7 +5,6 @@
 import 'package:flutter/widgets.dart';
 
 import 'motion.dart';
-import 'tokens.dart';
 
 class WallpaperBackdrop extends StatefulWidget {
   const WallpaperBackdrop({super.key, required this.image, required this.dim, required this.child});
@@ -49,7 +48,9 @@ class _WallpaperBackdropState extends State<WallpaperBackdrop> with SingleTicker
     super.dispose();
   }
 
-  Widget _picture(ImageProvider p) => Image(
+  /// The dim is laid into each picture as it's drawn (its colour scaled by 1 - dim), which is exactly black at dim over
+  /// it, without a window-sized layer of black drawn over everything each frame.
+  Widget _picture(ImageProvider p, double dim) => Image(
     image: p,
     fit: BoxFit.cover,
     width: double.infinity,
@@ -57,6 +58,8 @@ class _WallpaperBackdropState extends State<WallpaperBackdrop> with SingleTicker
     filterQuality: FilterQuality.medium,
     gaplessPlayback: true,
     excludeFromSemantics: true,
+    color: Color.from(alpha: 1, red: 1 - dim, green: 1 - dim, blue: 1 - dim),
+    colorBlendMode: BlendMode.modulate,
   );
 
   @override
@@ -65,16 +68,20 @@ class _WallpaperBackdropState extends State<WallpaperBackdrop> with SingleTicker
       fit: StackFit.expand,
       children: [
         const ColoredBox(color: Color(0xFF07080D)),
-        if (_previous != null) _picture(_previous!),
-        FadeTransition(
-          opacity: CurvedAnimation(parent: _fade, curve: Motion.curve),
-          child: _picture(_current),
-        ),
-        AnimatedOpacity(
-          opacity: widget.dim,
+        TweenAnimationBuilder<double>(
+          tween: Tween(end: widget.dim),
           duration: Motion.fade(context, Motion.themeCrossfade),
           curve: Motion.curve,
-          child: const ColoredBox(color: Palette.wallpaperDim),
+          builder: (context, dim, _) => Stack(
+            fit: StackFit.expand,
+            children: [
+              if (_previous != null) _picture(_previous!, dim),
+              FadeTransition(
+                opacity: CurvedAnimation(parent: _fade, curve: Motion.curve),
+                child: _picture(_current, dim),
+              ),
+            ],
+          ),
         ),
         widget.child,
       ],

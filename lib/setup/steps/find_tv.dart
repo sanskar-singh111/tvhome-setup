@@ -79,7 +79,7 @@ class _FindTvStepState extends State<FindTvStep> {
             Expanded(
               child: GlassField(
                 controller: _address,
-                hint: '192.168.1.50',
+                hint: 'e.g. 192.168.1.50',
                 onSubmitted: (_) => _connectTyped(),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.:]'))],
                 semanticLabel: 'TV address',
@@ -210,7 +210,7 @@ class _FindTvStepState extends State<FindTvStep> {
         const SizedBox(height: Space.s),
         GlassField(
           controller: _pairAddress,
-          hint: '192.168.1.50:37123',
+          hint: 'e.g. 192.168.1.50:37123',
           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.:]'))],
         ),
         const SizedBox(height: Space.l),

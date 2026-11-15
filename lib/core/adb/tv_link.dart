@@ -123,22 +123,39 @@ class TvLink implements TvShell {
     }
   }
 
+  /// Every command goes through here: an answer is only returned when the connection was still up once it had all
+  /// arrived. A stream that ends because the connection went (or was closed) gives [LinkDropped], never a part.
+  Future<T> _whole<T>(Future<T> Function(AdbConnection c) f, Duration? timeout) async {
+    final c = _open;
+    try {
+      final work = f(c);
+      final r = await (timeout == null ? work : work.timeout(timeout));
+      if (!isOpen) throw const LinkDropped();
+      return r;
+    } on LinkDropped {
+      rethrow;
+    } catch (e) {
+      if (!isOpen) throw LinkDropped('$e');
+      rethrow;
+    }
+  }
+
   @override
   Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) =>
-      adb.run(_open, command).timeout(timeout);
+      _whole((c) => adb.run(c, command), timeout);
 
   @override
   Future<Uint8List> runBytes(String command, {Duration timeout = const Duration(seconds: 30)}) =>
-      adb.runBytes(_open, command).timeout(timeout);
+      _whole((c) => adb.runBytes(c, command), timeout);
 
   @override
-  Future<void> push(Uint8List data, String remote) => adb.push(_open, data, remote);
+  Future<void> push(Uint8List data, String remote) => _whole((c) => adb.push(c, data, remote), null);
 
   @override
-  Future<Uint8List> pull(String remote) => adb.pull(_open, remote);
+  Future<Uint8List> pull(String remote) => _whole((c) => adb.pull(c, remote), null);
 
   @override
-  Future<String> install(Uint8List apk) => adb.streamInstall(_open, apk);
+  Future<String> install(Uint8List apk) => _whole((c) => adb.streamInstall(c, apk), null);
 
   Future<void> close() async {
     _keepAlive?.cancel();

@@ -72,6 +72,8 @@ class FakeTv implements TvShell {
     for (final e in answers.entries) {
       if (command.contains(e.key)) return e.value;
     }
+    // A folder listing nobody set up: the folder isn't readable, and the TV says so whole.
+    if (command.contains('echo LISTED')) return '@end unreadable\n';
     return '';
   }
 
@@ -414,7 +416,7 @@ void main() {
       String sum(Uint8List b) => md5.convert(b).toString();
       final tv = FakeTv({
         'echo LISTED':
-            'LISTED\n${sum(config)}  ./config.json\n${sum(logo)}  ./logos/a.png\n0123456789abcdef0123456789abcdef  ./memory_care.json\n',
+            'LISTED\n${sum(config)}  ./config.json\n${sum(logo)}  ./logos/a.png\n0123456789abcdef0123456789abcdef  ./memory_care.json\n@end 3\n',
         'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n',
       });
       tv.files['${Backup.themeRemoteDir}/config.json'] = config;
@@ -507,7 +509,7 @@ class _WritingTv extends FakeTv {
   @override
   Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
     commands.add(command);
-    if (command.contains('echo LISTED')) return 'LISTED\n';
+    if (command.contains('echo LISTED')) return 'LISTED\n@end 0\n';
     if (!command.contains('w() {')) return '';
     final names = RegExp(r'echo "@ok ([^"]+)"').allMatches(command).map((m) => m[1]!);
     return [for (final n in names) n == fail ? '@bad $n' : '@ok $n', '@synced'].join('\n');

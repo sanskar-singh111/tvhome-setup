@@ -45,6 +45,11 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
   late final AnimationController _sheet = AnimationController(vsync: this, duration: Motion.enter);
   final _scroll = ScrollController();
 
+  /// Closed, only the header shows: the controls aren't painted, so nothing of the first row peeks out under Android's
+  /// navigation bar. They appear as soon as the sheet moves (no fade: a fading group of controls would be an extra
+  /// offscreen pass on every frame of the drag).
+  late final Animation<double> _controls = _sheet.drive(CurveTween(curve: const Threshold(0.001)));
+
   /// The sheet's header: the handle, "Adjust" and the theme's name.
   static const _peek = 76.0;
 
@@ -140,16 +145,20 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
         builder: (context, box) {
           final w = box.maxWidth, h = box.maxHeight;
           const side = Space.l;
+          // Android's navigation bar (three buttons, or the gesture handle) sits over the bottom of the screen: the
+          // closed sheet shows its header above it, and its glass runs on underneath.
+          final inset = MediaQuery.paddingOf(context).bottom;
+          final peek = _peek + inset;
           final tvW = w - 2 * side;
           // The open sheet stops under the mini TV: the top bar, the title and the TV itself stay in view.
           final tvBottom = Space.s + Sizes.minTap + Space.l + 34 + Space.m + tvW * 9 / 16 + 2 * Space.xs;
-          final open = math.max(_peek + 200, h - tvBottom - Space.m);
+          final open = math.max(peek + 200, h - tvBottom - Space.m);
           return Stack(
             children: [
               Positioned.fill(
                 child: SingleChildScrollView(
                   controller: _scroll,
-                  padding: const EdgeInsets.fromLTRB(side, Space.s, side, _peek + Space.l),
+                  padding: EdgeInsets.fromLTRB(side, Space.s, side, peek + Space.l),
                   child: _Content(e: e, wallpaperOf: widget.wallpaperOf, onMore: _more),
                 ),
               ),
@@ -161,14 +170,15 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                 child: AnimatedBuilder(
                   animation: _sheet,
                   builder: (context, child) =>
-                      Transform.translate(offset: Offset(0, (1 - _sheet.value) * (open - _peek)), child: child),
+                      Transform.translate(offset: Offset(0, (1 - _sheet.value) * (open - peek)), child: child),
                   child: _Sheet(
                     e: e,
                     width: w,
+                    controls: _controls,
                     peek: _peek,
                     tail: _tail,
                     onToggle: () => _settle(open: _sheet.value < 0.5),
-                    onDrag: (dy) => _sheet.value = (_sheet.value - dy / (open - _peek)).clamp(0.0, 1.0),
+                    onDrag: (dy) => _sheet.value = (_sheet.value - dy / (open - peek)).clamp(0.0, 1.0),
                     onRelease: (v) => _settle(open: v.abs() > 700 ? v < 0 : _sheet.value > 0.5, velocity: v),
                   ),
                 ),
@@ -246,8 +256,8 @@ class _Content extends StatelessWidget {
         ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: e.chooseTheme, wallpaperOf: wallpaperOf),
         const SizedBox(height: Space.xl),
         SendStatus(e: e),
-        const SizedBox(height: Space.m),
-        PutOnTvButton(e: e, expand: true),
+        // Without a TV there is nothing to put it on: only the note shows.
+        if (!c.demo) ...[const SizedBox(height: Space.m), PutOnTvButton(e: e, expand: true)],
       ],
     );
   }
@@ -257,6 +267,7 @@ class _Sheet extends StatelessWidget {
   const _Sheet({
     required this.e,
     required this.width,
+    required this.controls,
     required this.peek,
     required this.tail,
     required this.onToggle,
@@ -265,6 +276,7 @@ class _Sheet extends StatelessWidget {
   });
   final EditorController e;
   final double width, peek, tail;
+  final Animation<double> controls;
   final VoidCallback onToggle;
   final ValueChanged<double> onDrag;
   final ValueChanged<double> onRelease;
@@ -326,21 +338,31 @@ class _Sheet extends StatelessWidget {
           ),
           Expanded(
             // Its own layer: moving the sheet only moves this, it doesn't redraw the controls.
-            child: RepaintBoundary(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.l),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AdjustList(e: e, width: width - 2 * Space.xl),
-                    const SizedBox(height: Space.m),
-                    AppButton.secondary(
-                      label: 'Reset to the theme',
-                      onPressed: e.hasOverrides ? e.reset : null,
-                      expand: true,
-                    ),
-                    SizedBox(height: tail + MediaQuery.paddingOf(context).bottom),
-                  ],
+            child: AnimatedBuilder(
+              animation: controls,
+              builder: (context, child) => Visibility(
+                visible: controls.value > 0,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
+                child: child!,
+              ),
+              child: RepaintBoundary(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.l),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AdjustList(e: e, width: width - 2 * Space.xl),
+                      const SizedBox(height: Space.m),
+                      AppButton.secondary(
+                        label: 'Reset to the theme',
+                        onPressed: e.hasOverrides ? e.reset : null,
+                        expand: true,
+                      ),
+                      SizedBox(height: tail + MediaQuery.paddingOf(context).bottom),
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -23,9 +23,9 @@ class ModelCheckStep extends StatelessWidget {
         leading: AppButton.secondary(label: 'Back', icon: AppIcons.arrowLeft, onPressed: c.backToFind),
         children: [
           AppButton(
-            label: 'Continue',
-            icon: AppIcons.arrowRight,
-            onPressed: c.canContinueFromModel ? c.goReview : null,
+            label: c.preparingReview ? 'Counting what is on the TV' : 'Continue',
+            icon: c.preparingReview ? null : AppIcons.arrowRight,
+            onPressed: c.canContinueFromModel && !c.preparingReview ? c.goReview : null,
           ),
         ],
       ),

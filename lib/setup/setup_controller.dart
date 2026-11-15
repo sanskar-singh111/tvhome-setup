@@ -20,6 +20,7 @@ import '../core/launcher_info.dart';
 import '../core/playback_guard.dart';
 import '../core/secrets/secret_store.dart';
 import '../core/setup_journal.dart';
+import '../core/tv_shell.dart';
 import '../core/setup_log.dart';
 import '../core/theme_choice.dart';
 import '../core/theme_pack.dart';
@@ -53,7 +54,11 @@ class SetupEnvironment {
     this.fixedTime,
     this.network,
     this.work = const NoWorkGuard(),
+    this.openLink = TvLink.new,
   });
+
+  /// Makes the connection to a TV; tests give one that can drop part way.
+  final TvLink Function(String host, int port, AdbCrypto crypto) openLink;
   final Directory supportFolder;
 
   /// Android's local network permission and multicast lock; null on the desktop.
@@ -245,7 +250,24 @@ class SetupController extends ChangeNotifier {
 
   // ---- Allow on TV ----
 
+  /// Bumped whenever the person starts over with a TV (connect, Back to Find TV): work begun before it was for a
+  /// connection that's gone, and stops instead of moving the steps on.
+  int _epoch = 0;
+  bool _connecting = false;
+
+  /// One attempt at a time (Phase 0: the TV shows one Allow prompt at a time); a second tap while one runs is ignored.
   Future<void> connect(FoundTv t) async {
+    if (_connecting) return;
+    _connecting = true;
+    try {
+      await _connect(t);
+    } finally {
+      _connecting = false;
+    }
+  }
+
+  Future<void> _connect(FoundTv t) async {
+    _epoch++;
     await _scan?.cancel();
     scanning = false;
     if (env.network != null && !await env.network!.ensureAllowed()) {
@@ -257,7 +279,7 @@ class SetupController extends ChangeNotifier {
     }
     await _link?.close();
     target = t;
-    final link = TvLink(t.host, t.port, await crypto);
+    final link = env.openLink(t.host, t.port, await crypto);
     _link = link;
     fingerprint = link.fingerprint;
     linkState = LinkState.connecting;
@@ -290,7 +312,7 @@ class SetupController extends ChangeNotifier {
     _reconnecting = true;
     try {
       await _link?.close();
-      final link = TvLink(t.host, t.port, await crypto);
+      final link = env.openLink(t.host, t.port, await crypto);
       _link = link;
       _watch(link);
       if (await link.open()) {
@@ -303,6 +325,24 @@ class SetupController extends ChangeNotifier {
     }
   }
 
+  /// Opens the link to the same TV again after it dropped during [epoch]'s work, quietly: the key is trusted by then.
+  /// False when it can't, or when the person has moved on meanwhile.
+  Future<bool> _reopen(int epoch) async {
+    final t = target;
+    if (t == null || epoch != _epoch) return false;
+    await _link?.close();
+    final link = env.openLink(t.host, t.port, await crypto);
+    _link = link;
+    _watch(link);
+    final ok = await link.open();
+    if (epoch != _epoch) return false;
+    if (ok) {
+      failure = null;
+      log.add('link: reconnected');
+    }
+    return ok;
+  }
+
   /// A new attempt, only ever after the previous connection is closed (Phase 0: one prompt at a time).
   Future<void> askAgain() async {
     final t = target;
@@ -310,6 +350,7 @@ class SetupController extends ChangeNotifier {
   }
 
   Future<void> backToFind() async {
+    _epoch++;
     await _link?.close();
     _link = null;
     _art = null;
@@ -544,32 +585,70 @@ class SetupController extends ChangeNotifier {
     _changed();
   }
 
+  /// True while Continue on Model check counts what is on the TV; Continue is busy then, and a second tap does nothing.
+  bool preparingReview = false;
+
+  /// How many times counting starts over after the connection dropped, before it gives up and says so.
+  static const countAttempts = 3;
+
+  /// Counts what the TV has (the launcher's theme files, or the current launcher's) and moves on to Review changes.
+  /// Runs once at a time. Every count is whole or not used: when the connection drops part way, it reconnects and
+  /// counts again from the start; when the person goes Back meanwhile, it stops without moving on.
   Future<void> goReview() async {
-    _installer = _makeInstaller();
+    if (preparingReview || step != SetupStep.modelCheck || profile == null) return;
+    final epoch = _epoch;
+    preparingReview = true;
+    checkError = null;
+    _changed();
     try {
-      _remoteSums = await _installer!.remoteSums();
-    } catch (_) {
-      _remoteSums = null;
+      for (var attempt = 1; ; attempt++) {
+        try {
+          final counted = await _countForReview();
+          if (epoch != _epoch) return;
+          _installer = counted.installer;
+          _remoteSums = counted.sums;
+          existingPictures = counted.pictures;
+          break;
+        } catch (e) {
+          if (epoch != _epoch) return; // went Back: that connection is gone, and so is this count
+          log.add('review: counting failed ($e)');
+          if (isCutOff(e) && attempt < countAttempts && await _reopen(epoch)) {
+            log.add('review: counting again from the start');
+            continue;
+          }
+          if (epoch != _epoch) return;
+          checkError =
+              'The connection to the TV dropped while counting what is on it. Check the TV is on, then '
+              'choose Continue again.';
+          return;
+        }
+      }
+      plan = _plan();
+      goTo(SetupStep.review);
+    } finally {
+      preparingReview = false;
+      _changed();
     }
-    final previous = profile!.previousLauncher;
-    if (profile!.info.installedLauncherVersion == null && previous != null) {
+  }
+
+  Future<({Installer installer, Map<String, String>? sums, ExistingPictures pictures})> _countForReview() async {
+    final installer = _makeInstaller();
+    final p = profile!;
+    final sums = await installer.remoteSums();
+    final previous = p.previousLauncher;
+    ExistingPictures pictures;
+    if (p.info.installedLauncherVersion == null && previous != null) {
       // The launcher that is Home now (com.gathin.tvhome): its theme is what the person sees today.
-      Map<String, String>? theirs;
-      try {
-        theirs = await _installer!.remoteSumsOf(Installer.themeDirOf(previous));
-      } catch (_) {}
-      existingPictures = ExistingPictures.from(theirs, env.themes, fromLauncher: previous);
-      log.add('theme on the current launcher: ${existingPictures!.count} pictures of its own');
-    } else if (profile!.info.installedLauncherVersion == null) {
-      existingPictures = const ExistingPictures(count: 0, kinds: []);
+      final theirs = await installer.remoteSumsOf(Installer.themeDirOf(previous));
+      pictures = ExistingPictures.from(theirs, env.themes, fromLauncher: previous);
+      log.add('theme on the current launcher: ${pictures.count} pictures of its own');
+    } else if (p.info.installedLauncherVersion == null) {
+      pictures = const ExistingPictures(count: 0, kinds: []);
     } else {
-      existingPictures = ExistingPictures.from(_remoteSums, env.themes);
-      log.add(
-        'theme on the TV: ${existingPictures!.readable ? '${existingPictures!.count} pictures of its own' : 'not readable'}',
-      );
+      pictures = ExistingPictures.from(sums, env.themes);
+      log.add('theme on the TV: ${pictures.readable ? '${pictures.count} pictures of its own' : 'not readable'}');
     }
-    plan = _plan();
-    goTo(SetupStep.review);
+    return (installer: installer, sums: sums, pictures: pictures);
   }
 
   void chooseTheme(ThemePack t) {
@@ -601,9 +680,14 @@ class SetupController extends ChangeNotifier {
     }
   }
 
+  bool _installing = false;
+
   Future<void> makeChanges() async {
-    final installer = _installer;
+    if (_installing) return;
+    var installer = _installer;
     if (installer == null) return;
+    _installing = true;
+    final epoch = _epoch;
     failure = null;
     progress
       ..clear()
@@ -626,7 +710,19 @@ class SetupController extends ChangeNotifier {
         progress[c.id] = TaskStatus.running;
         _changed();
         try {
-          await installer.runStep(c.id);
+          // The backup only reads the TV and keeps a copy, so when the connection drops part way it is done again
+          // from the start once reconnected: setup never goes on without the whole list checked.
+          for (var attempt = 1; ; attempt++) {
+            try {
+              await installer!.runStep(c.id);
+              break;
+            } catch (e) {
+              if (c.id != 'backup' || !isCutOff(e) || attempt >= countAttempts) rethrow;
+              log.add('backup: the connection dropped ($e), reconnecting to start it again');
+              if (!await _reopen(epoch)) rethrow;
+              installer = _installer = _makeInstaller();
+            }
+          }
           progress[c.id] = TaskStatus.done;
           note = note.withDone(c.id);
           _journal.write(note);
@@ -640,7 +736,7 @@ class SetupController extends ChangeNotifier {
       }
       _journal.clear();
       goTo(SetupStep.done);
-    });
+    }).whenComplete(() => _installing = false);
     // The launcher may only now be one that has app pictures.
     if (step == SetupStep.done) unawaited(refreshAppArt());
   }

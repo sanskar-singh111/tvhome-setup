@@ -525,14 +525,7 @@ class Installer {
 
     // The source is the copy kept on the TV when it's intact, otherwise this computer's copy is sent back up.
     final keep = Backup.themeRemoteDir;
-    final kept = <String, String>{};
-    for (final line in (await tv.run(
-      'cd $keep 2>/dev/null && find . -type f | while read f; do md5sum "\$f"; done',
-      timeout: const Duration(minutes: 2),
-    )).split('\n')) {
-      final m = RegExp(r'^([0-9a-f]{32})\s+\./(.+)$').firstMatch(line.trim());
-      if (m != null) kept[m[2]!] = m[1]!;
-    }
+    final kept = await remoteSumsOf(keep) ?? const <String, String>{};
     for (final n in write) {
       if (kept[n] == saved[n]) continue;
       final local = File('${_localTheme.path}/$n');
@@ -776,17 +769,28 @@ class Installer {
 
   Future<Map<String, String>?> remoteSums() => remoteSumsOf(launcher.themeDir);
 
-  /// Name to MD5 of every file under [dir] on the TV, or null when the shell can't read it.
-  Future<Map<String, String>?> remoteSumsOf(String dir) async {
-    final out = await tv.run(
-      'cd $dir 2>/dev/null && echo LISTED && find . -type f 2>/dev/null | '
-      'while read f; do md5sum "\$f"; done',
-    );
-    if (!out.contains('LISTED')) return null;
+  /// Name to MD5 of every file under [dir] on the TV, or null when the shell can't read it. The listing ends with the
+  /// TV's own count of the files; one without that end, or with fewer sums than the count, throws [IncompleteListing]
+  /// (the connection dropped part way, say), so a partial list is never taken for the folder.
+  Future<Map<String, String>?> remoteSumsOf(String dir) async =>
+      parseSums(await tv.run(sumsCommand(dir), timeout: const Duration(minutes: 3)), dir);
+
+  static String sumsCommand(String dir) =>
+      'if cd $dir 2>/dev/null; then echo LISTED; find . -type f 2>/dev/null | while read f; do md5sum "\$f"; done; '
+      'echo "@end \$(find . -type f 2>/dev/null | wc -l)"; else echo "@end unreadable"; fi';
+
+  static Map<String, String>? parseSums(String out, String dir) {
+    final end = RegExp(r'^@end (\S+)\s*$', multiLine: true).firstMatch(out);
+    if (end == null) throw IncompleteListing('$dir: the listing was cut off (no end marker)');
+    if (end[1] == 'unreadable' || !out.contains('LISTED')) return null;
     final sums = <String, String>{};
     for (final line in out.split('\n')) {
       final m = RegExp(r'^([0-9a-f]{32})\s+\./(.+)$').firstMatch(line.trim());
       if (m != null) sums[m[2]!] = m[1]!;
+    }
+    final count = int.tryParse(end[1]!);
+    if (count == null || sums.length != count) {
+      throw IncompleteListing('$dir: ${sums.length} sums for ${end[1]} files');
     }
     return sums;
   }

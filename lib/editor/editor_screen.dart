@@ -200,7 +200,7 @@ class SendStatus extends StatelessWidget {
       SendState.sending => 'Putting it on the TV',
       SendState.sent => 'On your TV now.',
       SendState.failed => e.sendMessage ?? 'It didn\'t reach the TV.',
-      SendState.idle when c.demo => 'Connect a TV to apply this.',
+      SendState.idle when c.demo => 'Connect a TV to apply this',
       SendState.idle when c.keepingTheme => 'Your TV keeps its own theme until you replace it.',
       SendState.idle => e.unsent ? 'These changes aren\'t on the TV yet.' : 'This is what your TV shows.',
     };
@@ -298,8 +298,8 @@ class _Centre extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(child: SendStatus(e: e)),
-                      const SizedBox(width: Space.m),
-                      PutOnTvButton(e: e),
+                      // Without a TV there is nothing to put it on: only the note shows.
+                      if (!c.demo) ...[const SizedBox(width: Space.m), PutOnTvButton(e: e)],
                     ],
                   ),
                 ],

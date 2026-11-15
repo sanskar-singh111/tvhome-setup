@@ -11,6 +11,10 @@ abstract final class Palette {
   /// Laid over a bright wallpaper, at 0 to 22% (WallpaperTone decides how much).
   static const wallpaperDim = Color(0xFF000000);
 
+  /// A field's example of what to type: faint on purpose, the one place text is less than full white, so an empty
+  /// field never looks filled in.
+  static const fieldHint = Color(0x73FFFFFF);
+
   /// Glass fill, rgba(16, 20, 30, a) with a between 0.38 and 0.46.
   static const glassTint = Color(0xFF10141E);
   static const glassOpacityMin = 0.38;

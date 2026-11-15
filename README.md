@@ -38,6 +38,14 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
   forgets idle connections can't strand the next step, and a dead link shows up at once.
 - **A cut-off setup is offered again.** `unfinished-setup.json` in the support folder says which TV and which step;
   Find TV then offers Connect again (every step is safe to run again) or Forget it.
+- **A count is whole or not used.** Every folder listing ends with the TV's own file count (`@end N`); one without
+  that end, or with fewer checksums than the count, is never taken as the folder. A command whose connection went
+  before its answer was complete fails (`LinkDropped`) instead of returning the part that arrived. When the link drops
+  while Continue counts what is on the TV, or during the backup, the app reconnects (the key is trusted by then) and
+  starts that count, or the backup, again from the beginning, up to three times; then it says so and stays put.
+  Continue, Connect and Make these changes each run once at a time, so tapping again while one runs does nothing, and
+  going Back stops a count without moving on (`test/link_drop_test.dart`). Found on a real phone: each extra tap on
+  Continue used to start a count, and when the link closed each one entered Review changes with a partial count.
 
 ## Look
 
@@ -90,7 +98,9 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
   step bar (`lib/setup/step_bar.dart`), and buttons sit side by side when they fit, else stacked full width with the
   main one at the bottom (`lib/ui/row_or_stack.dart`). The editor (`lib/editor/editor_phone.dart`) has the TV's name and
   a More button on top, then the mini TV, theme picks and Put on TV, and Adjust as a glass sheet that rises to just
-  under the mini TV. Phones stay upright. Tablets get the desktop layout.
+  under the mini TV. Closed, the sheet shows its header above Android's navigation bar (three buttons or the gesture
+  handle) and its glass runs on underneath; its controls are painted only once it moves. Phones stay upright. Tablets
+  get the desktop layout.
 - **Network:** mDNS holds a multicast lock while it looks (and no `reusePort`, which Android's Dart refuses), and the
   sweep skips the phone's own addresses. INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE and
   CHANGE_WIFI_MULTICAST_STATE cover Android 8 to 16. ACCESS_LOCAL_NETWORK is declared for Android 17, and asked for at
@@ -103,17 +113,30 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
   lock, which on the emulator stalled the open connection to the TV.
 - **Look:** the Night Wave stands still in battery saver, below 20 % battery when not charging, and always on a phone
   with Android's low-RAM flag, under 3 GB of memory or four cores or fewer (logged as "night wave: still image, ...").
-  The editor's glass paints a pre-blurred copy of the wallpaper (`lib/editor/wallpaper_glass.dart`) instead of
-  blurring live behind the moving sheet.
+  Otherwise it moves at 30 updates a second from a timer, not a ticker (a ticker asks for a frame on every refresh, 120
+  a second on a 120 Hz phone), and every part of it, the thin lines too, is a pre-drawn half-resolution picture, so a
+  frame only moves and fades pictures and strokes no path. (Merging the layers into one picture per update was tried:
+  slower, as that is an extra offscreen pass each time.) The editor's glass paints a pre-blurred copy of the wallpaper
+  (`lib/editor/wallpaper_glass.dart`), one per theme while the screen size stays, instead of blurring live, and the
+  wallpaper's dim is laid into the picture as it's drawn instead of a full-screen layer of black.
 - **Nothing is backed up or moved to a new phone** (`allowBackup` off, `data_extraction_rules.xml`): the Keystore key
   can't move, so a copied secret would be useless.
 - **Export log** goes through Android's Save dialog.
 
-Measured on a Pixel 6a-sized emulator (Android 15, 4 GB, the Mac's GPU through the emulator's GLES translator, so a
-rough guide, not a phone) with a profile build, from the app's own frame log: Night Wave on Find TV 1.5 to 1.8 ms
-raster on average, p95 2.0 ms; dragging the Adjust sheet for 30 s 2.2 ms average, p95 3.1 ms (2 of 976 frames over
-8 ms); switching themes 2.3 ms average, p95 5.9 ms, max 12.6 ms. Opening the editor costs one 60 ms frame and about
-15 ms frames during its 260 ms fade. A real mid-range phone still has to be measured.
+The first real phone (iQOO Neo 7, 120 Hz, 15 Nov) logged the Night Wave at about 12 ms raster on average (p95 17 ms)
+and the editor at 10 to 12 ms, before the changes above. After them, the same timed script (Find TV
+for 60 s, then the editor switching themes for 60 s, then dragging the sheet for 60 s) was run on the old and new
+profile builds back to back on a Pixel 6a-sized emulator (Android 15), with tv-preview running beside it. The emulator
+draws through the Mac's GPU, so the numbers compare the builds; they are not the phone's:
+
+| 30 s window | before | after |
+| --- | --- | --- |
+| Find TV (Night Wave) | 51 frames/s, raster avg 18.5 ms, p95 27.7 ms, 93 % over 8 ms | 33 frames/s, avg 1.8 ms, p95 2.5 ms, none over 8 ms |
+| Editor, switching themes | avg 7.6 ms, p95 17.8 ms, 167 frames over 8 ms | avg 4.1 ms, p95 6.9 ms, 5 over 8 ms |
+| Editor, dragging Adjust | avg 4.7 ms, p95 6.7 ms | avg 4.1 ms, p95 6.4 ms |
+
+Opening the editor still costs a few slow frames (one about 44 ms, then about 16 ms for its 260 ms fade) while its
+pictures are drawn for the first time.
 
 ### Building and signing
 

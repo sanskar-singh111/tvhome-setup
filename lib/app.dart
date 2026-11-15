@@ -391,6 +391,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
                 : NightWave(
                     key: const ValueKey('setup'),
                     onFrozen: c.log.add,
+                    phone: Platform.isAndroid || Platform.isIOS,
                     child: SafeArea(
                       child: SetupFlow(
                         c: c,
