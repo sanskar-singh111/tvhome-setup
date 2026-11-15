@@ -174,7 +174,8 @@ final class MulticastDnsRecordLookup implements MdnsRecordLookup {
       host,
       port,
       reuseAddress: reuseAddress,
-      reusePort: Platform.isWindows ? false : reusePort,
+      // Windows has no SO_REUSEPORT, and Android's Dart refuses it ("not supported on this platform").
+      reusePort: Platform.isWindows || Platform.isAndroid ? false : reusePort,
       ttl: ttl,
     );
   }

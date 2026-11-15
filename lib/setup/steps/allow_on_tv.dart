@@ -1,3 +1,5 @@
+import '../../core/host_services.dart';
+
 import 'package:flutter/material.dart' show SelectableText;
 import 'package:flutter/widgets.dart';
 
@@ -50,7 +52,7 @@ class AllowStep extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('The TV shows this computer\'s key', style: Type.label),
+                    Text('The TV shows $thisDevice\'s key', style: Type.label),
                     const SizedBox(height: Space.xs),
                     SelectableText(c.fingerprint ?? '', style: Type.mono),
                   ],

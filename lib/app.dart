@@ -8,10 +8,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'core/host_services.dart';
 import 'core/launcher_info.dart';
 import 'editor/editor_controller.dart';
 import 'editor/editor_screen.dart';
+import 'editor/wallpaper_glass.dart';
+import 'platform/android.dart';
 import 'platform/frame_stats.dart';
+import 'platform/power.dart';
 import 'platform/save_log.dart';
 import 'core/secrets/secret_store.dart';
 import 'core/theme_pack.dart';
@@ -21,6 +25,7 @@ import 'ui/a11y.dart';
 import 'ui/backdrop.dart';
 import 'ui/buttons.dart';
 import 'ui/dialog.dart';
+import 'ui/form_factor.dart';
 import 'ui/motion.dart';
 import 'ui/night_wave.dart';
 import 'ui/tokens.dart';
@@ -62,9 +67,13 @@ Future<SetupEnvironment> loadEnvironment() async {
     }
   }
   final support = await getApplicationSupportDirectory();
+  final android = Platform.isAndroid;
+  if (android) lowEndDevice.value = await androidLowEndReason();
   return SetupEnvironment(
     supportFolder: support,
-    secrets: platformSecretStore(),
+    secrets: android ? const AndroidSecretStore() : platformSecretStore(),
+    network: android ? const AndroidNetworkAccess() : null,
+    work: android ? AndroidWorkGuard() : const NoWorkGuard(),
     launcher: launcher,
     launcherApk: apk,
     themes: themes,
@@ -73,8 +82,15 @@ Future<SetupEnvironment> loadEnvironment() async {
 }
 
 class TvSetupApp extends StatefulWidget {
-  const TvSetupApp({super.key, required this.env, this.a11y, this.controller});
+  const TvSetupApp({super.key, required this.env, this.a11y, this.controller, this.formFactor, this.bakedGlass});
   final SetupEnvironment env;
+
+  /// A fixed layout, for screenshots and tests; null follows the screen (FormFactor.forSize).
+  final FormFactor? formFactor;
+
+  /// Whether the editor's glass paints a pre-blurred copy of the wallpaper instead of blurring live. Null means on
+  /// Android, where a live blur costs the most.
+  final bool? bakedGlass;
 
   /// Fixed accessibility choices, for screenshots and tests.
   final A11yPrefs? a11y;
@@ -116,42 +132,58 @@ class _TvSetupAppState extends State<TvSetupApp> {
       ),
       builder: (context, child) => ListenableBuilder(
         listenable: c,
-        builder: (context, _) => WallpaperToneScope(
-          // The Night Wave behind setup is dark; the editor follows the theme's wallpaper.
-          dark: !c.editing || WallpaperTone.isDark(_luminance),
-          child: A11yScope(
-            pinned: widget.a11y,
-            child: DefaultTextStyle(style: Type.body, child: child!),
+        builder: (context, _) => FormFactorScope(
+          value: widget.formFactor ?? FormFactor.forSize(MediaQuery.sizeOf(context)),
+          child: WallpaperToneScope(
+            // The Night Wave behind setup is dark; the editor follows the theme's wallpaper.
+            dark: !c.editing || WallpaperTone.isDark(_luminance),
+            child: A11yScope(
+              pinned: widget.a11y,
+              child: DefaultTextStyle(style: Type.body, child: child!),
+            ),
           ),
         ),
       ),
       home: Material(
         type: MaterialType.transparency,
-        child: _Home(c: c, luminance: () => _luminance, onFinish: _restart),
+        child: _Home(
+          c: c,
+          luminance: () => _luminance,
+          onFinish: _restart,
+          bakedGlass: widget.bakedGlass ?? Platform.isAndroid,
+        ),
       ),
     );
   }
 }
 
 class _Home extends StatefulWidget {
-  const _Home({required this.c, required this.luminance, required this.onFinish});
+  const _Home({required this.c, required this.luminance, required this.onFinish, required this.bakedGlass});
   final SetupController c;
   final double Function() luminance;
   final VoidCallback onFinish;
+  final bool bakedGlass;
 
   @override
   State<_Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<_Home> {
+class _HomeState extends State<_Home> with WidgetsBindingObserver {
   SetupController get c => widget.c;
 
   // Frame times go to the log, so a real build's numbers can be read from an exported log.
   late final FrameStats _frames = FrameStats((line) => widget.c.log.add(line))..start();
 
+  /// Back in front: a link the phone dropped while the app was in the background is opened again.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) c.reconnectIfLost();
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _frames; // starts measuring
     // Help > Export log from the Windows runner's native menu (windows/runner/flutter_window.cpp).
     _menu.setMethodCallHandler((call) async {
@@ -210,6 +242,7 @@ class _HomeState extends State<_Home> {
   }
 
   Future<void> _exportLog() async {
+    if (Platform.isAndroid) return _exportLogAndroid();
     final File? file;
     try {
       file = await chooseLogFile();
@@ -244,6 +277,45 @@ class _HomeState extends State<_Home> {
     }
   }
 
+  /// Android's Save dialog writes the file itself, so the log goes to it as bytes.
+  Future<void> _exportLogAndroid() async {
+    final stamp = DateTime.now().toIso8601String().substring(0, 19).replaceAll(':', '-');
+    final bool saved;
+    try {
+      saved = await androidSaveDocument('tv-setup-log-$stamp.txt', utf8.encode(c.exportLogText()));
+    } on PlatformException catch (e) {
+      c.log.add('log export failed: ${e.code} ${e.message}');
+      if (!mounted) return;
+      await showGlassDialog<void>(
+        context,
+        builder: (context) => GlassDialog(
+          title: 'The log could not be saved',
+          body: const Text('The log could not be saved there. Try another folder.'),
+          actions: [AppButton(label: 'Close', onPressed: () => Navigator.of(context).pop())],
+        ),
+      );
+      return;
+    }
+    if (!saved || !mounted) return;
+    c.log.add('log exported');
+    await showGlassDialog<void>(
+      context,
+      builder: (context) => GlassDialog(
+        title: 'Log saved',
+        body: const Text('It has no addresses, names or keys in it, so it is safe to share.'),
+        actions: [AppButton(label: 'Close', autofocus: true, onPressed: () => Navigator.of(context).pop())],
+      ),
+    );
+  }
+
+  /// Phones stay upright: the step cards and the editor are laid out for portrait. Tablets turn freely.
+  FormFactor? _oriented;
+  void _orient(FormFactor f) {
+    if (f == _oriented || !Platform.isAndroid) return;
+    _oriented = f;
+    SystemChrome.setPreferredOrientations(f.isPhone ? const [DeviceOrientation.portraitUp] : const []);
+  }
+
   EditorController? _editor;
 
   /// The editor's state lives while the editor is open, and belongs to the current setup.
@@ -262,6 +334,7 @@ class _HomeState extends State<_Home> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _frames.stop();
     _editor?.dispose();
     super.dispose();
@@ -273,9 +346,20 @@ class _HomeState extends State<_Home> {
     if (!m.startsWith('frames: ') && !m.startsWith('slow frame')) _frames.note(m);
   };
 
+  /// On Android the editor's glass paints the wallpaper's pre-blurred copy (WallpaperGlass).
+  Widget _editorGlass(Widget child) => widget.bakedGlass
+      ? WallpaperGlass(
+          key: const ValueKey('editor'),
+          image: wallpaperOf(c.selectedTheme),
+          dim: WallpaperTone.dimFor(widget.luminance()),
+          child: child,
+        )
+      : child;
+
   @override
   Widget build(BuildContext context) {
     _noteActions(); // again for a new setup's controller
+    _orient(FormFactor.of(context));
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
@@ -287,16 +371,20 @@ class _HomeState extends State<_Home> {
             reverseDuration: Motion.fade(context, Motion.exit),
             switchInCurve: Motion.curve,
             child: editor != null
-                ? WallpaperBackdrop(
-                    key: const ValueKey('editor'),
-                    image: wallpaperOf(c.selectedTheme),
-                    dim: WallpaperTone.dimFor(widget.luminance()),
-                    child: SafeArea(
-                      child: EditorScreen(
-                        e: editor,
-                        wallpaperOf: wallpaperOf,
-                        onExportLog: _exportLog,
-                        onSetUpAnother: widget.onFinish,
+                ? _editorGlass(
+                    WallpaperBackdrop(
+                      key: const ValueKey('editor'),
+                      image: wallpaperOf(c.selectedTheme),
+                      dim: WallpaperTone.dimFor(widget.luminance()),
+                      child: SafeArea(
+                        // The Adjust sheet runs under the gesture bar on a phone; it pads its own end.
+                        bottom: !FormFactor.of(context).isPhone,
+                        child: EditorScreen(
+                          e: editor,
+                          wallpaperOf: wallpaperOf,
+                          onExportLog: _exportLog,
+                          onSetUpAnother: widget.onFinish,
+                        ),
                       ),
                     ),
                   )

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../ui/form_factor.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/motion.dart';
@@ -20,16 +21,21 @@ class StepCard extends StatelessWidget {
 
   /// The title and lead stay at the top and the buttons at the bottom; when the window is too short for everything,
   /// only the step's own content scrolls between them, so Back and the next step are always on screen.
+  ///
+  /// On a phone the card fills the space it's given (the screen under the step bar), with a smaller title and
+  /// padding; the content still scrolls between the title and the buttons.
   @override
   Widget build(BuildContext context) {
+    final phone = FormFactor.of(context).isPhone;
+    final pad = phone ? 24.0 : 32.0;
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: Sizes.stepCard),
-      // The right padding is split: 12 px for the card, 20 px inside each part, so the scroll area's thumb can sit in
-      // the margin beside the content instead of over it.
+      constraints: BoxConstraints(maxWidth: phone ? double.infinity : Sizes.stepCard),
+      // The right padding is split: 12 px for the card (4 on a phone), 20 px inside each part, so the scroll area's
+      // thumb can sit in the margin beside the content instead of over it.
       child: Glass(
-        padding: const EdgeInsets.fromLTRB(32, 32, 32 - _ScrollArea.gutter, 28),
+        padding: EdgeInsets.fromLTRB(pad, pad, pad - _ScrollArea.gutter, phone ? 20 : 28),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Padding(
@@ -37,13 +43,14 @@ class StepCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Semantics(header: true, child: Text(title, style: Type.title)),
+                  Semantics(header: true, child: Text(title, style: phone ? Type.titleCompact : Type.title)),
                   if (lead != null) ...[const SizedBox(height: Space.m), Text(lead!, style: Type.body)],
                 ],
               ),
             ),
-            const SizedBox(height: Space.xl),
+            SizedBox(height: phone ? Space.l : Space.xl),
             Flexible(
+              fit: phone ? FlexFit.tight : FlexFit.loose,
               child: _ScrollArea(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -52,7 +59,7 @@ class StepCard extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(height: Space.xl),
+            SizedBox(height: phone ? Space.l : Space.xl),
             Padding(
               padding: const EdgeInsets.only(right: _ScrollArea.gutter),
               child: actions,

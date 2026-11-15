@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/theme_pack.dart';
 import '../../ui/buttons.dart';
+import '../../ui/form_factor.dart';
 import '../../ui/icons.dart';
 import '../../ui/tokens.dart';
 import '../setup_controller.dart';
@@ -18,8 +19,13 @@ class ReviewStep extends StatelessWidget {
   /// The wallpaper picture for a theme's card.
   final ImageProvider Function(ThemePack) wallpaperOf;
 
+  String get _keepText => c.existingPictures?.fromLauncher != null
+      ? 'The new launcher starts with a copy of your current theme.'
+      : 'Your TV keeps its own theme.';
+
   @override
   Widget build(BuildContext context) {
+    final phone = FormFactor.of(context).isPhone;
     return StepCard(
       title: 'Review changes',
       lead: 'This is everything that will change on the TV. Nothing is removed, and Undo everything puts it back.',
@@ -44,23 +50,29 @@ class ReviewStep extends StatelessWidget {
         const SizedBox(height: Space.s),
         if (c.keepingTheme)
           GlassCard(
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    c.existingPictures?.fromLauncher != null
-                        ? 'The new launcher starts with a copy of your current theme.'
-                        : 'Your TV keeps its own theme.',
-                    style: Type.label,
+            child: phone
+                // A phone has no room beside the sentence for the button, so it goes under it.
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_keepText, style: Type.label),
+                      const SizedBox(height: Space.m),
+                      AppButton.secondary(
+                        label: 'Use a new theme instead',
+                        onPressed: () => c.answerTheme(ThemeChoice.replace),
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: Text(_keepText, style: Type.label)),
+                      const SizedBox(width: Space.m),
+                      AppButton.secondary(
+                        label: 'Use a new theme instead',
+                        onPressed: () => c.answerTheme(ThemeChoice.replace),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: Space.m),
-                AppButton.secondary(
-                  label: 'Use a new theme instead',
-                  onPressed: () => c.answerTheme(ThemeChoice.replace),
-                ),
-              ],
-            ),
           )
         else
           ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: c.chooseTheme, wallpaperOf: wallpaperOf),

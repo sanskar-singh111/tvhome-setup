@@ -3,6 +3,11 @@
 // Phase 0 found that the TV shows one "Allow USB debugging?" prompt at a time: a dropped-and-retried connection makes
 // Allow approve a connection that's already gone. So TvLink makes exactly one attempt and keeps that socket open for
 // [approvalWindow] while it waits for Allow, and the same connection is used for everything afterwards.
+//
+// While connected and quiet, it sends one tiny command every [keepAliveEvery]. Some networks forget a TCP connection
+// that carries nothing for a while (the Android emulator's Wi-Fi does after about 20 s, while the person reads Review
+// changes); the next command then never gets an answer. The keepalive keeps such a path open, and finds a dead one
+// before a step needs it.
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -36,6 +41,12 @@ class TvLink implements TvShell {
 
   /// How long one attempt waits for someone to press Allow on the TV. At least two minutes (Phase 0).
   static const approvalWindow = Duration(minutes: 3);
+
+  /// A quiet connection gets a keepalive this often.
+  static const keepAliveEvery = Duration(seconds: 10);
+
+  Timer? _keepAlive;
+  DateTime _lastUse = DateTime.now();
 
   AdbConnection? _c;
   final _state = StreamController<LinkState>.broadcast();
@@ -74,6 +85,8 @@ class TvLink implements TvShell {
       c.onConnectionChanged.listen((up) {
         if (!up && _now == LinkState.connected) _set(LinkState.lost);
       });
+      _lastUse = DateTime.now();
+      _keepAlive = Timer.periodic(keepAliveEvery, (_) => _ping());
       return true;
     }
     if (_now == LinkState.awaitingAllow) {
@@ -89,7 +102,25 @@ class TvLink implements TvShell {
   AdbConnection get _open {
     final c = _c;
     if (c == null || !isOpen) throw StateError('Not connected to the TV');
+    _lastUse = DateTime.now();
     return c;
+  }
+
+  bool _pinging = false;
+
+  /// One `true` on the TV when nothing else went over the connection for [keepAliveEvery]. No answer in 10 s means
+  /// the connection is gone: it's reported lost now, not when the next step needs it.
+  Future<void> _ping() async {
+    if (_pinging || !isOpen || DateTime.now().difference(_lastUse) < keepAliveEvery) return;
+    _pinging = true;
+    try {
+      await run('true', timeout: const Duration(seconds: 10));
+    } catch (_) {
+      if (_now == LinkState.connected) _set(LinkState.lost);
+      _keepAlive?.cancel();
+    } finally {
+      _pinging = false;
+    }
   }
 
   @override
@@ -110,6 +141,7 @@ class TvLink implements TvShell {
   Future<String> install(Uint8List apk) => adb.streamInstall(_open, apk);
 
   Future<void> close() async {
+    _keepAlive?.cancel();
     final c = _c;
     _c = null;
     // Idle first, so the socket closing below isn't reported as a lost connection.

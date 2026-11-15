@@ -59,7 +59,7 @@ class Glass extends StatelessWidget {
       decoration: BoxDecoration(
         color: solid
             ? Palette.glassSolid
-            : source != null
+            : source != null && source.wave
             ? Palette.glassOnWave
             : WallpaperToneScope.darkOf(context)
             ? Palette.glassOnDark
@@ -76,7 +76,8 @@ class Glass extends StatelessWidget {
       ),
     );
     if (solid) return body;
-    // Over a background that provides a blurred copy (the moving Night Wave), paint that copy: no live blur.
+    // Over a background that provides a blurred copy (the moving Night Wave, or the editor's wallpaper on Android),
+    // paint that copy: no live blur.
     if (source != null) {
       return ClipRRect(
         borderRadius: shape,

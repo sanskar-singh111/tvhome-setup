@@ -87,6 +87,10 @@ abstract final class Sizes {
   static const sidebar = 210.0;
   static const adjustPanel = 300.0;
   static const stepCard = 560.0;
+
+  /// The phone's step bar: its height with the label, and the thickness of its line.
+  static const stepBar = 44.0;
+  static const stepBarLine = 3.0;
   static const blur = 20.0;
   static const saturation = 1.8;
   static const dialogBlur = 14.0;
@@ -116,6 +120,9 @@ abstract final class Type {
   /// Big titles: 36 to 44 px, 600, -0.02em.
   static final display = _inter(44, 600, tracking: -0.02, height: 1.1);
   static final title = _inter(36, 600, tracking: -0.02, height: 1.15);
+
+  /// A title on a phone, where 36 px would wrap most titles.
+  static final titleCompact = _inter(28, 600, tracking: -0.02, height: 1.2);
 
   /// Headings inside a panel, and labels on cards.
   static final heading = _inter(20, 600, tracking: -0.01, height: 1.25);

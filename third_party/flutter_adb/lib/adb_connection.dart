@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -11,6 +12,19 @@ import 'package:flutter_adb/adb_crypto.dart';
 import 'package:flutter_adb/adb_message.dart';
 import 'package:flutter_adb/adb_protocol.dart';
 import 'package:flutter_adb/adb_stream.dart';
+
+/// One short line per ADB message in and out (command, ids, payload size), for builds made with
+/// --dart-define=ADB_TRACE=true. Off otherwise; never prints payloads.
+const bool _trace = bool.fromEnvironment('ADB_TRACE');
+
+String _cmd(int c) => String.fromCharCodes([c & 0xff, (c >> 8) & 0xff, (c >> 16) & 0xff, (c >> 24) & 0xff]);
+
+void _traceHeader(String dir, Uint8List data) {
+  if (data.length < 24) return;
+  final h = ByteData.sublistView(data, 0, 24);
+  print('adb $dir ${_cmd(h.getUint32(0, Endian.little))} ${h.getUint32(4, Endian.little)} '
+      '${h.getUint32(8, Endian.little)} len ${h.getUint32(12, Endian.little)} (${data.length} B)');
+}
 
 class AdbConnection {
   final String ip;
@@ -94,7 +108,8 @@ class AdbConnection {
     }
     try {
       // Create socket connection
-      _socket = await Socket.connect(InternetAddress(ip), port, timeout: const Duration(seconds: 1))
+      // 5 s: a phone on Wi-Fi in power save can take more than a second for the first packet.
+      _socket = await Socket.connect(InternetAddress(ip), port, timeout: const Duration(seconds: 5))
         ..setOption(SocketOption.tcpNoDelay, true);
 
       // Add socket listener
@@ -161,6 +176,7 @@ class AdbConnection {
     if (prevLock != null) await prevLock;
 
     if (verbose) print('Sending adb data: $data');
+    if (_trace) _traceHeader('out', data);
     try {
       socket.add(data);
       if (flush) {
@@ -178,6 +194,7 @@ class AdbConnection {
 
   void _handleAdbInput(Uint8List data) {
     if (verbose) print('Received adb data: ${data.length} B');
+    if (_trace) print('adb read ${data.length} B, ${_inputBuffer.length} B waiting');
     Uint8List buf;
     if (_inputBuffer.isEmpty) {
       buf = data;
@@ -214,6 +231,10 @@ class AdbConnection {
 
   Future<void> _handleAdbMessage(AdbMessage message) async {
     if (verbose) print('Received adb message: $message');
+    if (_trace) {
+      print('adb in ${_cmd(message.command)} ${message.arg0} ${message.arg1} len ${message.payloadLength}'
+          '${message.command == AdbProtocol.CMD_WRTE && message.payloadLength < 64 ? ' "${utf8.decode(message.payload ?? [], allowMalformed: true).trim()}"' : ''}');
+    }
     switch (message.command) {
       case AdbProtocol.CMD_OKAY:
         // Drop these messages when not in connected state

@@ -32,4 +32,5 @@ abstract final class AppIcons {
   static const IconData image = Icons.image_outlined;
   static const IconData send = Icons.cast_rounded;
   static const IconData folder = Icons.folder_open_rounded;
+  static const IconData more = Icons.more_horiz_rounded;
 }

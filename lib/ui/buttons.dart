@@ -5,7 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'icons.dart';
+import 'form_factor.dart';
 import 'motion.dart';
+import 'row_or_stack.dart';
 import 'tokens.dart';
 
 enum ButtonKind { primary, secondary, danger }
@@ -265,6 +267,10 @@ class ButtonRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // On a phone the same row when it fits, else every button full width, the main one at the bottom.
+    if (FormFactor.of(context).isPhone) {
+      return RowOrStack(leading: leading != null, gap: Space.m, stackGap: Space.s, children: [?leading, ...children]);
+    }
     return Row(
       children: [
         ?leading,

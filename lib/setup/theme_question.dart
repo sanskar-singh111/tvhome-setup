@@ -1,5 +1,7 @@
 // Asked once per TV, before the first theme apply, when the launcher already has a theme with pictures of its own.
 // Keeping it is the default; replacing it saves a copy first.
+import '../core/host_services.dart';
+
 import 'package:flutter/material.dart' show SelectableText;
 
 import 'dart:io';
@@ -62,7 +64,7 @@ class ThemeQuestion extends StatelessWidget {
                       'Your current launcher keeps its own theme either way, and Undo everything makes it Home again.'
                 : pictures.readable
                 ? 'Your TV already has a theme with $n ${n == 1 ? 'picture' : 'pictures'} (${pictures.kindsText}). '
-                      'Applying this theme replaces them. A copy is saved on this computer first, and Undo everything '
+                      'Applying this theme replaces them. A copy is saved on $thisDevice first, and Undo everything '
                       'brings them back.'
                 : 'Your TV already has a theme, but it doesn\'t let this app read it, so no copy can be saved. '
                       'Applying this theme replaces it, and Undo everything can\'t bring it back.',
@@ -86,8 +88,10 @@ class ThemeQuestion extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: Space.s),
-                  AppButton.secondary(label: 'Open', onPressed: () => revealFolder(backupFolder)),
+                  if (canRevealFolders) ...[
+                    const SizedBox(width: Space.s),
+                    AppButton.secondary(label: 'Open', onPressed: () => revealFolder(backupFolder)),
+                  ],
                 ],
               ),
             ),

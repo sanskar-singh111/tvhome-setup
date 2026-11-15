@@ -5,6 +5,8 @@
 //  - one connection for everything (TvShell), no relay;
 //  - the playback guard runs right before every step that changes something;
 //  - Home is confirmed as ours before the stock launcher is switched off, and checked again by pressing Home.
+import 'host_services.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -36,6 +38,11 @@ final packageRe = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$');
 final componentRe = RegExp(r'^[A-Za-z_][\w.]*/[\w.$]+$');
 
 const homeQuery = 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME';
+
+/// Runs [script] on the TV so that a connection cut off part way (this device asleep, the app killed) can't stop it
+/// half done: hang-up and broken-pipe signals are ignored, and the script itself must send its output only at the end.
+/// For the changes that would leave the TV half changed if they stopped in the middle.
+String uncut(String script) => "trap '' HUP PIPE; $script";
 
 /// How the TV was before the first change. The first record wins: a retry after a half-finished run must never save
 /// the half-changed state as the original.
@@ -159,10 +166,10 @@ class Installer {
     final stock = profile.stockLauncher;
     final themeDelta = theme == null ? null : themePlan(theme!, remoteSums);
     return [
-      const PlannedChange(
+      PlannedChange(
         'backup',
         'Save how the TV is set up now',
-        'Kept on this computer and on the TV, so Undo everything can put it back.',
+        'Kept on $thisDevice and on the TV, so Undo everything can put it back.',
       ),
       PlannedChange(
         'install',
@@ -637,12 +644,21 @@ class Installer {
     }
     await _quietOtherLaunchers();
     if (stock != null && packageRe.hasMatch(stock)) {
-      await tv.run('pm disable-user --user 0 $stock');
-      await tv.run('cmd package set-home-activity --user 0 ${launcher.component}');
-      now = await _home();
+      // Switching the stock launcher off, setting Home again and checking it, and turning the stock launcher back on
+      // when Home lands elsewhere, all in one command on the TV: a TV must never be left with its Home switched off
+      // and nothing in its place because this device went away in between.
+      final out = await tv.run(
+        uncut(
+          '{ pm disable-user --user 0 $stock; cmd package set-home-activity --user 0 ${launcher.component}; } '
+          '>/dev/null 2>&1; h=\$($homeQuery | tail -n 1); case "\$h" in ${launcher.package}/*) ;; *) '
+          '{ pm enable --user 0 $stock; cmd package set-home-activity --user 0 \$($homeQuery $stock | tail -n 1); } '
+          '>/dev/null 2>&1; echo @gave-back ;; esac; echo "\$h"',
+        ),
+      );
+      now = out.trim().split('\n').last.trim();
       log.add('home after switching off $stock: $now');
       if (!now.startsWith('${launcher.package}/')) {
-        await _giveHomeBack(stock);
+        log.add('home given back: ${await _home()}');
         throw StepFailed(
           'Another app took over Home, so the TV\'s own Home screen was turned back on.',
           detail: 'home resolved to $now after disabling $stock',
@@ -674,22 +690,19 @@ class Installer {
     log.add('home: the other launcher\'s helpers are off while the new launcher is Home');
   }
 
-  Future<void> _giveHomeBack(String stock) async {
-    await tv.run('pm enable --user 0 $stock');
-    await tv.run('cmd package set-home-activity --user 0 \$($homeQuery $stock | tail -n 1)');
-    log.add('home given back: ${await _home()}');
-  }
-
   /// Adds the service without dropping anyone else's; see build-and-install.sh's enable_service for the dance.
   Future<void> enableHomeKeyService() async {
     final svc = launcher.componentOf('HomeKeyService');
+    // Uncut: the dance empties the list for a moment, which must never be where it stops.
     final out = await tv.run(
-      'cmd appops set ${launcher.package} AUTO_START allow 2>/dev/null; '
-      's=\$(settings get secure enabled_accessibility_services); case "\$s" in '
-      '*HomeKeyService*) settings put secure enabled_accessibility_services \'\'; settings put secure accessibility_enabled 0; sleep 1; settings put secure enabled_accessibility_services "\$s" ;; '
-      "null|'') settings put secure enabled_accessibility_services $svc ;; "
-      '*) settings put secure enabled_accessibility_services "\$s:$svc" ;; esac; '
-      'settings put secure accessibility_enabled 1; settings get secure enabled_accessibility_services',
+      uncut(
+        'cmd appops set ${launcher.package} AUTO_START allow >/dev/null 2>&1; '
+        's=\$(settings get secure enabled_accessibility_services); case "\$s" in '
+        '*HomeKeyService*) settings put secure enabled_accessibility_services \'\'; settings put secure accessibility_enabled 0; sleep 1; settings put secure enabled_accessibility_services "\$s" ;; '
+        "null|'') settings put secure enabled_accessibility_services $svc ;; "
+        '*) settings put secure enabled_accessibility_services "\$s:$svc" ;; esac; '
+        'settings put secure accessibility_enabled 1; settings get secure enabled_accessibility_services',
+      ),
     );
     log.add('home key helper: ${out.trim()}');
     if (!out.contains('HomeKeyService')) throw StepFailed('The TV did not turn the Home key helper on.');
@@ -730,7 +743,7 @@ class Installer {
       {'theme_revision': md5.convert(rev).toString()},
       'theme',
     );
-    await tv.run('rm -f $sendStage/theme_revision');
+    await tv.run('rm -rf $sendStage');
   }
 
   /// One rm for everything (fast), then the launcher's provider only for what the shell wasn't allowed to remove:
@@ -793,6 +806,7 @@ class Installer {
   }
 
   static String restartCommand(String pkg, [String? component]) =>
+      "trap '' HUP PIPE; "
       'a=\$(settings get secure enabled_accessibility_services); am force-stop $pkg; case "\$($homeQuery | tail -n 1)" in '
       '$pkg/*) am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null ;; *) am start -n '
       '${component ?? '$pkg/.MainActivity'} >/dev/null ;; esac; case "\$a" in *$pkg*) sleep 1; settings put secure '
@@ -878,11 +892,16 @@ class Installer {
     log.add('undo: from the backup taken ${b.takenAt.toUtc().toIso8601String()}');
     final stock = b.stockLauncher;
     if (stock != null && packageRe.hasMatch(stock)) {
-      if (b.stockEnabled) await tv.run('pm enable --user 0 $stock');
       final home = componentRe.hasMatch(b.homeComponent) && b.homeComponent.startsWith('$stock/')
           ? b.homeComponent
           : '\$($homeQuery $stock | tail -n 1)';
-      await tv.run('cmd package set-home-activity --user 0 $home');
+      // One command: the stock launcher back on and Home again, never one without the other.
+      await tv.run(
+        uncut(
+          '{ ${b.stockEnabled ? 'pm enable --user 0 $stock; ' : ''}'
+          'cmd package set-home-activity --user 0 $home; } >/dev/null 2>&1; echo done',
+        ),
+      );
     }
     // Home was another launcher of the family: it was never switched off, so it only needs to be Home again.
     final previous = previousHomeOf(b);
@@ -911,7 +930,7 @@ class Installer {
     }
     if (stock != null) await homeCheck(expect: stock);
     if (previous != null) await homeCheck(expect: previous.split('/').first);
-    await tv.run('rm -f ${Backup.remotePath}; rm -rf ${Backup.themeRemoteDir}');
+    await tv.run('rm -f ${Backup.remotePath}; rm -rf ${Backup.themeRemoteDir} $sendStage');
     if (_localBackup.existsSync())
       _localBackup.renameSync('${_localBackup.path}.undone-${DateTime.now().millisecondsSinceEpoch}');
     log.add('undo: done');

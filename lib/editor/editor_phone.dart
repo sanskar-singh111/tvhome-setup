@@ -1,0 +1,352 @@
+// The editor on a phone: the TV's name and a More button along the top, the mini TV under the title, the theme picks
+// and Put on TV under it, and Adjust as a glass sheet along the bottom. Drag the sheet's top (or tap it) to open it: it
+// rises to just under the mini TV, so each change shows on the mini TV while the controls are in reach. It moves by
+// translation only, settles with the one curve, and a release after a fling may overshoot a touch (the drag-release
+// curve). The sheet's glass paints the wallpaper's pre-blurred copy when one is provided (Android), so moving it never
+// blurs live.
+import 'dart:math' as math;
+
+import 'package:flutter/widgets.dart';
+
+import '../core/theme_pack.dart';
+import '../platform/reveal.dart';
+import '../setup/theme_picks.dart';
+import '../setup/undo_dialog.dart';
+import '../ui/buttons.dart';
+import '../ui/dialog.dart';
+import '../ui/glass.dart';
+import '../ui/icons.dart';
+import '../ui/motion.dart';
+import '../ui/tokens.dart';
+import 'editor_controller.dart';
+import 'editor_screen.dart';
+import 'mini_tv.dart';
+
+class EditorPhone extends StatefulWidget {
+  const EditorPhone({
+    super.key,
+    required this.e,
+    required this.wallpaperOf,
+    required this.onExportLog,
+    required this.onSetUpAnother,
+  });
+
+  final EditorController e;
+  final ImageProvider Function(ThemePack) wallpaperOf;
+  final VoidCallback onExportLog;
+  final VoidCallback onSetUpAnother;
+
+  @override
+  State<EditorPhone> createState() => _EditorPhoneState();
+}
+
+class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStateMixin {
+  /// 0 is the sheet down (its header showing), 1 is open.
+  late final AnimationController _sheet = AnimationController(vsync: this, duration: Motion.enter);
+  final _scroll = ScrollController();
+
+  /// The sheet's header: the handle, "Adjust" and the theme's name.
+  static const _peek = 76.0;
+
+  /// The sheet reaches this far below the screen, so its rounded bottom corners never show.
+  static const _tail = 40.0;
+
+  EditorController get e => widget.e;
+
+  @override
+  void dispose() {
+    _sheet.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _settle({required bool open, double velocity = 0}) {
+    // The mini TV must be in view above the open sheet.
+    if (open && _scroll.hasClients && _scroll.offset > 0) {
+      _scroll.animateTo(0, duration: Motion.of(context, Motion.enter), curve: Motion.curve);
+    }
+    final fling = velocity.abs() > 700;
+    _sheet.animateTo(
+      open ? 1 : 0,
+      duration: Motion.of(context, fling ? Motion.enter : Motion.quick),
+      curve: fling && Motion.moves(context) ? Motion.dragRelease : Motion.curve,
+    );
+  }
+
+  void _more() {
+    final c = e.setup;
+    showGlassDialog<void>(
+      context,
+      builder: (context) {
+        void close() => Navigator.of(context).pop();
+        return GlassDialog(
+          title: c.demo ? 'Looking around' : c.profile?.info.displayName ?? 'Your TV',
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (canRevealFolders) ...[
+                AppButton.secondary(
+                  label: 'Backup folder',
+                  icon: AppIcons.folder,
+                  onPressed: c.demo ? null : () => revealFolder(c.backupFolder),
+                  expand: true,
+                ),
+                const SizedBox(height: Space.s),
+              ],
+              AppButton.secondary(
+                label: 'Export log',
+                icon: AppIcons.download,
+                expand: true,
+                onPressed: () {
+                  close();
+                  widget.onExportLog();
+                },
+              ),
+              const SizedBox(height: Space.s),
+              AppButton.secondary(
+                label: 'Undo everything',
+                icon: AppIcons.undo,
+                expand: true,
+                onPressed: c.demo
+                    ? null
+                    : () {
+                        close();
+                        showUndoDialog(this.context, c);
+                      },
+              ),
+              const SizedBox(height: Space.s),
+              AppButton.secondary(
+                label: c.demo ? 'Find a TV' : 'Set up another TV',
+                expand: true,
+                onPressed: () {
+                  close();
+                  widget.onSetUpAnother();
+                },
+              ),
+            ],
+          ),
+          actions: [AppButton(label: 'Close', onPressed: close)],
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([e, e.setup, e.art]),
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, box) {
+          final w = box.maxWidth, h = box.maxHeight;
+          const side = Space.l;
+          final tvW = w - 2 * side;
+          // The open sheet stops under the mini TV: the top bar, the title and the TV itself stay in view.
+          final tvBottom = Space.s + Sizes.minTap + Space.l + 34 + Space.m + tvW * 9 / 16 + 2 * Space.xs;
+          final open = math.max(_peek + 200, h - tvBottom - Space.m);
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(side, Space.s, side, _peek + Space.l),
+                  child: _Content(e: e, wallpaperOf: widget.wallpaperOf, onMore: _more),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: -_tail,
+                height: open + _tail,
+                child: AnimatedBuilder(
+                  animation: _sheet,
+                  builder: (context, child) =>
+                      Transform.translate(offset: Offset(0, (1 - _sheet.value) * (open - _peek)), child: child),
+                  child: _Sheet(
+                    e: e,
+                    width: w,
+                    peek: _peek,
+                    tail: _tail,
+                    onToggle: () => _settle(open: _sheet.value < 0.5),
+                    onDrag: (dy) => _sheet.value = (_sheet.value - dy / (open - _peek)).clamp(0.0, 1.0),
+                    onRelease: (v) => _settle(open: v.abs() > 700 ? v < 0 : _sheet.value > 0.5, velocity: v),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _Content extends StatelessWidget {
+  const _Content({required this.e, required this.wallpaperOf, required this.onMore});
+  final EditorController e;
+  final ImageProvider Function(ThemePack) wallpaperOf;
+  final VoidCallback onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = e.setup;
+    final shadow = Type.bodySmall.copyWith(shadows: editorTextShadow);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: Sizes.minTap,
+          child: Row(
+            children: [
+              Icon(
+                c.demo
+                    ? AppIcons.info
+                    : c.connected
+                    ? AppIcons.wifi
+                    : AppIcons.warning,
+                color: Palette.white,
+                size: 18,
+              ),
+              const SizedBox(width: Space.s),
+              Expanded(
+                child: Text(
+                  c.demo
+                      ? 'Looking around, no TV connected'
+                      : '${c.profile?.info.displayName ?? 'Your TV'}, ${c.connected ? 'connected' : 'not connected'}',
+                  style: shadow,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              AppButton.secondary(label: 'More', icon: AppIcons.more, iconOnly: true, onPressed: onMore),
+            ],
+          ),
+        ),
+        const SizedBox(height: Space.l),
+        Semantics(
+          header: true,
+          child: SizedBox(
+            height: 34,
+            child: Text('Home screen', style: Type.titleCompact.copyWith(shadows: editorTextShadow)),
+          ),
+        ),
+        const SizedBox(height: Space.m),
+        MiniTv(
+          config: e.config,
+          wallpaper: wallpaperOf(c.selectedTheme),
+          apps: e.apps,
+          art: e.art.images,
+          now: c.env.fixedTime,
+          preload: [
+            for (final t in c.env.themes)
+              if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
+          ],
+        ),
+        const SizedBox(height: Space.xl),
+        ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: e.chooseTheme, wallpaperOf: wallpaperOf),
+        const SizedBox(height: Space.xl),
+        SendStatus(e: e),
+        const SizedBox(height: Space.m),
+        PutOnTvButton(e: e, expand: true),
+      ],
+    );
+  }
+}
+
+class _Sheet extends StatelessWidget {
+  const _Sheet({
+    required this.e,
+    required this.width,
+    required this.peek,
+    required this.tail,
+    required this.onToggle,
+    required this.onDrag,
+    required this.onRelease,
+  });
+  final EditorController e;
+  final double width, peek, tail;
+  final VoidCallback onToggle;
+  final ValueChanged<double> onDrag;
+  final ValueChanged<double> onRelease;
+
+  @override
+  Widget build(BuildContext context) {
+    // Only the top corners are round; the sheet runs off the bottom of the screen.
+    return Glass(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            label: 'Adjust, ${e.theme.manifest.name}',
+            hint: 'Opens or closes the Adjust controls',
+            excludeSemantics: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onToggle,
+              onVerticalDragUpdate: (d) => onDrag(d.delta.dy),
+              onVerticalDragEnd: (d) => onRelease(d.velocity.pixelsPerSecond.dy),
+              child: SizedBox(
+                height: peek,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.xl, Space.s, Space.xl, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // The handle: a short straight line, square at the ends.
+                      const Center(
+                        child: SizedBox(width: 36, height: 3, child: ColoredBox(color: Palette.outline)),
+                      ),
+                      const SizedBox(height: Space.m),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text('Adjust', style: Type.heading),
+                          const SizedBox(width: Space.m),
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(bottom: 2),
+                              child: Text(
+                                e.theme.manifest.name,
+                                style: Type.bodySmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          if (e.hasOverrides) Text('Changed', style: Type.bodySmall),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            // Its own layer: moving the sheet only moves this, it doesn't redraw the controls.
+            child: RepaintBoundary(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.l),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AdjustList(e: e, width: width - 2 * Space.xl),
+                    const SizedBox(height: Space.m),
+                    AppButton.secondary(
+                      label: 'Reset to the theme',
+                      onPressed: e.hasOverrides ? e.reset : null,
+                      expand: true,
+                    ),
+                    SizedBox(height: tail + MediaQuery.paddingOf(context).bottom),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

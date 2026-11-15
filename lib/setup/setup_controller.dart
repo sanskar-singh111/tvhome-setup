@@ -14,10 +14,12 @@ import '../core/app_labels.dart';
 import '../core/adb/tv_link.dart';
 import '../core/device_profile.dart';
 import '../core/discovery.dart';
+import '../core/host_services.dart';
 import '../core/installer.dart';
 import '../core/launcher_info.dart';
 import '../core/playback_guard.dart';
 import '../core/secrets/secret_store.dart';
+import '../core/setup_journal.dart';
 import '../core/setup_log.dart';
 import '../core/theme_choice.dart';
 import '../core/theme_pack.dart';
@@ -49,8 +51,16 @@ class SetupEnvironment {
     this.wallpaperLuminance = const {},
     this.appVersion = '0.1.0',
     this.fixedTime,
+    this.network,
+    this.work = const NoWorkGuard(),
   });
   final Directory supportFolder;
+
+  /// Android's local network permission and multicast lock; null on the desktop.
+  final NetworkAccess? network;
+
+  /// Keeps setup, Put on TV and Undo everything running to the end (Android); nothing on the desktop.
+  final WorkGuard work;
 
   /// The OS's secret store for the ADB key; null where there is none.
   final SecretStore? secrets;
@@ -74,13 +84,24 @@ class SetupEnvironment {
 }
 
 class SetupController extends ChangeNotifier {
-  SetupController(this.env) : selectedTheme = env.defaultTheme;
+  SetupController(this.env) : selectedTheme = env.defaultTheme {
+    unfinished = _journal.read();
+    if (unfinished != null) {
+      log.add(
+        'unfinished setup from ${unfinished!.startedAt.toUtc().toIso8601String()}, stopped at ${unfinished!.stoppedAt?.id}',
+      );
+    }
+  }
 
   final SetupEnvironment env;
 
   /// Also written to logs/tv-setup.log in the app's support folder, so it outlives the app.
   late final log = SetupLog(file: File('${env.supportFolder.path}/logs/tv-setup.log'));
-  final _discovery = Discovery();
+  late final _discovery = Discovery(network: env.network);
+  late final _journal = SetupJournal(env.supportFolder);
+
+  /// A setup on this device that was cut off before it finished, offered on Find TV; null when there's none.
+  UnfinishedSetup? unfinished;
 
   SetupStep step = SetupStep.findTv;
 
@@ -154,6 +175,12 @@ class SetupController extends ChangeNotifier {
     log.add('scan: started');
     _changed();
     _scan = _discovery.scan().listen(
+      onError: (Object e) {
+        if (e is LocalNetworkRefused) {
+          findError = 'TV Setup needs the Nearby devices permission to look on your network. Allow it in Settings, then choose Look again.';
+          log.add('scan: local network access refused');
+        }
+      },
       (t) {
         // A TV found by debugging replaces the same TV found only by its remote service.
         found.removeWhere((f) => f.host == t.host && f.by == FoundBy.remoteService && t.debuggingOn);
@@ -221,6 +248,13 @@ class SetupController extends ChangeNotifier {
   Future<void> connect(FoundTv t) async {
     await _scan?.cancel();
     scanning = false;
+    if (env.network != null && !await env.network!.ensureAllowed()) {
+      findError =
+          'TV Setup needs the Nearby devices permission to reach your TV. Allow it in Settings, then try again.';
+      log.add('connect: local network access refused');
+      _changed();
+      return;
+    }
     await _link?.close();
     target = t;
     final link = TvLink(t.host, t.port, await crypto);
@@ -228,16 +262,44 @@ class SetupController extends ChangeNotifier {
     fingerprint = link.fingerprint;
     linkState = LinkState.connecting;
     goTo(SetupStep.allow);
-    link.states.listen((s) {
-      linkState = s;
-      log.add('link: ${s.name}');
-      if (s == LinkState.lost && step != SetupStep.done) failure = 'The connection to the TV was lost.';
-      _changed();
-    });
+    _watch(link);
     if (await link.open()) {
       log.add('link: connected, encrypted ${link.encrypted}');
       goTo(SetupStep.modelCheck);
       await checkModel();
+    }
+  }
+
+  void _watch(TvLink link) => link.states.listen((s) {
+    if (!identical(link, _link)) return; // an older link closing
+    linkState = s;
+    log.add('link: ${s.name}');
+    if (s == LinkState.lost && step != SetupStep.done && !editing) failure = 'The connection to the TV was lost.';
+    _changed();
+  });
+
+  bool _reconnecting = false;
+
+  /// After Done and in the editor, opens the link again when it went away: a phone pauses an app in the background,
+  /// and its connection to the TV ends. The key is trusted by then, so the TV asks nothing. Called when the app comes
+  /// back to the front, and before Put on TV and Undo everything.
+  Future<void> reconnectIfLost() async {
+    final t = target;
+    if (t == null || demo || profile == null || connected || _reconnecting) return;
+    if (step != SetupStep.done && !editing) return;
+    _reconnecting = true;
+    try {
+      await _link?.close();
+      final link = TvLink(t.host, t.port, await crypto);
+      _link = link;
+      _watch(link);
+      if (await link.open()) {
+        log.add('link: reconnected');
+        if (_installer != null) _installer = _makeInstaller();
+      }
+    } finally {
+      _reconnecting = false;
+      _changed();
     }
   }
 
@@ -523,6 +585,22 @@ class SetupController extends ChangeNotifier {
 
   // ---- Installing ----
 
+  /// Runs [body] under the work guard: once it has started, it runs to its end even if the app goes to the background.
+  Future<T> _guarded<T>(String what, Future<T> Function() body) async {
+    try {
+      await env.work.begin(what);
+    } catch (e) {
+      log.add('work guard: could not start ($e)');
+    }
+    try {
+      return await body();
+    } finally {
+      try {
+        await env.work.end();
+      } catch (_) {}
+    }
+  }
+
   Future<void> makeChanges() async {
     final installer = _installer;
     if (installer == null) return;
@@ -531,23 +609,56 @@ class SetupController extends ChangeNotifier {
       ..clear()
       ..addAll({for (final c in plan) c.id: TaskStatus.waiting});
     goTo(SetupStep.installing);
-    for (final c in plan) {
-      progress[c.id] = TaskStatus.running;
-      _changed();
-      try {
-        await installer.runStep(c.id);
-        progress[c.id] = TaskStatus.done;
-      } catch (e) {
-        progress[c.id] = TaskStatus.failed;
-        failure = e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
-        log.add('step ${c.id} failed: $e');
+    final t = target!, info = profile!.info;
+    var note = UnfinishedSetup(
+      tvId: Installer.tvIdOf(info),
+      name: info.displayName,
+      host: t.host,
+      port: t.port,
+      startedAt: DateTime.now(),
+      steps: [for (final c in plan) (id: c.id, title: c.title)],
+      done: const {},
+    );
+    _journal.write(note);
+    unfinished = null;
+    await _guarded('setup', () async {
+      for (final c in plan) {
+        progress[c.id] = TaskStatus.running;
         _changed();
-        return;
+        try {
+          await installer.runStep(c.id);
+          progress[c.id] = TaskStatus.done;
+          note = note.withDone(c.id);
+          _journal.write(note);
+        } catch (e) {
+          progress[c.id] = TaskStatus.failed;
+          failure = e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+          log.add('step ${c.id} failed: $e');
+          _changed();
+          return;
+        }
       }
-    }
-    goTo(SetupStep.done);
+      _journal.clear();
+      goTo(SetupStep.done);
+    });
     // The launcher may only now be one that has app pictures.
-    unawaited(refreshAppArt());
+    if (step == SetupStep.done) unawaited(refreshAppArt());
+  }
+
+  /// Connects to the TV of [unfinished] again; setup then goes on from Model check as usual.
+  Future<void> resumeUnfinished() async {
+    final u = unfinished;
+    if (u == null) return;
+    log.add('unfinished setup: connecting again');
+    await connect(FoundTv(host: u.host, port: u.port, name: u.name, by: FoundBy.typed));
+  }
+
+  /// The person chose to leave it; the note goes.
+  void forgetUnfinished() {
+    _journal.clear();
+    unfinished = null;
+    log.add('unfinished setup: forgotten');
+    _changed();
   }
 
   bool get installFinished => step == SetupStep.installing && progress.values.every((s) => s == TaskStatus.done);
@@ -564,12 +675,15 @@ class SetupController extends ChangeNotifier {
 
   /// Null on success, or what went wrong.
   Future<String?> undoEverything({required bool removeLauncher}) async {
+    await reconnectIfLost();
     final i = _installer ?? (_link != null && profile != null ? _makeInstaller() : null);
     if (i == null) return 'Connect to the TV first.';
     undoing = true;
     _changed();
     try {
-      await i.undoEverything(removeLauncher: removeLauncher);
+      await _guarded('undo', () => i.undoEverything(removeLauncher: removeLauncher));
+      _journal.clear();
+      unfinished = null;
       return null;
     } catch (e) {
       log.add('undo failed: $e');
@@ -616,6 +730,7 @@ class SetupController extends ChangeNotifier {
   /// Sends [t] to the TV as a delta, after the playback guard. Null when it's on the TV, or what went wrong in plain
   /// words (the detail goes to the log).
   Future<String?> putThemeOnTv(ThemePack t) async {
+    await reconnectIfLost();
     final link = _link, p = profile;
     if (link == null || !link.isOpen || p == null) return 'The TV isn\'t connected. Set it up again to reconnect.';
     final i = Installer(
@@ -628,11 +743,13 @@ class SetupController extends ChangeNotifier {
       log: log,
     );
     try {
-      await i.guard('theme from the editor');
-      // A copy of what's there before the first change from the editor too. The first record wins, so this is
-      // instant once setup has saved one.
-      await i.backup();
-      await i.applyTheme(t);
+      await _guarded('theme', () async {
+        await i.guard('theme from the editor');
+        // A copy of what's there before the first change from the editor too. The first record wins, so this is
+        // instant once setup has saved one.
+        await i.backup();
+        await i.applyTheme(t);
+      });
       log.add('editor: put ${t.manifest.id} on the TV');
       return null;
     } catch (e) {
@@ -649,6 +766,9 @@ class SetupController extends ChangeNotifier {
     await file.writeAsString(log.export(appVersion: env.appVersion), flush: true);
     log.add('log exported');
   }
+
+  /// The whole log as text, for a platform that saves it itself (Android's Save dialog).
+  String exportLogText() => log.export(appVersion: env.appVersion);
 
   @override
   void dispose() {

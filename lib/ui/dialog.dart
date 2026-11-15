@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 
+import 'form_factor.dart';
 import 'glass.dart';
+import 'row_or_stack.dart';
 import 'motion.dart';
 import 'tokens.dart';
 
@@ -62,6 +64,7 @@ class GlassDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final phone = FormFactor.of(context).isPhone;
     return Center(
       child: Semantics(
         scopesRoute: true,
@@ -71,27 +74,38 @@ class GlassDialog extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: width),
           child: Padding(
-            padding: const EdgeInsets.all(Space.xl),
+            padding: EdgeInsets.all(phone ? Space.l : Space.xl),
             child: Glass(
               opacity: Palette.glassOpacityMax,
-              padding: const EdgeInsets.all(28),
+              padding: EdgeInsets.all(phone ? Space.xl : 28),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(title, style: Type.heading.copyWith(fontSize: 24)),
                   const SizedBox(height: Space.m),
-                  DefaultTextStyle(style: Type.body, child: body),
+                  // A phone's screen may be shorter than the message: it scrolls, the buttons stay.
+                  if (phone)
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: DefaultTextStyle(style: Type.body, child: body),
+                      ),
+                    )
+                  else
+                    DefaultTextStyle(style: Type.body, child: body),
                   const SizedBox(height: Space.xl),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      for (var i = 0; i < actions.length; i++) ...[
-                        if (i > 0) const SizedBox(width: Space.m),
-                        actions[i],
+                  if (phone)
+                    RowOrStack(gap: Space.m, stackGap: Space.s, children: actions)
+                  else
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        for (var i = 0; i < actions.length; i++) ...[
+                          if (i > 0) const SizedBox(width: Space.m),
+                          actions[i],
+                        ],
                       ],
-                    ],
-                  ),
+                    ),
                 ],
               ),
             ),

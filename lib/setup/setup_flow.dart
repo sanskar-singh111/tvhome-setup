@@ -5,10 +5,12 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../core/theme_pack.dart';
+import '../ui/form_factor.dart';
 import '../ui/motion.dart';
 import '../ui/dotted_path.dart';
 import '../ui/tokens.dart';
 import 'setup_controller.dart';
+import 'step_bar.dart';
 import 'steps/allow_on_tv.dart';
 import 'steps/done.dart';
 import 'steps/find_tv.dart';
@@ -45,6 +47,25 @@ class SetupFlow extends StatelessWidget {
         };
         // The path counts a step as finished once the next one is showing; Done counts as reached.
         final current = c.step == SetupStep.installing && c.installFinished ? c.step.index + 1 : c.step.index;
+        // A phone: the step bar across the top and the card filling the rest of the screen.
+        if (FormFactor.of(context).isPhone) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(Space.m, Space.s, Space.m, Space.m),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StepBar(
+                  steps: [for (final s in SetupStep.values) s.label],
+                  current: current.clamp(0, SetupStep.values.length - 1),
+                ),
+                const SizedBox(height: Space.m),
+                Expanded(
+                  child: _StepSwitcher(stepKey: c.step, fill: true, child: card),
+                ),
+              ],
+            ),
+          );
+        }
         return LayoutBuilder(
           builder: (context, box) {
             final w = box.maxWidth, h = box.maxHeight;
@@ -95,9 +116,10 @@ class SetupFlow extends StatelessWidget {
 }
 
 class _StepSwitcher extends StatelessWidget {
-  const _StepSwitcher({required this.stepKey, required this.child});
+  const _StepSwitcher({required this.stepKey, required this.child, this.fill = false});
   final Object stepKey;
   final Widget child;
+  final bool fill;
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +129,12 @@ class _StepSwitcher extends StatelessWidget {
       reverseDuration: Motion.fade(context, Motion.exit),
       switchInCurve: Motion.curve,
       switchOutCurve: Curves.easeIn,
-      layoutBuilder: (current, previous) => Stack(alignment: Alignment.center, children: [...previous, ?current]),
+      // On a phone the card fills the space; in the wide layout it keeps its own size, centred.
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.center,
+        fit: fill ? StackFit.expand : StackFit.loose,
+        children: [...previous, ?current],
+      ),
       transitionBuilder: (child, animation) {
         final entering = child.key == ValueKey(stepKey);
         Widget out = FadeTransition(opacity: animation, child: child);

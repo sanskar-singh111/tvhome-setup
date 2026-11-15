@@ -1,10 +1,11 @@
 # TV Setup
 
-A Windows and macOS app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
+A Windows, macOS and Android app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
 installs the launcher, makes it Home, applies a theme, and can put everything back with Undo everything.
 
-Phase 1 is in progress. The setup flow works end to end against the Android TV emulator, and the editor has its live
-mini TV; the rest of the editor and packaging are still to come.
+Phase 1 is in progress and Phase 2, the Android phone app, has started. The setup flow works end to end against the
+Android TV emulator from the desktop and from an Android phone emulator, and the editor has its live mini TV; the rest
+of the editor and packaging are still to come.
 
 ## How it talks to the TV
 
@@ -25,8 +26,18 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
   answer is remembered, and the editor can open the backup folder.
 - **A launcher that was already there keeps its theme.** Its theme files are saved before setup (on the TV and on
   this computer, each checked by MD5) and put back by Undo everything, checked again file by file.
-- **The key stays in the OS's secret store.** The ADB key lives in the macOS Keychain or Windows Credential Manager
-  (Android's Keystore comes with the Android app). An older plain key file is moved in, read back, then wiped.
+- **The key stays in the OS's secret store.** The ADB key lives in the macOS Keychain, Windows Credential Manager or,
+  on Android, encrypted with a key that never leaves Android's Keystore. An older plain key file is moved in, read
+  back, then wiped.
+- **Changes that must not stop half way run in one command on the TV.** Switching the stock Home off and setting Home
+  again (or turning it back on if Home lands elsewhere), the Home key helper's accessibility dance, and Undo's Home
+  restore each run as one shell command that ignores hang-up and broken-pipe signals (`uncut` in
+  `lib/core/installer.dart`). Checked on tv-preview: a plain command is killed when the connection drops, an uncut one
+  finishes.
+- **A quiet connection gets a keepalive.** After 10 s with no traffic the link sends one `true`, so a network that
+  forgets idle connections can't strand the next step, and a dead link shows up at once.
+- **A cut-off setup is offered again.** `unfinished-setup.json` in the support folder says which TV and which step;
+  Find TV then offers Connect again (every step is safe to run again) or Forget it.
 
 ## Look
 
@@ -71,14 +82,74 @@ labels come from package info, which only has the ones an app gives as plain tex
 names; Look around without a TV always does. `tool/emulator_art_test.dart` checks pictures and labels against an
 emulator, and `tool/editor_frames_test.dart` times the editor's frames with letters and with pictures.
 
+## The Android app
+
+The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup`, `android/`).
+
+- **Phone layout** (short side under 600 dp; `lib/ui/form_factor.dart`): each setup card fills the screen under a slim
+  step bar (`lib/setup/step_bar.dart`), and buttons sit side by side when they fit, else stacked full width with the
+  main one at the bottom (`lib/ui/row_or_stack.dart`). The editor (`lib/editor/editor_phone.dart`) has the TV's name and
+  a More button on top, then the mini TV, theme picks and Put on TV, and Adjust as a glass sheet that rises to just
+  under the mini TV. Phones stay upright. Tablets get the desktop layout.
+- **Network:** mDNS holds a multicast lock while it looks (and no `reusePort`, which Android's Dart refuses), and the
+  sweep skips the phone's own addresses. INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE and
+  CHANGE_WIFI_MULTICAST_STATE cover Android 8 to 16. ACCESS_LOCAL_NETWORK is declared for Android 17, and asked for at
+  run time only once the app targets API 37 (Android's guidance; it targets 36 now, where INTERNET still covers it).
+- **Going to the background:** setup, Put on TV and Undo everything run under a foreground service (type
+  connectedDevice, a quiet "Setting up your TV" notification) with a partial wake lock, and the screen stays on while
+  the app is in front. The Flutter engine belongs to the app, not the activity, so closing it from Recents doesn't stop
+  the work either. Back in front after Done or in the editor, a link the phone dropped is opened again quietly. No
+  Wi-Fi lock: since Android 9 Wi-Fi stays connected during sleep, and on Android 15 any Wi-Fi lock is a low-latency
+  lock, which on the emulator stalled the open connection to the TV.
+- **Look:** the Night Wave stands still in battery saver, below 20 % battery when not charging, and always on a phone
+  with Android's low-RAM flag, under 3 GB of memory or four cores or fewer (logged as "night wave: still image, ...").
+  The editor's glass paints a pre-blurred copy of the wallpaper (`lib/editor/wallpaper_glass.dart`) instead of
+  blurring live behind the moving sheet.
+- **Nothing is backed up or moved to a new phone** (`allowBackup` off, `data_extraction_rules.xml`): the Keystore key
+  can't move, so a copied secret would be useless.
+- **Export log** goes through Android's Save dialog.
+
+Measured on a Pixel 6a-sized emulator (Android 15, 4 GB, the Mac's GPU through the emulator's GLES translator, so a
+rough guide, not a phone) with a profile build, from the app's own frame log: Night Wave on Find TV 1.5 to 1.8 ms
+raster on average, p95 2.0 ms; dragging the Adjust sheet for 30 s 2.2 ms average, p95 3.1 ms (2 of 976 frames over
+8 ms); switching themes 2.3 ms average, p95 5.9 ms, max 12.6 ms. Opening the editor costs one 60 ms frame and about
+15 ms frames during its 260 ms fade. A real mid-range phone still has to be measured.
+
+### Building and signing
+
+```bash
+flutter build apk --debug                        # signed with the debug key
+tool/build_android_release.sh                    # signed with the phone app's release key
+tool/android_icons.sh                            # the launcher icon, from lib/ui/app_icon.dart
+```
+
+The phone app has its own release key, never the launcher's: `~/.tvsetup-android-signing/tvsetup-android-release.p12`
+(PKCS12, alias `tvsetup-android`, RSA 4096, valid to 2056), its password in the login Keychain (service
+`tvsetup-android-release-keystore`, account `tvsetup`). Losing it means the app can never be updated in place, so back
+up the file and the password together, somewhere apart from this Mac. Add `--dart-define=ADB_TRACE=true` to any build
+to log one line per ADB message (never payloads).
+
+### Testing on the emulators
+
+The phone emulator (`phone-test`, Pixel 6a, Android 15) reaches tv-preview at `10.0.2.2:5561`. Start tv-preview first
+with no adb server running and the phone on port 5556, and drive the phone through the app's own ADB client
+(`work/phone.dart`, not committed) rather than the adb server, which finds tv-preview through the emulator's discovery
+files and leaves an Allow prompt on it. For tv-preview to trust the app, its key (CleanYourTV's) is placed as the old
+plain `adb-key.json`, which the app then moves into the Keystore: that's the migration test too. Use the emulator's
+Ethernet (`svc wifi disable`): its emulated Wi-Fi dropped connections that were quiet for about 20 s, and after the
+Wi-Fi locks it lost packets until a cold boot.
+
 ## Layout
 
 ```
 lib/
-  core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes)
+  core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
+             the unfinished-setup note, and the interfaces the Android app fills in: host_services.dart)
   setup/     the six setup steps and their controller
   editor/    the editor screen and the mini TV
-  ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path
+  ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
+  platform/  the OS around the app: power, frame times, Save dialog, and Android (android.dart)
+android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox
 assets/
   themes/    the two shipped themes (manifest.json, config.json, wallpaper.jpg)
   launcher/  launcher.json; the APK itself comes from tool/fetch_launcher.sh and isn't committed
@@ -102,8 +173,9 @@ dart run tool/emulator_run.dart 127.0.0.1 5561 work/emu-keys [--pem <adb key the
 
 ## Cloud builds
 
-`.github/workflows/ci.yml` runs format, analyzer and tests on Linux for every push to `main`. Run by hand (Actions > CI >
-Run workflow), it also builds an unsigned
+`.github/workflows/ci.yml` runs format, analyzer and tests on Linux for every push to `main`, then builds the Android
+APK on Linux (artifact `TV-Setup-android`, kept 14 days, signed with the runner's throwaway debug key: fine for
+testing, but it can't update a release). Run by hand (Actions > CI > Run workflow), it also builds an unsigned
 macOS app (ad hoc signed, as Flutter's template does) and a Windows app, each kept as a build artifact for 14 days. The
 macOS job also renders every screen and runs the real Keychain test; the Windows job runs the real Credential Manager
 test. The launcher APK is fetched from a release of this repository when the `LAUNCHER_RELEASE_TAG` and

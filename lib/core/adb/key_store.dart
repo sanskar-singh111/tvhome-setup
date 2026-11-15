@@ -2,6 +2,8 @@
 //
 // The key lives in the OS's secret store (Keychain, Credential Manager). Builds before this kept it as a plain file,
 // adb-key.json in the app's support folder: that file is moved into the store, read back to check, and then wiped.
+import '../host_services.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -99,7 +101,11 @@ class KeyStore {
     }
 
     if (legacy != null) return LoadedKey(crypto, KeyHome.legacyFile, problem: problem);
-    return LoadedKey(crypto, KeyHome.memory, problem: problem ?? 'This computer has no secret store this app can use.');
+    return LoadedKey(
+      crypto,
+      KeyHome.memory,
+      problem: problem ?? 'The ${thisDevice.substring(5)} has no secret store this app can use.',
+    );
   }
 
   /// Overwrites the file before deleting it. On an SSD the old blocks may survive, so this is a courtesy; the real

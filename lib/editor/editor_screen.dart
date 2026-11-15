@@ -11,10 +11,12 @@ import '../setup/theme_question.dart';
 import '../setup/undo_dialog.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
+import '../ui/form_factor.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/tokens.dart';
 import 'editor_controller.dart';
+import 'editor_phone.dart';
 import 'mini_tv.dart';
 
 class EditorScreen extends StatelessWidget {
@@ -33,6 +35,9 @@ class EditorScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (FormFactor.of(context).isPhone) {
+      return EditorPhone(e: e, wallpaperOf: wallpaperOf, onExportLog: onExportLog, onSetUpAnother: onSetUpAnother);
+    }
     return ListenableBuilder(
       listenable: Listenable.merge([e, e.setup, e.art]),
       builder: (context, _) => Padding(
@@ -115,13 +120,15 @@ class _Sidebar extends StatelessWidget {
           const _NavItem(icon: AppIcons.clock, label: 'Clock'),
           const _NavItem(icon: AppIcons.image, label: 'Wallpaper'),
           const Spacer(),
-          AppButton.secondary(
-            label: 'Backup folder',
-            icon: AppIcons.folder,
-            onPressed: c.demo ? null : () => revealFolder(c.backupFolder),
-            expand: true,
-          ),
-          const SizedBox(height: Space.s),
+          if (canRevealFolders) ...[
+            AppButton.secondary(
+              label: 'Backup folder',
+              icon: AppIcons.folder,
+              onPressed: c.demo ? null : () => revealFolder(c.backupFolder),
+              expand: true,
+            ),
+            const SizedBox(height: Space.s),
+          ],
           AppButton.secondary(label: 'Export log', icon: AppIcons.download, onPressed: onExportLog, expand: true),
           const SizedBox(height: Space.s),
           AppButton.secondary(
@@ -178,12 +185,13 @@ class _NavItem extends StatelessWidget {
   }
 }
 
-class _Centre extends StatelessWidget {
-  const _Centre({required this.e, required this.wallpaperOf});
-  final EditorController e;
-  final ImageProvider Function(ThemePack) wallpaperOf;
+/// Text straight on the wallpaper gets a soft shadow, so it reads on any picture.
+const editorTextShadow = [Shadow(color: Color(0x99000000), blurRadius: 12)];
 
-  static const _shadow = [Shadow(color: Color(0x99000000), blurRadius: 12)];
+/// Where the edited theme stands against the TV, with a spinner while it's being sent.
+class SendStatus extends StatelessWidget {
+  const SendStatus({super.key, required this.e});
+  final EditorController e;
 
   @override
   Widget build(BuildContext context) {
@@ -196,6 +204,57 @@ class _Centre extends StatelessWidget {
       SendState.idle when c.keepingTheme => 'Your TV keeps its own theme until you replace it.',
       SendState.idle => e.unsent ? 'These changes aren\'t on the TV yet.' : 'This is what your TV shows.',
     };
+    return Row(
+      children: [
+        if (e.send == SendState.sending) ...[
+          const SizedBox(width: 22, child: Center(child: Spinner())),
+          const SizedBox(width: Space.m),
+        ] else if (e.send == SendState.failed) ...[
+          const Mark.problem(),
+          const SizedBox(width: Space.m),
+        ],
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(status, style: Type.body.copyWith(shadows: editorTextShadow)),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class PutOnTvButton extends StatelessWidget {
+  const PutOnTvButton({super.key, required this.e, this.expand = false});
+  final EditorController e;
+  final bool expand;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = e.setup;
+    return AppButton(
+      label: c.keepingTheme ? 'Replace my theme with this' : 'Put on TV',
+      icon: AppIcons.send,
+      expand: expand,
+      onPressed: !c.demo && e.unsent && c.connected && e.send != SendState.sending
+          ? () async {
+              if (await confirmThemeReplace(context, c)) await e.putOnTv();
+            }
+          : null,
+    );
+  }
+}
+
+class _Centre extends StatelessWidget {
+  const _Centre({required this.e, required this.wallpaperOf});
+  final EditorController e;
+  final ImageProvider Function(ThemePack) wallpaperOf;
+
+  static const _shadow = editorTextShadow;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = e.setup;
     return LayoutBuilder(
       builder: (context, box) {
         // The mini TV takes what's left after the title, the picks and the bar, at 16:9.
@@ -238,29 +297,9 @@ class _Centre extends StatelessWidget {
                   const SizedBox(height: Space.xl),
                   Row(
                     children: [
-                      if (e.send == SendState.sending) ...[
-                        const SizedBox(width: 22, child: Center(child: Spinner())),
-                        const SizedBox(width: Space.m),
-                      ] else if (e.send == SendState.failed) ...[
-                        const Mark.problem(),
-                        const SizedBox(width: Space.m),
-                      ],
-                      Expanded(
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(status, style: Type.body.copyWith(shadows: _shadow)),
-                        ),
-                      ),
+                      Expanded(child: SendStatus(e: e)),
                       const SizedBox(width: Space.m),
-                      AppButton(
-                        label: c.keepingTheme ? 'Replace my theme with this' : 'Put on TV',
-                        icon: AppIcons.send,
-                        onPressed: !c.demo && e.unsent && c.connected && e.send != SendState.sending
-                            ? () async {
-                                if (await confirmThemeReplace(context, c)) await e.putOnTv();
-                              }
-                            : null,
-                      ),
+                      PutOnTvButton(e: e),
                     ],
                   ),
                 ],
@@ -299,41 +338,7 @@ class _AdjustPanel extends StatelessWidget {
                 stops: [0, 0.9, 1],
               ).createShader(r),
               child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    for (final a in adjustments)
-                      ControlRow(
-                        label: a.label,
-                        detail: a.detail,
-                        stacked: a.kind == AdjustKind.slider,
-                        control: switch (a.kind) {
-                          AdjustKind.toggle => GlassSwitch(
-                            value: e.valueOf(a) as bool,
-                            label: a.label,
-                            onChanged: (v) => e.set(a, v),
-                          ),
-                          AdjustKind.slider => GlassSlider(
-                            value: e.valueOf(a) as int,
-                            min: a.min,
-                            max: a.max,
-                            step: a.step,
-                            label: a.label,
-                            format: (v) => '$v${a.unit}',
-                            // The panel's inner width, less the value beside the track.
-                            width: Sizes.adjustPanel - 2 * Space.xl - 44 - Space.m,
-                            onChanged: (v) => e.set(a, v),
-                          ),
-                          AdjustKind.stepper => GlassStepper(
-                            value: e.valueOf(a) as int,
-                            min: a.min,
-                            max: a.max,
-                            label: a.label,
-                            onChanged: (v) => e.set(a, v),
-                          ),
-                        },
-                      ),
-                  ],
-                ),
+                child: AdjustList(e: e, width: Sizes.adjustPanel - 2 * Space.xl),
               ),
             ),
           ),
@@ -341,6 +346,52 @@ class _AdjustPanel extends StatelessWidget {
           AppButton.secondary(label: 'Reset to the theme', onPressed: e.hasOverrides ? e.reset : null, expand: true),
         ],
       ),
+    );
+  }
+}
+
+/// Every Adjust control for the edited theme, for a column [width] wide.
+class AdjustList extends StatelessWidget {
+  const AdjustList({super.key, required this.e, required this.width});
+  final EditorController e;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        for (final a in adjustments)
+          ControlRow(
+            label: a.label,
+            detail: a.detail,
+            stacked: a.kind == AdjustKind.slider,
+            control: switch (a.kind) {
+              AdjustKind.toggle => GlassSwitch(
+                value: e.valueOf(a) as bool,
+                label: a.label,
+                onChanged: (v) => e.set(a, v),
+              ),
+              AdjustKind.slider => GlassSlider(
+                value: e.valueOf(a) as int,
+                min: a.min,
+                max: a.max,
+                step: a.step,
+                label: a.label,
+                format: (v) => '$v${a.unit}',
+                // The column's width, less the value beside the track.
+                width: width - 44 - Space.m,
+                onChanged: (v) => e.set(a, v),
+              ),
+              AdjustKind.stepper => GlassStepper(
+                value: e.valueOf(a) as int,
+                min: a.min,
+                max: a.max,
+                label: a.label,
+                onChanged: (v) => e.set(a, v),
+              ),
+            },
+          ),
+      ],
     );
   }
 }

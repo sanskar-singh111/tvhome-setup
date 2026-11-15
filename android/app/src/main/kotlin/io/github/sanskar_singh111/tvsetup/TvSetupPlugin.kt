@@ -1,0 +1,306 @@
+package io.github.sanskar_singh111.tvsetup
+
+import android.Manifest
+import android.app.Activity
+import android.app.ActivityManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.view.WindowManager
+import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.PluginRegistry
+import java.util.concurrent.Executors
+
+/**
+ * The app's own platform code, on two channels:
+ *  - tvsetup/android: the Keystore secrets, the multicast lock, the local network permission, the work guard (the
+ *    foreground service and keeping the screen on), whether this is a low-end phone, and the Save dialog.
+ *  - tvsetup/power: battery saver and the battery level, as the macOS runner reports them, read once and then each
+ *    time they change.
+ *
+ * It belongs to the engine, which outlives the activity, so the activity comes and goes here: anything shown on the
+ * screen (the keep-screen-on flag, a permission question, the Save dialog) waits for one.
+ */
+class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler,
+    PluginRegistry.RequestPermissionsResultListener, PluginRegistry.ActivityResultListener {
+
+    private lateinit var context: Context
+    private lateinit var channel: MethodChannel
+    private lateinit var power: MethodChannel
+    private lateinit var secrets: SecretBox
+    private var activity: ActivityPluginBinding? = null
+    private var multicast: WifiManager.MulticastLock? = null
+    private var working = false
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var powerReceiver: BroadcastReceiver? = null
+    private var lastPower: Map<String, Any?>? = null
+
+    private var permissionResult: MethodChannel.Result? = null
+    private var saveResult: MethodChannel.Result? = null
+    private var saveBytes: ByteArray? = null
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        context = binding.applicationContext
+        secrets = SecretBox(context)
+        channel = MethodChannel(binding.binaryMessenger, "tvsetup/android").also { it.setMethodCallHandler(this) }
+        power = MethodChannel(binding.binaryMessenger, "tvsetup/power").also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "read") result.success(readPower()) else result.notImplemented()
+            }
+        }
+        watchPower()
+    }
+
+    override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        channel.setMethodCallHandler(null)
+        power.setMethodCallHandler(null)
+        powerReceiver?.let { context.unregisterReceiver(it) }
+        powerReceiver = null
+        multicast?.let { if (it.isHeld) it.release() }
+        if (working) SetupWorkService.stop(context)
+        io.shutdown()
+    }
+
+    // ---- activity ----
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        activity = binding
+        binding.addRequestPermissionsResultListener(this)
+        binding.addActivityResultListener(this)
+        keepScreenOn(working)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
+
+    override fun onDetachedFromActivity() {
+        activity?.removeRequestPermissionsResultListener(this)
+        activity?.removeActivityResultListener(this)
+        activity = null
+    }
+
+    private fun keepScreenOn(on: Boolean) {
+        val a: Activity = activity?.activity ?: return
+        a.runOnUiThread {
+            if (on) a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    // ---- calls ----
+
+    override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "secretRead", "secretWrite", "secretDelete" -> secret(call, result)
+            "multicast" -> {
+                if (call.argument<Boolean>("hold") == true) {
+                    val lock = multicast ?: (context.getSystemService(Context.WIFI_SERVICE) as WifiManager)
+                        .createMulticastLock("tvsetup-mdns").apply { setReferenceCounted(false) }
+                    multicast = lock
+                    if (!lock.isHeld) lock.acquire()
+                } else {
+                    multicast?.let { if (it.isHeld) it.release() }
+                }
+                result.success(null)
+            }
+            "localNetwork" -> localNetwork(result)
+            "workBegin" -> {
+                working = true
+                keepScreenOn(true)
+                askForNotifications()
+                try {
+                    SetupWorkService.start(context, call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
+                    result.success(true)
+                } catch (e: Exception) {
+                    // Android 12+ refuses a foreground service started from the background; the screen is still kept on.
+                    result.success(false)
+                }
+            }
+            "workEnd" -> {
+                working = false
+                keepScreenOn(false)
+                SetupWorkService.stop(context)
+                result.success(null)
+            }
+            "deviceClass" -> result.success(deviceClass())
+            "saveDocument" -> saveDocument(call, result)
+            else -> result.notImplemented()
+        }
+    }
+
+    /** The Keystore off the main thread: making the key the first time can take a moment. */
+    private fun secret(call: MethodCall, result: MethodChannel.Result) {
+        val name = call.argument<String>("name")
+        if (name == null) {
+            result.error("bad-call", "no name", null)
+            return
+        }
+        val value = call.argument<String>("value")
+        io.execute {
+            try {
+                val out: Any? = when (call.method) {
+                    "secretRead" -> secrets.read(name)
+                    "secretWrite" -> secrets.write(name, value ?: "").let { null }
+                    else -> secrets.delete(name).let { null }
+                }
+                main.post { result.success(out) }
+            } catch (e: Exception) {
+                main.post { result.error("keystore", "${e.javaClass.simpleName}: ${e.message}", null) }
+            }
+        }
+    }
+
+    // ---- permissions ----
+
+    /**
+     * Android 17 blocks the home network for apps that target it until the person allows Nearby devices
+     * (ACCESS_LOCAL_NETWORK). Below that target the INTERNET permission still covers it, and Android's guidance is not
+     * to ask, so this only asks once the app targets 37 or later.
+     */
+    private fun localNetwork(result: MethodChannel.Result) {
+        val target = context.applicationInfo.targetSdkVersion
+        if (Build.VERSION.SDK_INT < 37 || target < 37 ||
+            context.checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        val a = activity?.activity
+        if (a == null || permissionResult != null) {
+            result.success(false)
+            return
+        }
+        permissionResult = result
+        a.requestPermissions(arrayOf(LOCAL_NETWORK), REQUEST_LOCAL_NETWORK)
+    }
+
+    /** The work notification shows only with this on Android 13+; the work runs either way. Asked once. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = context.getSharedPreferences("tvsetup", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("askedNotifications", false)) return
+        val a = activity?.activity ?: return
+        prefs.edit().putBoolean("askedNotifications", true).apply()
+        a.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean {
+        if (requestCode == REQUEST_NOTIFICATIONS) return true
+        if (requestCode != REQUEST_LOCAL_NETWORK) return false
+        val r = permissionResult ?: return true
+        permissionResult = null
+        r.success(grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)
+        return true
+    }
+
+    // ---- device class and power ----
+
+    /**
+     * A phone that gets the still background: Android's own low-RAM flag, under 3 GB of memory, or four cores or
+     * fewer. The moving Night Wave is cheap (cached layers only move and fade), but these phones have the least room.
+     */
+    private fun deviceClass(): Map<String, Any?> {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val gb = mem.totalMem / (1024.0 * 1024 * 1024)
+        val cores = Runtime.getRuntime().availableProcessors()
+        val reason = when {
+            am.isLowRamDevice -> "Android calls it a low-RAM device"
+            gb < 3.0 -> "%.1f GB of memory".format(gb)
+            cores <= 4 -> "$cores processor cores"
+            else -> null
+        }
+        return mapOf("lowEnd" to (reason != null), "reason" to reason, "memoryGb" to gb, "cores" to cores)
+    }
+
+    private fun readPower(): Map<String, Any?> {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val charging = bm.isCharging
+        // A phone on its charger isn't short of power, whatever the level.
+        return mapOf("lowPower" to pm.isPowerSaveMode, "battery" to if (level in 0..100 && !charging) level else null)
+    }
+
+    private fun watchPower() {
+        val r = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                val now = readPower()
+                if (now == lastPower) return
+                lastPower = now
+                main.post { power.invokeMethod("changed", now) }
+            }
+        }
+        val f = IntentFilter().apply {
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        // System broadcasts only; not exported, so no other app can send it anything.
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(r, f)
+        powerReceiver = r
+    }
+
+    // ---- Save dialog ----
+
+    private fun saveDocument(call: MethodCall, result: MethodChannel.Result) {
+        val a = activity?.activity
+        val bytes = call.argument<ByteArray>("bytes")
+        if (a == null || bytes == null || saveResult != null) {
+            result.error("no-screen", "The Save dialog needs the app on screen.", null)
+            return
+        }
+        saveResult = result
+        saveBytes = bytes
+        val i = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(call.argument<String>("mime") ?: "text/plain")
+            .putExtra(Intent.EXTRA_TITLE, call.argument<String>("name") ?: "tv-setup-log.txt")
+        a.startActivityForResult(i, REQUEST_SAVE)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode != REQUEST_SAVE) return false
+        val r = saveResult ?: return true
+        val bytes = saveBytes
+        saveResult = null
+        saveBytes = null
+        val uri: Uri? = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null || bytes == null) {
+            r.success(false)
+            return true
+        }
+        io.execute {
+            try {
+                context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
+                main.post { r.success(true) }
+            } catch (e: Exception) {
+                main.post { r.error("write", "${e.javaClass.simpleName}: ${e.message}", null) }
+            }
+        }
+        return true
+    }
+
+    private companion object {
+        const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+        const val REQUEST_LOCAL_NETWORK = 4701
+        const val REQUEST_NOTIFICATIONS = 4702
+        const val REQUEST_SAVE = 4703
+    }
+}

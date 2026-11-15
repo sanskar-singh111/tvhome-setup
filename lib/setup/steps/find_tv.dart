@@ -1,9 +1,13 @@
+import '../../core/host_services.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../core/discovery.dart';
+import '../../core/setup_journal.dart';
 import '../../ui/buttons.dart';
 import '../../ui/field.dart';
+import '../../ui/glass.dart';
 import '../../ui/icons.dart';
 import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
@@ -49,7 +53,7 @@ class _FindTvStepState extends State<FindTvStep> {
     if (c.pairingTarget != null) return _pairing(context);
     return StepCard(
       title: 'Find your TV',
-      lead: 'Your TV and this computer need to be on the same Wi-Fi, with debugging turned on in the TV\'s settings.',
+      lead: 'Your TV and $thisDevice need to be on the same Wi-Fi, with debugging turned on in the TV\'s settings.',
       actions: ButtonRow(
         leading: AppButton.secondary(
           label: _help ? 'Hide the steps' : 'How to turn on debugging',
@@ -61,6 +65,11 @@ class _FindTvStepState extends State<FindTvStep> {
         ],
       ),
       children: [
+        if (c.unfinished != null) ...[_unfinished(c.unfinished!), const SizedBox(height: Space.l)],
+        if (c.findError != null) ...[
+          MarkLine(mark: const Mark.problem(), title: c.findError!),
+          const SizedBox(height: Space.s),
+        ],
         _foundList(),
         const SizedBox(height: Space.l),
         Text('Or type the address shown in the TV\'s network settings', style: Type.label),
@@ -145,6 +154,31 @@ class _FindTvStepState extends State<FindTvStep> {
             detail: 'Turn on debugging on the TV, then choose Look again. Typing the address below also works.',
           ),
       ],
+    );
+  }
+
+  /// A setup on this device that was cut off: the TV it was on, where it stopped, and the way back to it.
+  Widget _unfinished(UnfinishedSetup u) {
+    final at = u.stoppedAt;
+    return GlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          MarkLine(
+            mark: const Mark.problem(),
+            title: 'Setup on ${u.name} didn\'t finish',
+            // Where it stopped, never a promise about the TV: an earlier run may have changed it already.
+            detail: at == null
+                ? 'Every step was done, but the app closed before the end. Connect again to check it.'
+                : 'It stopped at "${at.title}". Connect again to finish setup, or to undo everything.',
+          ),
+          const SizedBox(height: Space.m),
+          ButtonRow(
+            leading: AppButton.secondary(label: 'Forget it', onPressed: c.forgetUnfinished),
+            children: [AppButton(label: 'Connect again', icon: AppIcons.wifi, onPressed: c.resumeUnfinished)],
+          ),
+        ],
+      ),
     );
   }
 

@@ -11,6 +11,8 @@ import 'dart:io';
 // ignore: implementation_imports
 import 'package:flutter_adb/src/mdns_service_discovery.dart';
 
+import 'host_services.dart';
+
 enum FoundBy { networkDebugging, wirelessDebugging, remoteService, typed }
 
 class FoundTv {
@@ -29,11 +31,20 @@ class FoundTv {
   String get address => '$host:$port';
 }
 
+/// The OS refused local network access, so nothing on the home network can be reached.
+class LocalNetworkRefused implements Exception {
+  const LocalNetworkRefused();
+}
+
 class Discovery {
-  Discovery({this.sweepTimeout = const Duration(milliseconds: 350)});
+  Discovery({this.sweepTimeout = const Duration(milliseconds: 350), this.network});
   final Duration sweepTimeout;
 
-  /// Everything found, as it's found. Ends after the sweep and the mDNS lookups are done (about 6 s).
+  /// Android's permission and multicast lock; null on the desktop, which needs neither.
+  final NetworkAccess? network;
+
+  /// Everything found, as it's found. Ends after the sweep and the mDNS lookups are done (about 6 s). Ends with
+  /// [LocalNetworkRefused] when the OS doesn't let the app look.
   Stream<FoundTv> scan() {
     final out = StreamController<FoundTv>();
     final seen = <String>{};
@@ -43,11 +54,23 @@ class Discovery {
       if (seen.add(key) && !out.isClosed) out.add(t);
     }
 
-    Future.wait([
-      _sweep(add),
-      _mdns('_adb-tls-connect._tcp.local', FoundBy.wirelessDebugging, add),
-      _mdns('_androidtvremote2._tcp.local', FoundBy.remoteService, add),
-    ]).whenComplete(out.close);
+    () async {
+      final net = network;
+      if (net != null && !await net.ensureAllowed()) {
+        out.addError(const LocalNetworkRefused());
+        return;
+      }
+      await net?.holdMulticast();
+      try {
+        await Future.wait([
+          _sweep(add),
+          _mdns('_adb-tls-connect._tcp.local', FoundBy.wirelessDebugging, add),
+          _mdns('_androidtvremote2._tcp.local', FoundBy.remoteService, add),
+        ]);
+      } finally {
+        await net?.releaseMulticast();
+      }
+    }().catchError((Object _) {}).whenComplete(out.close);
     return out.stream;
   }
 
@@ -76,10 +99,15 @@ class Discovery {
   static String _cleanName(String n) => n.startsWith('adb-') ? 'Android TV' : n.replaceAll(r'\032', ' ');
 
   Future<void> _sweep(void Function(FoundTv) add) async {
+    // Never this device itself: a phone with its own debugging on listens on 5555 too.
+    final own = {
+      for (final i in await NetworkInterface.list(type: InternetAddressType.IPv4))
+        for (final a in i.addresses) a.address,
+    };
     final targets = <String>[];
     for (final prefix in await homeSubnets()) {
       for (var i = 1; i < 255; i++) {
-        targets.add('$prefix.$i');
+        if (!own.contains('$prefix.$i')) targets.add('$prefix.$i');
       }
     }
     // 64 at a time keeps it to about 2 s for a /24 without flooding a small router.

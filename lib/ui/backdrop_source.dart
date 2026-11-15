@@ -15,7 +15,11 @@ class BackdropImage {
 }
 
 class BackdropSource extends InheritedWidget {
-  const BackdropSource({super.key, required this.image, required this.origin, required super.child});
+  const BackdropSource({super.key, required this.image, required this.origin, required super.child, this.wave = true});
+
+  /// The Night Wave's copy, which glass tints navy; false for a wallpaper's, which glass tints as it would over the
+  /// wallpaper itself.
+  final bool wave;
 
   /// Null until the copy is ready; glass draws its plain tint meanwhile (never a live blur).
   final BackdropImage? image;
@@ -26,7 +30,7 @@ class BackdropSource extends InheritedWidget {
   static BackdropSource? maybeOf(BuildContext context) => context.dependOnInheritedWidgetOfExactType<BackdropSource>();
 
   @override
-  bool updateShouldNotify(BackdropSource old) => image != old.image || origin != old.origin;
+  bool updateShouldNotify(BackdropSource old) => image != old.image || origin != old.origin || wave != old.wave;
 }
 
 /// Paints the part of the copy that lies under this box.

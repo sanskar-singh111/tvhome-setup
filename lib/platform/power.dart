@@ -1,5 +1,5 @@
-// Whether the computer is saving power: Low Power Mode (macOS) or battery saver (Windows), or a battery below 20%.
-// The Night Wave stands still while it is.
+// Whether the device is saving power: Low Power Mode (macOS), battery saver (Windows, Android), or a battery below
+// 20%. The Night Wave stands still while it is, and always on a low-end phone (lowEndDevice).
 import 'dart:async';
 import 'dart:ffi';
 
@@ -11,16 +11,19 @@ import 'package:win32/win32.dart';
 /// True while the background should save power. Starts false; [watchPower] keeps it current.
 final powerSaving = ValueNotifier<bool>(false);
 
+/// Why this device always gets a still background (a low-end phone), or null. Set once at start on Android.
+final lowEndDevice = ValueNotifier<String?>(null);
+
 const _channel = MethodChannel('tvsetup/power');
 bool _watching = false;
 Timer? _windowsPoll;
 
-/// Starts following the power state. On macOS the runner tells us when it changes (MainFlutterWindow.swift); Windows
-/// has no such notice for the battery level, so it's read once a minute.
+/// Starts following the power state. On macOS and Android the runner tells us when it changes (MainFlutterWindow.swift,
+/// TvSetupPlugin.kt); Windows has no such notice for the battery level, so it's read once a minute.
 void watchPower() {
   if (_watching) return;
   _watching = true;
-  if (defaultTargetPlatform == TargetPlatform.macOS) {
+  if (defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.android) {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'changed') _apply(call.arguments);
     });

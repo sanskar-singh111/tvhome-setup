@@ -585,6 +585,7 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
   bool _covered = false;
   bool _still = false;
   bool _frozen = false;
+  String? _stillFor;
   BackdropImage? _blurred;
   Size? _blurredFor;
   Timer? _debounce;
@@ -615,6 +616,7 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
     _focused = s == null || s == AppLifecycleState.resumed;
     watchPower();
     powerSaving.addListener(_sync);
+    lowEndDevice.addListener(_sync);
   }
 
   @override
@@ -634,7 +636,17 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
   }
 
   void _sync() {
-    final run = _focused && !_still && !_covered && !powerSaving.value && !_frozen;
+    final run = _focused && !_still && !_covered && !powerSaving.value && lowEndDevice.value == null && !_frozen;
+    // Why it stands still for power, once per change, for the exported log.
+    final why = lowEndDevice.value != null
+        ? 'a low-end device (${lowEndDevice.value})'
+        : powerSaving.value
+        ? 'saving power'
+        : null;
+    if (why != _stillFor) {
+      _stillFor = why;
+      widget.onFrozen?.call(why == null ? 'night wave: moving again' : 'night wave: still image, $why');
+    }
     if (run && !_ticker.isActive) {
       _from = _t.value;
       _lastUpdate = null;
@@ -771,6 +783,7 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
     WidgetsBinding.instance.removeObserver(this);
     SchedulerBinding.instance.removeTimingsCallback(_timings);
     powerSaving.removeListener(_sync);
+    lowEndDevice.removeListener(_sync);
     _debounce?.cancel();
     _layersDebounce?.cancel();
     _blurred?.image.dispose();

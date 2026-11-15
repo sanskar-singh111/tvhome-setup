@@ -385,6 +385,20 @@ void main() {
       expect(setHome, lessThan(disable));
     });
 
+    test(
+      'switching the stock Home off, and back on if Home lands elsewhere, is one command that a cut can\'t stop',
+      () async {
+        final tv = FakeTv({homeQuery: 'com.gathin.tvhome/.MainActivity'});
+        await make(tv).takeHome();
+        final off = tv.commands.where((c) => c.contains('pm disable-user')).toList();
+        expect(off, hasLength(1));
+        expect(off.single, startsWith("trap '' HUP PIPE; "));
+        // The way back is in the same command, and nothing is printed before the end (a closed pipe can't stop it).
+        expect(off.single, contains('pm enable --user 0 com.google.android.tvlauncher'));
+        expect(off.single, contains('>/dev/null 2>&1; h='));
+      },
+    );
+
     test('Home is given back when it lands somewhere else', () async {
       var calls = 0;
       final tv = _HomeTv(

@@ -8,3 +8,7 @@ This is a modified copy of flutter_adb 1.0.0 by Pepe Tiebosch (byme.dev), BSD-3-
 - adb_connection.dart: stream ids never repeat; incoming data is parsed without copying the buffer.
 - adb_connection.dart: `onAwaitingApproval` fires when the public key is sent, i.e. when the device starts showing
   "Allow USB debugging?", so an app can tell the user to press Allow at that moment (tvhome-setup).
+- src/mdns_service_discovery.dart: no `reusePort` on Android, where Dart refuses it and the mDNS socket never opened
+  (tvhome-setup's Android app).
+- adb_connection.dart: the socket connect waits 5 s, not 1 s (a phone on Wi-Fi was often refused on the first try);
+  `--dart-define=ADB_TRACE=true` prints one line per ADB message in and out (never payloads), off by default.

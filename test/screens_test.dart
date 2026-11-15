@@ -17,6 +17,7 @@ import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
+import 'package:tvsetup/core/setup_journal.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
@@ -28,6 +29,7 @@ import 'package:tvsetup/ui/a11y.dart';
 import 'package:tvsetup/ui/backdrop.dart';
 import 'package:tvsetup/ui/buttons.dart';
 import 'package:tvsetup/ui/controls.dart';
+import 'package:tvsetup/ui/form_factor.dart';
 import 'package:tvsetup/ui/glass.dart';
 import 'package:tvsetup/editor/mini_apps.dart';
 import 'package:tvsetup/ui/icons.dart';
@@ -124,11 +126,12 @@ void main() {
     A11yPrefs a11y = const A11yPrefs(),
     Size size = const Size(1440, 900),
     bool compare = true,
+    FormFactor? formFactor,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(TvSetupApp(env: env, controller: c, a11y: a11y));
+    await tester.pumpWidget(TvSetupApp(env: env, controller: c, a11y: a11y, formFactor: formFactor));
     await tester.runAsync(() async {
       final context = tester.element(find.byType(TvSetupApp));
       for (final t in env.themes) {
@@ -465,6 +468,92 @@ void main() {
       a11y: const A11yPrefs(reduceTransparency: true, reduceMotion: true),
     );
   });
+
+  // ---- Phone (the Android app on a phone): setup cards fill the screen under the step bar; the editor has the mini
+  // TV on top and Adjust as a sheet. 412 x 915 is a Pixel 6a in dp; 360 x 640 is the smallest phone it should fit.
+  const phone = Size(412, 915);
+  Future<void> shootPhone(WidgetTester t, SetupController c, String name, {Size size = phone, bool compare = true}) =>
+      shoot(t, c, name, size: size, formFactor: FormFactor.phone, compare: compare);
+
+  testWidgets('p1 find tv', (t) async => shootPhone(t, controllerAt(SetupStep.findTv), 'p1-find-tv'));
+  testWidgets('p1b find tv after a cut-off setup', (t) async {
+    final c = controllerAt(SetupStep.findTv)
+      ..unfinished = UnfinishedSetup(
+        tvId: 'x',
+        name: 'Living Room TV',
+        host: '192.168.1.42',
+        port: 5555,
+        startedAt: DateTime(2026, 11, 15),
+        steps: const [
+          (id: 'backup', title: 'Save how the TV is set up now'),
+          (id: 'home', title: 'Make it the Home screen'),
+        ],
+        done: const {'backup', 'install'},
+      );
+    await shootPhone(t, c, 'p1b-find-tv-unfinished');
+  });
+  testWidgets('p2 allow', (t) async => shootPhone(t, controllerAt(SetupStep.allow), 'p2-allow-on-tv'));
+  testWidgets('p3 model', (t) async => shootPhone(t, controllerAt(SetupStep.modelCheck), 'p3-model-check'));
+  testWidgets('p4 review', (t) async => shootPhone(t, controllerAt(SetupStep.review, theme: 1), 'p4-review-changes'));
+  testWidgets('p5 installing', (t) async {
+    final c = controllerAt(SetupStep.installing);
+    for (final (i, ch) in c.plan.indexed) {
+      c.progress[ch.id] = i < 3 ? TaskStatus.done : (i == 3 ? TaskStatus.running : TaskStatus.waiting);
+    }
+    await shootPhone(t, c, 'p5-installing');
+  });
+  testWidgets('p5b failed', (t) async {
+    final c = controllerAt(SetupStep.installing);
+    for (final (i, ch) in c.plan.indexed) {
+      c.progress[ch.id] = i < 3 ? TaskStatus.done : (i == 3 ? TaskStatus.failed : TaskStatus.waiting);
+    }
+    c.failure = 'Something is playing on the TV. Stop it first.';
+    await shootPhone(t, c, 'p5b-installing-stopped');
+  });
+  testWidgets('p6 done', (t) async => shootPhone(t, controllerAt(SetupStep.done), 'p6-done'));
+  testWidgets('p7 undo dialog', (t) async {
+    final c = controllerAt(SetupStep.done);
+    await shootPhone(t, c, 'p6-done');
+    showUndoDialog(t.element(find.text('Your TV is ready')), c);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p7-undo-everything.png'));
+  });
+  testWidgets('p10 editor', (t) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    await shootPhone(t, c, 'p10-editor');
+  });
+  testWidgets('p10b editor with Adjust open', (t) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    await shootPhone(t, c, 'p10-editor');
+    await t.tap(find.text('Adjust'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 60));
+    }
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p10b-editor-adjust-open.png'));
+  });
+  for (final size in const [phone, Size(360, 640)]) {
+    for (final e in setupScreens.entries) {
+      testWidgets('phone: ${e.key} at $size keeps its buttons on screen', (t) async {
+        await shootPhone(t, e.value(), 'phone ${e.key}', size: size, compare: false);
+        expect(t.takeException(), isNull);
+        final view = Offset.zero & size;
+        for (final el in find.byWidgetPredicate((w) => w is AppButton).evaluate()) {
+          if (Scrollable.maybeOf(el) != null) continue;
+          final r = t.getRect(find.byElementPredicate((x) => x == el));
+          expect(
+            view.contains(r.topLeft) && view.contains(r.bottomRight - const Offset(1, 1)),
+            isTrue,
+            reason: '${(el.widget as AppButton).label} at $r is off the ${size.width}x${size.height} screen',
+          );
+        }
+      });
+    }
+  }
 }
 
 /// Screenshots never talk to a TV.

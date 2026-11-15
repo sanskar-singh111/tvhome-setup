@@ -1,6 +1,7 @@
-# Analyzer and tests on Linux for every push to main; unsigned macOS and Windows builds only when run by hand
-# (Actions > CI > Run workflow). The repository is private, so minutes count: the builds only start after the Linux
-# checks pass, a newer run cancels the one before it, and the Flutter SDK and pub packages are cached.
+# Analyzer and tests on Linux, and the Android app (also built on Linux, the cheapest runner), for every push to main;
+# unsigned macOS and Windows builds only when run by hand (Actions > CI > Run workflow). The repository is private, so
+# minutes count: the builds only start after the Linux checks pass, a newer run cancels the one before it, and the
+# Flutter SDK, pub packages and Gradle's downloads are cached.
 name: CI
 
 on:
@@ -39,6 +40,53 @@ jobs:
       - run: flutter analyze
       # Screenshots are rendered on macOS (below): font rendering differs between systems, so Linux skips them.
       - run: flutter test --exclude-tags golden
+
+  # The Android phone app as an APK. It's signed with the runner's throwaway debug key, so it installs on a phone for
+  # testing but can't update a release; real releases are signed on the Mac with tool/build_android_release.sh.
+  android:
+    name: Android app
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+          pub-cache: true
+      # The runner image has the Android SDK and JDK 17; Gradle needs 17 (newer JDKs break the Android build).
+      - name: JDK 17
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - run: flutter pub get --enforce-lockfile
+      - name: Launcher APK
+        if: ${{ vars.LAUNCHER_RELEASE_TAG != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ vars.LAUNCHER_RELEASE_TAG }}
+          SHA256: ${{ vars.LAUNCHER_APK_SHA256 }}
+        run: |
+          gh release download "$TAG" --repo "$REPO" --pattern launcher.apk --dir assets/launcher --clobber
+          echo "$SHA256  assets/launcher/launcher.apk" | sha256sum -c -
+      - run: flutter build apk --release
+      - name: Name
+        run: mv build/app/outputs/flutter-apk/app-release.apk TV-Setup-android.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TV-Setup-android
+          path: TV-Setup-android.apk
+          retention-days: 14
 
   macos:
     name: macOS app
