@@ -5,6 +5,7 @@
 // curve). The sheet's glass paints the wallpaper's pre-blurred copy when one is provided (Android), so moving it never
 // blurs live.
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -22,6 +23,7 @@ import '../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'editor_screen.dart';
 import 'mini_tv.dart';
+import '../platform/android.dart';
 import '../ui/profile_knobs.dart';
 
 class EditorPhone extends StatefulWidget {
@@ -63,6 +65,8 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
   @override
   void initState() {
     super.initState();
+    // The editor at 60 Hz on a phone: half the frames of a 120 Hz screen while it moves. Back to the default on leaving.
+    if (Platform.isAndroid) androidPreferRefreshRate(60);
     if (profiling) {
       Future<void>.delayed(const Duration(seconds: 4), () {
         void every(Duration d, void Function(int) f) {
@@ -105,6 +109,7 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
 
   @override
   void dispose() {
+    if (Platform.isAndroid) androidPreferRefreshRate(0);
     _sheet.dispose();
     _scroll.dispose();
     super.dispose();

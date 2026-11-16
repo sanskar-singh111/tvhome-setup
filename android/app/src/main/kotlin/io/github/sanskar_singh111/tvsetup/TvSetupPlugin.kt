@@ -142,6 +142,17 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
                 keepScreenOn(call.argument<Boolean>("on") == true)
                 result.success(null)
             }
+            // The editor asks for 60 Hz (a 120 Hz screen otherwise draws it twice as often); 0 is the default again.
+            "preferredRefreshRate" -> {
+                val hz = (call.argument<Number>("hz") ?: 0).toFloat()
+                val a: Activity? = activity?.activity
+                a?.runOnUiThread {
+                    val lp = a.window.attributes
+                    lp.preferredRefreshRate = hz
+                    a.window.attributes = lp
+                }
+                result.success(null)
+            }
             "deviceClass" -> result.success(deviceClass())
             "saveDocument" -> saveDocument(call, result)
             else -> result.notImplemented()

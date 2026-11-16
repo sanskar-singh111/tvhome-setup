@@ -137,7 +137,7 @@ time (more as the phone warms up), so everything is measured against that floor.
   (a stencil pass each). The bar now has no shadow on phones (it sits on the wave's near-black top), and glass paints
   its blurred copy as one rounded rectangle through an image shader, with no clip. After: 6.0 to 6.8 ms on average,
   so the moving Night Wave stays (the still background with a glow pulse was the fallback above about 8 ms).
-- **Editor:** it draws no frames at rest. Redrawn on purpose, a frame costs about 16 to 19 ms there, spread across
+- **Editor:** it asks Android for 60 Hz while open (the window's preferred refresh rate; the default again on leaving, so 120 Hz elsewhere). It draws no frames at rest. Redrawn on purpose, a frame costs about 16 to 19 ms there, spread across
   everything (the mini TV about 5.5 ms, the rest of the page about 4.5 ms, the wallpaper and the floor the remainder).
   While something moves it measured 8.2 ms on average with the sheet moving (p95 12.4) and 10.6 ms switching themes
   (p95 18.7). The editor's titles have a sharp 1 px shadow on phones instead of a blurred one, and the dock's tiles
