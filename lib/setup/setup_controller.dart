@@ -268,6 +268,7 @@ class SetupController extends ChangeNotifier {
 
   Future<void> _connect(FoundTv t) async {
     _epoch++;
+    reconnectError = null;
     await _scan?.cancel();
     scanning = false;
     if (env.network != null && !await env.network!.ensureAllowed()) {
@@ -296,28 +297,51 @@ class SetupController extends ChangeNotifier {
     if (!identical(link, _link)) return; // an older link closing
     linkState = s;
     log.add('link: ${s.name}');
-    if (s == LinkState.lost && step != SetupStep.done && !editing) failure = 'The connection to the TV was lost.';
+    if (s == LinkState.lost) {
+      if (_quietSteps.contains(step) && !editing) {
+        // Nothing on the TV changes before Make these changes: connect again quietly, here.
+        unawaited(reconnectIfLost());
+      } else if (step != SetupStep.done && !editing) {
+        failure = 'The connection to the TV was lost.';
+      }
+    }
     _changed();
   });
 
+  /// Where a lost connection is simply opened again: nothing on the TV has changed yet (Model check, Review changes),
+  /// or everything has finished (Done).
+  static const _quietSteps = {SetupStep.modelCheck, SetupStep.review, SetupStep.done};
+
   bool _reconnecting = false;
 
-  /// After Done and in the editor, opens the link again when it went away: a phone pauses an app in the background,
-  /// and its connection to the TV ends. The key is trusted by then, so the TV asks nothing. Called when the app comes
-  /// back to the front, and before Put on TV and Undo everything.
+  /// True while the link is being opened again on Model check, Review changes, Done or in the editor.
+  bool get reconnecting => _reconnecting;
+
+  /// Set when connecting again failed on Model check or Review changes: the step stays, with Try again.
+  String? reconnectError;
+
+  /// Opens the link again when it went away, quietly: a phone pauses an app in the background and its connection to
+  /// the TV ends, or the network drops it. The key is trusted by then, so the TV asks nothing. On Model check and
+  /// Review changes nothing on the TV has changed yet; after Done and in the editor everything has finished. Called
+  /// when the link is lost there, when the app comes back to the front, from Try again, and before Put on TV and Undo
+  /// everything. Never while counting (which reconnects on its own) or while changes are being made.
   Future<void> reconnectIfLost() async {
     final t = target;
     if (t == null || demo || profile == null || connected || _reconnecting) return;
-    if (step != SetupStep.done && !editing) return;
+    if (!_quietSteps.contains(step) && !editing) return;
+    if (preparingReview || _installing) return;
+    final epoch = _epoch;
     _reconnecting = true;
+    reconnectError = null;
+    _changed();
     try {
-      await _link?.close();
-      final link = env.openLink(t.host, t.port, await crypto);
-      _link = link;
-      _watch(link);
-      if (await link.open()) {
-        log.add('link: reconnected');
+      final ok = await _reopen(epoch);
+      if (epoch != _epoch) return; // went Back meanwhile
+      if (ok) {
         if (_installer != null) _installer = _makeInstaller();
+      } else if (!editing && step != SetupStep.done) {
+        reconnectError = 'The connection to the TV dropped. Check the TV is on and on the same Wi-Fi, then try again.';
+        log.add('link: could not reconnect on ${step.label}');
       }
     } finally {
       _reconnecting = false;
@@ -351,6 +375,7 @@ class SetupController extends ChangeNotifier {
 
   Future<void> backToFind() async {
     _epoch++;
+    reconnectError = null;
     await _link?.close();
     _link = null;
     _art = null;

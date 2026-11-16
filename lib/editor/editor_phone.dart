@@ -4,6 +4,7 @@
 // translation only, settles with the one curve, and a release after a fling may overshoot a touch (the drag-release
 // curve). The sheet's glass paints the wallpaper's pre-blurred copy when one is provided (Android), so moving it never
 // blurs live.
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
@@ -21,6 +22,7 @@ import '../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'editor_screen.dart';
 import 'mini_tv.dart';
+import '../ui/profile_knobs.dart';
 
 class EditorPhone extends StatefulWidget {
   const EditorPhone({
@@ -57,6 +59,49 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
   static const _tail = 40.0;
 
   EditorController get e => widget.e;
+
+  @override
+  void initState() {
+    super.initState();
+    if (profiling) {
+      Future<void>.delayed(const Duration(seconds: 4), () {
+        void every(Duration d, void Function(int) f) {
+          var i = 0;
+          final t = Timer.periodic(d, (_) => f(i++));
+          Knobs.cleanups.add(t.cancel);
+        }
+
+        ProfileRun.start('editor', [
+          ('full', () {}),
+          ('sheet moving', () => every(const Duration(milliseconds: 700), (i) => _settle(open: i.isEven))),
+          (
+            'switching themes',
+            () {
+              _settle(open: false);
+              every(const Duration(milliseconds: 700), (i) => e.chooseTheme(e.setup.env.themes[i % 2]));
+            },
+          ),
+          ('no mini TV', () => Knobs.noMiniTv = true),
+          ('mini TV: no dock', () => Knobs.miniNoDock = true),
+          ('mini TV: no glow', () => Knobs.miniNoGlow = true),
+          ('mini TV: no focus slab', () => Knobs.miniNoSlab = true),
+          ('mini TV: no clock or name', () => Knobs.miniNoText = true),
+          ('mini TV: no frame shadow or clip', () => Knobs.miniNoFrame = true),
+          ('no theme picks', () => Knobs.noPicks = true),
+          ('no Adjust sheet', () => Knobs.noSheet = true),
+          ('wallpaper only', () => Knobs.hideUi = true),
+          (
+            'empty',
+            () {
+              Knobs.hideUi = true;
+              Knobs.noWallpaper = true;
+            },
+          ),
+          ('full again', () {}),
+        ]);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -139,6 +184,7 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
 
   @override
   Widget build(BuildContext context) {
+    if (profiling && Knobs.hideUi) return const SizedBox.expand();
     return ListenableBuilder(
       listenable: Listenable.merge([e, e.setup, e.art]),
       builder: (context, _) => LayoutBuilder(
@@ -162,27 +208,28 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                   child: _Content(e: e, wallpaperOf: widget.wallpaperOf, onMore: _more),
                 ),
               ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: -_tail,
-                height: open + _tail,
-                child: AnimatedBuilder(
-                  animation: _sheet,
-                  builder: (context, child) =>
-                      Transform.translate(offset: Offset(0, (1 - _sheet.value) * (open - peek)), child: child),
-                  child: _Sheet(
-                    e: e,
-                    width: w,
-                    controls: _controls,
-                    peek: _peek,
-                    tail: _tail,
-                    onToggle: () => _settle(open: _sheet.value < 0.5),
-                    onDrag: (dy) => _sheet.value = (_sheet.value - dy / (open - peek)).clamp(0.0, 1.0),
-                    onRelease: (v) => _settle(open: v.abs() > 700 ? v < 0 : _sheet.value > 0.5, velocity: v),
+              if (!(profiling && Knobs.noSheet))
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: -_tail,
+                  height: open + _tail,
+                  child: AnimatedBuilder(
+                    animation: _sheet,
+                    builder: (context, child) =>
+                        Transform.translate(offset: Offset(0, (1 - _sheet.value) * (open - peek)), child: child),
+                    child: _Sheet(
+                      e: e,
+                      width: w,
+                      controls: _controls,
+                      peek: _peek,
+                      tail: _tail,
+                      onToggle: () => _settle(open: _sheet.value < 0.5),
+                      onDrag: (dy) => _sheet.value = (_sheet.value - dy / (open - peek)).clamp(0.0, 1.0),
+                      onRelease: (v) => _settle(open: v.abs() > 700 ? v < 0 : _sheet.value > 0.5, velocity: v),
+                    ),
                   ),
                 ),
-              ),
             ],
           );
         },
@@ -241,19 +288,25 @@ class _Content extends StatelessWidget {
           ),
         ),
         const SizedBox(height: Space.m),
-        MiniTv(
-          config: e.config,
-          wallpaper: wallpaperOf(c.selectedTheme),
-          apps: e.apps,
-          art: e.art.images,
-          now: c.env.fixedTime,
-          preload: [
-            for (final t in c.env.themes)
-              if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
-          ],
-        ),
+        if (profiling && Knobs.noMiniTv)
+          const AspectRatio(aspectRatio: 16 / 9)
+        else
+          MiniTv(
+            config: e.config,
+            wallpaper: wallpaperOf(c.selectedTheme),
+            apps: e.apps,
+            art: e.art.images,
+            now: c.env.fixedTime,
+            preload: [
+              for (final t in c.env.themes)
+                if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
+            ],
+          ),
         const SizedBox(height: Space.xl),
-        ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: e.chooseTheme, wallpaperOf: wallpaperOf),
+        if (profiling && Knobs.noPicks)
+          const SizedBox(height: 120)
+        else
+          ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: e.chooseTheme, wallpaperOf: wallpaperOf),
         const SizedBox(height: Space.xl),
         SendStatus(e: e),
         // Without a TV there is nothing to put it on: only the note shows.

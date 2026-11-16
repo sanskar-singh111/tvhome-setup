@@ -23,6 +23,7 @@ import '../core/app_art.dart';
 import 'home_layout.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
+import '../ui/profile_knobs.dart';
 
 class MiniTv extends StatefulWidget {
   const MiniTv({
@@ -288,11 +289,14 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
             fit: StackFit.expand,
             children: [
               layer(_WallpaperPainter(_bakery, _wallpaper, widget.wallpaper, look.wallpaper, look.background, dpr)),
-              if (look.ambientGlow) layer(_GlowPainter(_bakery, look, glowColor, dpr)),
-              layer(_HeaderPainter(look, _now, _use24h, scale)),
-              layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
-              layer(_DockPainter(look, layout, widget.apps, widget.art, _focus, _from, _zoomIn, scale)),
-              if (widget.apps.isNotEmpty)
+              if (look.ambientGlow && !(profiling && Knobs.miniNoGlow))
+                layer(_GlowPainter(_bakery, look, glowColor, dpr)),
+              if (!(profiling && Knobs.miniNoText)) layer(_HeaderPainter(look, _now, _use24h, scale)),
+              if (!(profiling && Knobs.miniNoText))
+                layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
+              if (!(profiling && Knobs.miniNoDock))
+                layer(_DockPainter(look, layout, widget.apps, widget.art, _focus, _from, _zoomIn, scale)),
+              if (widget.apps.isNotEmpty && !(profiling && Knobs.miniNoSlab))
                 layer(_GlassPainter(_bakery, look, layout, _glide, glowColor, look.appGlow, scale, dpr)),
             ],
           ),
@@ -306,7 +310,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
         child: AspectRatio(aspectRatio: 16 / 9, child: screen),
       ),
     );
-    if (!widget.frame) return labelled;
+    if (!widget.frame || (profiling && Knobs.miniNoFrame)) return labelled;
     return DecoratedBox(
       // The frame: near black, like the TV's bezel, with the same 1 px edge as glass.
       decoration: BoxDecoration(
@@ -912,20 +916,37 @@ class _DockPainter extends CustomPainter {
     canvas.translate(-card.width / 2, -card.height / 2);
     final r = Offset.zero & card.size;
     final rr = RRect.fromRectAndRadius(r, Radius.circular(layout.cardRadius));
-    canvas.clipRRect(rr);
+    // No rounded clip: on a phone's OpenGL ES each one is a stencil pass, a dozen per frame in the dock. The card's
+    // shape is its fill, a banner is drawn through an image shader in that shape, and a plain rectangle clip (cheap,
+    // a scissor) keeps a long name inside.
+    canvas.clipRect(r);
     final img = art[app.package];
     final banner = app.banner;
     if (img != null && AppArt.isBanner(img.width, img.height)) {
       // The app's banner, centre-cropped over the card (ImageView CENTER_CROP); the card's fill shows only where the
       // banner is see-through.
-      canvas.drawRect(r, Paint()..color = const Color(0xFF1C1C1E));
+      canvas.drawRRect(rr, Paint()..color = const Color(0xFF1C1C1E));
       final src = _WallpaperPainter.centerCrop(img.width.toDouble(), img.height.toDouble(), r.width / r.height);
-      canvas.drawImageRect(img, src, r, Paint()..filterQuality = FilterQuality.medium);
+      final k = r.width / src.width;
+      final m = Matrix4.identity()
+        ..scaleByDouble(k, k, 1, 1)
+        ..translateByDouble(-src.left, -src.top, 0, 1);
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..shader = ui.ImageShader(
+            img,
+            TileMode.clamp,
+            TileMode.clamp,
+            m.storage,
+            filterQuality: FilterQuality.medium,
+          ),
+      );
     } else if (banner != null) {
-      canvas.drawRect(r, Paint()..color = banner);
+      canvas.drawRRect(rr, Paint()..color = banner);
       _bannerMark(canvas, r, app);
     } else {
-      canvas.drawRect(r, Paint()..color = const Color(0xFF1C1C1E));
+      canvas.drawRRect(rr, Paint()..color = const Color(0xFF1C1C1E));
       // The icon: 48 dp, centred, then lifted by its 14 dp bottom margin (FrameLayout centres first and subtracts
       // the margin after); the label 8 dp from the bottom, in Outfit's default instance (the launcher sets no weight
       // on it, so the variable font's default, 100, is drawn).

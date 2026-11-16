@@ -53,6 +53,12 @@ class ScriptedTv {
   int opens = 0;
   final listings = <String>[];
 
+  /// The next this many connection attempts fail (the TV is off or away).
+  int unreachable = 0;
+
+  /// The connection each attempt made, newest last.
+  final links = <DropLink>[];
+
   void addFiles(String dir, Iterable<String> names) =>
       (folders[dir] ??= {}).addAll({for (final n in names) n: Uint8List.fromList(utf8.encode('picture $n'))});
 
@@ -91,9 +97,18 @@ class DropLink extends TvLink {
   @override
   Future<bool> open() async {
     tv.opens++;
+    tv.links.add(this);
+    if (tv.unreachable > 0) {
+      tv.unreachable--;
+      _set(LinkState.unreachable);
+      return false;
+    }
     _set(LinkState.connected);
     return true;
   }
+
+  /// The network drops the connection (the keepalive finds it gone).
+  void drop() => _set(LinkState.lost);
 
   @override
   Future<void> close() async {
@@ -297,5 +312,77 @@ void main() {
     expect(c.failure, isNotNull);
     expect(c.progress['backup'], TaskStatus.failed);
     expect(c.log.lines.where((l) => l.contains('backup: saved')), isEmpty);
+  });
+
+  group('quiet reconnect before any change', () {
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await pumpEventQueue();
+      }
+    }
+
+    test('on Model check a lost connection is opened again, and the step stays', () async {
+      final (c, tv) = await atModelCheck(gathinTv(315));
+      tv.links.last.drop();
+      await settle();
+      expect(c.step, SetupStep.modelCheck);
+      expect(c.connected, isTrue);
+      expect(tv.opens, 2);
+      expect(c.failure, isNull);
+      expect(c.reconnectError, isNull);
+      await c.goReview();
+      expect(c.step, SetupStep.review);
+      expect(c.existingPictures!.count, 315);
+    });
+
+    test('on Review changes it is opened again too, keeping the plan', () async {
+      final (c, tv) = await atModelCheck(gathinTv(315));
+      await c.goReview();
+      final plan = c.plan.map((p) => p.id).toList();
+      tv.links.last.drop();
+      await settle();
+      expect(c.step, SetupStep.review);
+      expect(c.connected, isTrue);
+      expect(c.plan.map((p) => p.id), plan);
+      expect(c.log.lines.where((l) => l.endsWith('link: reconnected')), hasLength(1));
+    });
+
+    test('when it can\'t reconnect, the step stays with Try again, and Try again connects', () async {
+      final (c, tv) = await atModelCheck(gathinTv(315));
+      await c.goReview();
+      tv.unreachable = 1;
+      tv.links.last.drop();
+      await settle();
+      expect(c.step, SetupStep.review);
+      expect(c.connected, isFalse);
+      expect(c.reconnectError, contains('dropped'));
+      await c.reconnectIfLost(); // Try again
+      expect(c.connected, isTrue);
+      expect(c.reconnectError, isNull);
+      expect(c.step, SetupStep.review);
+    });
+
+    test('Continue after a failed reconnect counts on a new connection, never with none', () async {
+      final (c, tv) = await atModelCheck(gathinTv(315));
+      tv.unreachable = 1;
+      tv.links.last.drop();
+      await settle();
+      expect(c.reconnectError, isNotNull);
+      await c.goReview(); // not connected: the count reconnects first
+      expect(c.step, SetupStep.review);
+      expect(c.existingPictures!.count, 315);
+    });
+
+    test('a drop while setup makes changes is not quietly reconnected: setup says so', () async {
+      final tv = ScriptedTv(home: 'com.google.android.tvlauncher/.MainActivity', launcherInstalled: true)
+        ..addFiles(LauncherInfo.current.themeDir, ['watchlist/w.jpg']);
+      final (c, _) = await atModelCheck(tv);
+      await c.goReview();
+      c.step = SetupStep.installing;
+      tv.links.last.drop();
+      await settle();
+      expect(c.failure, contains('lost'));
+      expect(tv.opens, 1);
+    });
   });
 }

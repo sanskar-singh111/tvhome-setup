@@ -101,7 +101,7 @@ class TvLink implements TvShell {
 
   AdbConnection get _open {
     final c = _c;
-    if (c == null || !isOpen) throw StateError('Not connected to the TV');
+    if (c == null || !isOpen) throw const LinkDropped('not connected to the TV');
     _lastUse = DateTime.now();
     return c;
   }

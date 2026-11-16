@@ -1,6 +1,8 @@
 // The editor: a glass sidebar (210 px) on the left, the centre with theme picks and the mini TV, and the glass Adjust
 // panel (300 px) on the right, all over the theme's wallpaper. The centre has no glass of its own, so the picture
 // stays the star; its cards are the darker kind that never stacks glass on glass.
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
 
 import '../core/theme_pack.dart';
@@ -18,6 +20,7 @@ import '../ui/tokens.dart';
 import 'editor_controller.dart';
 import 'editor_phone.dart';
 import 'mini_tv.dart';
+import '../ui/profile_knobs.dart';
 
 class EditorScreen extends StatelessWidget {
   const EditorScreen({
@@ -186,7 +189,15 @@ class _NavItem extends StatelessWidget {
 }
 
 /// Text straight on the wallpaper gets a soft shadow, so it reads on any picture.
-const editorTextShadow = [Shadow(color: Color(0x99000000), blurRadius: 12)];
+/// The editor's text over the wallpaper: a soft shadow on the desktop; on a phone a sharp one a pixel down, because a
+/// blurred text shadow is a blur pass on every frame (measured at about 2 ms on a Mali phone).
+List<Shadow> get editorTextShadow => profiling && Knobs.noShadows
+    ? const []
+    : Platform.isAndroid || Platform.isIOS
+    ? _sharpShadow
+    : _softShadow;
+const _softShadow = [Shadow(color: Color(0x99000000), blurRadius: 12)];
+const _sharpShadow = [Shadow(color: Color(0x99000000), offset: Offset(0, 1))];
 
 /// Where the edited theme stands against the TV, with a spinner while it's being sent.
 class SendStatus extends StatelessWidget {
@@ -250,7 +261,7 @@ class _Centre extends StatelessWidget {
   final EditorController e;
   final ImageProvider Function(ThemePack) wallpaperOf;
 
-  static const _shadow = editorTextShadow;
+  static List<Shadow> get _shadow => editorTextShadow;
 
   @override
   Widget build(BuildContext context) {

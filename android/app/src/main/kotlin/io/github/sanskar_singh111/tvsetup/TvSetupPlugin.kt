@@ -137,6 +137,11 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
                 SetupWorkService.stop(context)
                 result.success(null)
             }
+            // Profiling builds only (lib/ui/profile_knobs.dart): the screen stays on while frame times are measured.
+            "keepScreenOn" -> {
+                keepScreenOn(call.argument<Boolean>("on") == true)
+                result.success(null)
+            }
             "deviceClass" -> result.success(deviceClass())
             "saveDocument" -> saveDocument(call, result)
             else -> result.notImplemented()

@@ -7,6 +7,7 @@ import '../../ui/icons.dart';
 import '../../ui/tokens.dart';
 import '../setup_controller.dart';
 import '../step_card.dart';
+import 'reconnect_notice.dart';
 
 class ModelCheckStep extends StatelessWidget {
   const ModelCheckStep({super.key, required this.c});
@@ -25,11 +26,12 @@ class ModelCheckStep extends StatelessWidget {
           AppButton(
             label: c.preparingReview ? 'Counting what is on the TV' : 'Continue',
             icon: c.preparingReview ? null : AppIcons.arrowRight,
-            onPressed: c.canContinueFromModel && !c.preparingReview ? c.goReview : null,
+            onPressed: c.canContinueFromModel && !c.preparingReview && !ReconnectNotice.holds(c) ? c.goReview : null,
           ),
         ],
       ),
       children: [
+        ReconnectNotice(c: c),
         if (p == null && c.checkError == null)
           Row(
             children: [

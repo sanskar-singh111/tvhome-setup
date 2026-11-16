@@ -13,6 +13,7 @@ import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
 import '../setup_controller.dart';
 import '../step_card.dart';
+import '../../ui/profile_knobs.dart';
 
 class FindTvStep extends StatefulWidget {
   const FindTvStep({super.key, required this.c});
@@ -36,6 +37,27 @@ class _FindTvStepState extends State<FindTvStep> {
   void initState() {
     super.initState();
     if (c.found.isEmpty && !c.scanning) WidgetsBinding.instance.addPostFrameCallback((_) => c.startScan());
+    if (profiling) {
+      // After the scan's spinner has stopped.
+      Future<void>.delayed(const Duration(seconds: 8), () {
+        ProfileRun.start('find tv', [
+          ('full', () {}),
+          ('no text shadows', () => Knobs.noShadows = true),
+          ('no glass samples', () => Knobs.noGlass = true),
+          ('wave base only', () => Knobs.waveBaseOnly = true),
+          ('no wave', () => Knobs.noWave = true),
+          ('wave only', () => Knobs.hideUi = true),
+          (
+            'empty',
+            () {
+              Knobs.hideUi = true;
+              Knobs.noWave = true;
+            },
+          ),
+          ('full again', () {}),
+        ]);
+      });
+    }
   }
 
   @override

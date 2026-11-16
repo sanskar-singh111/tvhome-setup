@@ -5,6 +5,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'motion.dart';
+import 'profile_knobs.dart';
 
 class WallpaperBackdrop extends StatefulWidget {
   const WallpaperBackdrop({super.key, required this.image, required this.dim, required this.child});
@@ -68,21 +69,22 @@ class _WallpaperBackdropState extends State<WallpaperBackdrop> with SingleTicker
       fit: StackFit.expand,
       children: [
         const ColoredBox(color: Color(0xFF07080D)),
-        TweenAnimationBuilder<double>(
-          tween: Tween(end: widget.dim),
-          duration: Motion.fade(context, Motion.themeCrossfade),
-          curve: Motion.curve,
-          builder: (context, dim, _) => Stack(
-            fit: StackFit.expand,
-            children: [
-              if (_previous != null) _picture(_previous!, dim),
-              FadeTransition(
-                opacity: CurvedAnimation(parent: _fade, curve: Motion.curve),
-                child: _picture(_current, dim),
-              ),
-            ],
+        if (!(profiling && Knobs.noWallpaper))
+          TweenAnimationBuilder<double>(
+            tween: Tween(end: widget.dim),
+            duration: Motion.fade(context, Motion.themeCrossfade),
+            curve: Motion.curve,
+            builder: (context, dim, _) => Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_previous != null) _picture(_previous!, dim),
+                FadeTransition(
+                  opacity: CurvedAnimation(parent: _fade, curve: Motion.curve),
+                  child: _picture(_current, dim),
+                ),
+              ],
+            ),
           ),
-        ),
         widget.child,
       ],
     );

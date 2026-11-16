@@ -59,7 +59,10 @@ class StepBar extends StatelessWidget {
     );
   }
 
-  static const _shadow = DottedPath.labelShadows;
+  /// None: the bar is the phone's, and it sits on the Night Wave's near-black top, where a shadow adds nothing a reader
+  /// can see. A blurred text shadow costs a blur pass on every frame over the moving background (about 2 ms on a
+  /// Mali phone, measured).
+  static const List<Shadow> _shadow = [];
 }
 
 enum _State { done, current, todo }

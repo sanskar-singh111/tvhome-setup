@@ -25,6 +25,7 @@ import 'backdrop_source.dart';
 import 'glass.dart' show saturationMatrix;
 import 'motion.dart';
 import 'tokens.dart';
+import 'profile_knobs.dart';
 
 abstract final class NightWavePalette {
   static const baseTop = Color(0xFF030812);
@@ -534,6 +535,7 @@ Future<NightWaveLayers> renderNightWaveLayers(Size size, double devicePixelRatio
 /// thin sharp cores. The order is the same as the still picture's.
 void paintNightWaveFrame(Canvas c, NightWaveLayers l, double t) {
   l.base.draw(c);
+  if (profiling && Knobs.waveBaseOnly) return;
   for (var i = 0; i < _waves.length; i++) {
     c.save();
     final shift = waveShift(i, t);
@@ -560,6 +562,7 @@ class _FramePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (profiling && Knobs.noWave) return;
     final frozen = still;
     if (frozen != null) {
       canvas.drawImageRect(
@@ -873,7 +876,11 @@ class NightWaveState extends State<NightWave> with SingleTickerProviderStateMixi
                   RepaintBoundary(
                     child: CustomPaint(size: size, painter: _FramePainter(_layers, _t, _stillImage)),
                   ),
-                  BackdropSource(image: _blurred, origin: _key, child: widget.child),
+                  BackdropSource(
+                    image: _blurred,
+                    origin: _key,
+                    child: profiling && Knobs.hideUi ? const SizedBox.expand() : widget.child,
+                  ),
                 ],
               ),
             ),

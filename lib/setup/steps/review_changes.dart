@@ -11,6 +11,7 @@ import '../theme_picks.dart';
 import '../theme_question.dart';
 import '../../core/theme_choice.dart';
 import '../../ui/glass.dart';
+import 'reconnect_notice.dart';
 
 class ReviewStep extends StatelessWidget {
   const ReviewStep({super.key, required this.c, required this.wallpaperOf});
@@ -38,14 +39,17 @@ class ReviewStep extends StatelessWidget {
         children: [
           AppButton(
             label: 'Make these changes',
-            onPressed: () async {
-              if (c.needsThemeQuestion && !await askThemeQuestion(context, c)) return;
-              c.makeChanges();
-            },
+            onPressed: ReconnectNotice.holds(c)
+                ? null
+                : () async {
+                    if (c.needsThemeQuestion && !await askThemeQuestion(context, c)) return;
+                    c.makeChanges();
+                  },
           ),
         ],
       ),
       children: [
+        ReconnectNotice(c: c),
         Text('Theme', style: Type.label),
         const SizedBox(height: Space.s),
         if (c.keepingTheme)

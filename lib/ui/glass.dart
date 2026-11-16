@@ -79,14 +79,14 @@ class Glass extends StatelessWidget {
     // Over a background that provides a blurred copy (the moving Night Wave, or the editor's wallpaper on Android),
     // paint that copy: no live blur.
     if (source != null) {
-      return ClipRRect(
-        borderRadius: shape,
-        child: Stack(
-          children: [
-            Positioned.fill(child: BackdropSample(source: source)),
-            body,
-          ],
-        ),
+      // The sample paints itself inside the corners, and the body's box has the same corners: no clip.
+      return Stack(
+        children: [
+          Positioned.fill(
+            child: BackdropSample(source: source, radius: radius),
+          ),
+          body,
+        ],
       );
     }
     return ClipRRect(

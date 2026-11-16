@@ -38,6 +38,10 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
   forgets idle connections can't strand the next step, and a dead link shows up at once.
 - **A cut-off setup is offered again.** `unfinished-setup.json` in the support folder says which TV and which step;
   Find TV then offers Connect again (every step is safe to run again) or Forget it.
+- **A connection lost before any change is opened again quietly.** On Model check and Review changes (nothing on the
+  TV has changed yet) a lost link, or coming back to the app, reconnects with the trusted key and stays on the step;
+  Continue and Make these changes wait meanwhile. If it can't, the step stays with the reason and Try again. During
+  Make these changes a lost link stops setup as before.
 - **A count is whole or not used.** Every folder listing ends with the TV's own file count (`@end N`); one without
   that end, or with fewer checksums than the count, is never taken as the folder. A command whose connection went
   before its answer was complete fails (`LinkDropped`) instead of returning the part that arrived. When the link drops
@@ -123,20 +127,28 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
   can't move, so a copied secret would be useless.
 - **Export log** goes through Android's Save dialog.
 
-The first real phone (iQOO Neo 7, 120 Hz, 15 Nov) logged the Night Wave at about 12 ms raster on average (p95 17 ms)
-and the editor at 10 to 12 ms, before the changes above. After them, the same timed script (Find TV
-for 60 s, then the editor switching themes for 60 s, then dragging the sheet for 60 s) was run on the old and new
-profile builds back to back on a Pixel 6a-sized emulator (Android 15), with tv-preview running beside it. The emulator
-draws through the Mac's GPU, so the numbers compare the builds; they are not the phone's:
+**Measured on a real phone** (iQOO Neo 7: Dimensity 8100, Mali-G610, 1080 x 2400, 120 Hz; 16 Nov), with the profiling
+build below. Flutter draws with Impeller on **OpenGL ES** there, not Vulkan: the engine blocks Vulkan on Mali drivers
+older than 25.1, and this one is r38p1. On that path a frame that draws nothing already costs 3 to 7.5 ms of raster
+time (more as the phone warms up), so everything is measured against that floor.
 
-| 30 s window | before | after |
-| --- | --- | --- |
-| Find TV (Night Wave) | 51 frames/s, raster avg 18.5 ms, p95 27.7 ms, 93 % over 8 ms | 33 frames/s, avg 1.8 ms, p95 2.5 ms, none over 8 ms |
-| Editor, switching themes | avg 7.6 ms, p95 17.8 ms, 167 frames over 8 ms | avg 4.1 ms, p95 6.9 ms, 5 over 8 ms |
-| Editor, dragging Adjust | avg 4.7 ms, p95 6.7 ms | avg 4.1 ms, p95 6.4 ms |
+- **Find TV:** 9.2 ms raster on average at first. The Night Wave itself was only about 0.6 ms of it; the step bar's
+  blurred text shadows cost about 2 ms (a blur pass each, every frame) and the glass cards' rounded clips about 1 ms
+  (a stencil pass each). The bar now has no shadow on phones (it sits on the wave's near-black top), and glass paints
+  its blurred copy as one rounded rectangle through an image shader, with no clip. After: 6.0 to 6.8 ms on average,
+  so the moving Night Wave stays (the still background with a glow pulse was the fallback above about 8 ms).
+- **Editor:** it draws no frames at rest. Redrawn on purpose, a frame costs about 16 to 19 ms there, spread across
+  everything (the mini TV about 5.5 ms, the rest of the page about 4.5 ms, the wallpaper and the floor the remainder).
+  While something moves it measured 8.2 ms on average with the sheet moving (p95 12.4) and 10.6 ms switching themes
+  (p95 18.7). The editor's titles have a sharp 1 px shadow on phones instead of a blurred one, and the dock's tiles
+  are drawn without rounded clips. Drawing the page once into a picture while the sheet moves (`SnapshotWidget`) was
+  tried and measured worse (11.2 ms, p95 24.3): each motion's first frame pays for a full offscreen picture.
 
-Opening the editor still costs a few slow frames (one about 44 ms, then about 16 ms for its 260 ms fade) while its
-pictures are drawn for the first time.
+**Profiling on a phone:** `flutter build apk --profile --target-platform android-arm64 --dart-define=TVSETUP_PROFILE=true`
+installs as `io.github.sanskar_singh111.tvsetup.profile`, next to the release app. It keeps the screen on, forces 30
+frames a second, turns parts of the screen off one after another on Find TV and in the editor
+(`lib/ui/profile_knobs.dart`), and prints each variant's frame times to logcat (`adb logcat -s flutter:I | grep
+PROFILE`). Without the define all of it is compiled out.
 
 ### Building and signing
 

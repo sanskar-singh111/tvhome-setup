@@ -51,6 +51,11 @@ android {
             signingConfig = if (System.getenv("TVSETUP_ANDROID_UNSIGNED") == "1") null
                 else signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
+        // A profile build installs next to the release app (its own ID and data), so a phone can be profiled
+        // without replacing or touching the app people use.
+        getByName("profile") {
+            applicationIdSuffix = ".profile"
+        }
     }
 }
 
