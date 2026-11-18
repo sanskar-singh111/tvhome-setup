@@ -493,6 +493,10 @@ void main() {
     await shootPhone(t, c, 'p1b-find-tv-unfinished');
   });
   testWidgets('p2 allow', (t) async => shootPhone(t, controllerAt(SetupStep.allow), 'p2-allow-on-tv'));
+  testWidgets(
+    'p2b allow, Back tapped while waiting',
+    (t) async => shootPhone(t, controllerAt(SetupStep.allow)..confirmingStop = true, 'p2b-allow-stop-waiting'),
+  );
   testWidgets('p3 model', (t) async => shootPhone(t, controllerAt(SetupStep.modelCheck), 'p3-model-check'));
   testWidgets('p4 review', (t) async => shootPhone(t, controllerAt(SetupStep.review, theme: 1), 'p4-review-changes'));
   testWidgets('p5 installing', (t) async {

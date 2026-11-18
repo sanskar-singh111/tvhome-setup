@@ -19,6 +19,8 @@ class AllowStep extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = c.linkState;
     final failed = s == LinkState.refused || s == LinkState.timedOut || s == LinkState.unreachable;
+    // Back while the TV is asking only asks first (SetupController.confirmingStop); the wait carries on meanwhile.
+    final asking = c.confirmingStop && (s == LinkState.connecting || s == LinkState.awaitingAllow);
     return StepCard(
       title: switch (s) {
         LinkState.refused => 'The TV said no',
@@ -33,14 +35,19 @@ class AllowStep extends StatelessWidget {
           'Nothing answered at ${c.target?.address}. Check the TV is on, on the same Wi-Fi, and that debugging is on.',
         _ => 'Your TV is asking "Allow USB debugging?". Tick Always allow from this computer, then choose Allow.',
       },
-      actions: ButtonRow(
-        leading: AppButton.secondary(label: 'Back', icon: AppIcons.arrowLeft, onPressed: c.backToFind),
-        children: [
-          if (failed) AppButton(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
-          if (s == LinkState.awaitingAllow)
-            AppButton.secondary(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
-        ],
-      ),
+      actions: asking
+          ? ButtonRow(
+              leading: AppButton.secondary(label: 'Stop waiting', icon: AppIcons.arrowLeft, onPressed: c.stopWaiting),
+              children: [AppButton(label: 'Keep waiting', onPressed: c.keepWaiting)],
+            )
+          : ButtonRow(
+              leading: AppButton.secondary(label: 'Back', icon: AppIcons.arrowLeft, onPressed: c.backFromAllow),
+              children: [
+                if (failed) AppButton(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
+                if (s == LinkState.awaitingAllow)
+                  AppButton.secondary(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
+              ],
+            ),
       children: [
         GlassCard(
           child: Row(
@@ -62,6 +69,16 @@ class AllowStep extends StatelessWidget {
           ),
         ),
         const SizedBox(height: Space.l),
+        if (asking) ...[
+          const MarkLine(
+            mark: Mark.problem(),
+            title: 'Stop waiting for Allow?',
+            detail:
+                'Going back ends this connection, so Allow on the TV would no longer work and the TV would have to '
+                'ask again. The wait carries on until you choose.',
+          ),
+          const SizedBox(height: Space.l),
+        ],
         switch (s) {
           LinkState.connecting => const _Status(spinner: true, text: 'Connecting to the TV'),
           LinkState.awaitingAllow => const Column(

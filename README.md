@@ -13,7 +13,8 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
 `third_party/flutter_adb` (what changed is in its `LOCAL-CHANGES.md`). No `adb` binary is bundled.
 
 - **One connection, kept open.** The TV shows one "Allow USB debugging?" question at a time, so the app makes a single
-  attempt and keeps it open for three minutes while the person presses Allow.
+  attempt and keeps it open for three minutes while the person presses Allow. Back during that wait asks first
+  (Stop waiting or Keep waiting), since closing the connection leaves a question on the TV that approves nothing.
 - **Nothing while something plays.** Right before every change the app checks what's in front, whether any media
   session is playing or paused, and whether an input or Live TV is showing. If the TV doesn't say, it waits.
 - **Backup first, first record wins.** How the TV was is saved on this computer and on the TV

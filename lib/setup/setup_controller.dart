@@ -269,6 +269,7 @@ class SetupController extends ChangeNotifier {
   Future<void> _connect(FoundTv t) async {
     _epoch++;
     reconnectError = null;
+    confirmingStop = false;
     await _scan?.cancel();
     scanning = false;
     if (env.network != null && !await env.network!.ensureAllowed()) {
@@ -297,6 +298,7 @@ class SetupController extends ChangeNotifier {
     if (!identical(link, _link)) return; // an older link closing
     linkState = s;
     log.add('link: ${s.name}');
+    if (s != LinkState.connecting && s != LinkState.awaitingAllow) confirmingStop = false;
     if (s == LinkState.lost) {
       if (_quietSteps.contains(step) && !editing) {
         // Nothing on the TV changes before Make these changes: connect again quietly, here.
@@ -367,6 +369,39 @@ class SetupController extends ChangeNotifier {
     return ok;
   }
 
+  /// True after Back was tapped on Allow on TV while the TV's question is up: the step asks before giving up the wait.
+  ///
+  /// Going back closes the connection the TV is asking about, so Allow pressed afterwards approves nothing and the
+  /// question has to be asked again (Phase 0). Back sits under a thumb at the bottom left of a phone, and a phone log
+  /// (17 and 18 Nov) showed the wait ending 4 and 13 s in through it. So one tap only asks; the wait goes on meanwhile.
+  bool confirmingStop = false;
+
+  bool get _waitingForAllow => linkState == LinkState.connecting || linkState == LinkState.awaitingAllow;
+
+  /// Back on Allow on TV: straight back to Find TV once the attempt has ended, otherwise ask first.
+  Future<void> backFromAllow() async {
+    if (step == SetupStep.allow && _waitingForAllow) {
+      if (confirmingStop) return;
+      confirmingStop = true;
+      log.add('allow: Back tapped while waiting, asking first');
+      _changed();
+      return;
+    }
+    await backToFind();
+  }
+
+  void keepWaiting() {
+    if (!confirmingStop) return;
+    confirmingStop = false;
+    log.add('allow: kept waiting');
+    _changed();
+  }
+
+  Future<void> stopWaiting() async {
+    log.add('allow: stopped waiting');
+    await backToFind();
+  }
+
   /// A new attempt, only ever after the previous connection is closed (Phase 0: one prompt at a time).
   Future<void> askAgain() async {
     final t = target;
@@ -376,6 +411,8 @@ class SetupController extends ChangeNotifier {
   Future<void> backToFind() async {
     _epoch++;
     reconnectError = null;
+    confirmingStop = false;
+    if (_link != null) log.add('link: closed by Back on ${step.label}');
     await _link?.close();
     _link = null;
     _art = null;
