@@ -45,7 +45,8 @@ class AllowStep extends StatelessWidget {
               children: [
                 if (failed) AppButton(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
                 if (s == LinkState.awaitingAllow)
-                  AppButton.secondary(label: 'Ask again', icon: AppIcons.refresh, onPressed: c.askAgain),
+                  // One question at a time: a second connection now would only queue behind this one.
+                  const AppButton.secondary(label: 'Ask again', icon: AppIcons.refresh, onPressed: null),
               ],
             ),
       children: [
@@ -88,10 +89,10 @@ class AllowStep extends StatelessWidget {
               SizedBox(height: Space.m),
               MarkLine(
                 mark: Mark.info(),
-                title: 'A different key on the TV?',
+                title: 'The TV is already asking',
                 detail:
-                    'Another computer asked first, and the TV shows one question at a time. '
-                    'Choose Cancel on the TV, then Ask again here.',
+                    'If you don\'t see a popup, press Back on the TV remote to clear any old one, '
+                    'then tap Ask again.',
               ),
             ],
           ),

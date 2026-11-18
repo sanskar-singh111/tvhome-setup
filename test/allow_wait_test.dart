@@ -183,6 +183,28 @@ void main() {
     expect(c.confirmingStop, isFalse);
     expect(c.step, SetupStep.allow);
   });
+
+  test('Ask again while the TV is asking starts nothing', () async {
+    final (c, link, connecting) = await waiting();
+    await c.askAgain();
+    await settle();
+    expect(link.closed, isFalse);
+    expect(c.linkState, LinkState.awaitingAllow);
+    link.allow();
+    await connecting;
+    expect(c.step, SetupStep.modelCheck);
+  });
+
+  test('once the TV said no, Ask again opens one new question', () async {
+    final (c, link, connecting) = await waiting();
+    link.deny();
+    await connecting;
+    await settle();
+    unawaited(c.askAgain());
+    await settle();
+    expect(link.closed, isTrue);
+    expect(c.linkState, LinkState.awaitingAllow);
+  });
 }
 
 extension<T> on T {

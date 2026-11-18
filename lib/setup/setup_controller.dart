@@ -403,7 +403,9 @@ class SetupController extends ChangeNotifier {
   }
 
   /// A new attempt, only ever after the previous connection is closed (Phase 0: one prompt at a time).
+  /// Ignored while the TV is still asking about the current attempt: Ask again is for after the wait has ended.
   Future<void> askAgain() async {
+    if (_connecting || _waitingForAllow) return;
     final t = target;
     if (t != null) await connect(t);
   }
