@@ -5,7 +5,6 @@
 // waiting closes the connection.
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_adb/adb_crypto.dart';
