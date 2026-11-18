@@ -66,19 +66,35 @@ class TvLink implements TvShell {
 
   /// One attempt. Resolves true once the TV accepts this key (at once if it already trusts it, or when Allow is
   /// pressed), false if the TV refuses, the window runs out, or the TV can't be reached.
-  Future<bool> open() async {
+  ///
+  /// [within] shortens the wait: a reconnect to a TV that already trusts this key needs no Allow, so it gives up
+  /// sooner and is tried again. If the TV does ask for Allow by then, the attempt waits the whole [approvalWindow]
+  /// instead: cutting it off would leave a question on the TV that answers nothing.
+  Future<bool> open({Duration within = approvalWindow}) async {
     if (_c != null) return isOpen;
     _set(LinkState.connecting);
     final c = AdbConnection(host, port, crypto);
     _c = c;
     final awaiting = c.onAwaitingApproval.listen((_) => _set(LinkState.awaitingAllow));
-    final ok = await c.connect().timeout(
-      approvalWindow,
-      onTimeout: () {
-        _set(LinkState.timedOut);
-        return false;
-      },
-    );
+    final answer = Completer<bool>();
+    void end(bool ok) {
+      if (!answer.isCompleted) answer.complete(ok);
+    }
+
+    void giveUp() {
+      if (answer.isCompleted) return;
+      _set(LinkState.timedOut);
+      end(false);
+    }
+
+    late Timer deadline;
+    deadline = Timer(within, () {
+      if (_now != LinkState.awaitingAllow || within >= approvalWindow) return giveUp();
+      deadline = Timer(approvalWindow - within, giveUp);
+    });
+    unawaited(c.connect().then(end, onError: (_) => end(false)));
+    final ok = await answer.future;
+    deadline.cancel();
     await awaiting.cancel();
     if (ok) {
       _set(LinkState.connected);
@@ -94,7 +110,7 @@ class TvLink implements TvShell {
     } else if (_now != LinkState.timedOut) {
       _set(LinkState.unreachable);
     }
-    await c.disconnect();
+    await _disconnect(c);
     _c = null;
     return false;
   }
@@ -163,7 +179,19 @@ class TvLink implements TvShell {
     _c = null;
     // Idle first, so the socket closing below isn't reported as a lost connection.
     _set(LinkState.idle);
-    if (c != null) await c.disconnect();
+    if (c != null) await _disconnect(c);
     await _state.close();
+  }
+
+  /// Closing never waits on a TV that has gone: a dead socket is dropped after a moment.
+  static Future<void> _disconnect(AdbConnection c) =>
+      c.disconnect().timeout(const Duration(seconds: 2), onTimeout: () => true).then((_) {}, onError: (_) {});
+
+  /// Back from the background: the phone may have dropped the connection while the app was paused, and nothing has
+  /// gone over it since. Checks now rather than at the next keepalive; a dead one is reported lost.
+  Future<void> checkNow() async {
+    if (!isOpen || _pinging) return;
+    _lastUse = DateTime.fromMillisecondsSinceEpoch(0);
+    await _ping();
   }
 }

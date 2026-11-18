@@ -43,7 +43,7 @@ class AskingLink extends TvLink {
   bool get encrypted => false;
 
   @override
-  Future<bool> open() async {
+  Future<bool> open({Duration within = TvLink.approvalWindow}) async {
     _set(LinkState.connecting);
     _set(LinkState.awaitingAllow);
     final ok = await _answer.future;

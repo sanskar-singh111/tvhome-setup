@@ -177,7 +177,11 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
   /// Back in front: a link the phone dropped while the app was in the background is opened again.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) c.reconnectIfLost();
+    if (state == AppLifecycleState.resumed) {
+      c.resumed();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      c.backgrounded();
+    }
   }
 
   @override

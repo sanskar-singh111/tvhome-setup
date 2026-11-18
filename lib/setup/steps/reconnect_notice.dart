@@ -17,6 +17,16 @@ class ReconnectNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (c.reconnectNeedsAllow) {
+      return const Padding(
+        padding: EdgeInsets.only(bottom: Space.m),
+        child: MarkLine(
+          mark: Spinner(),
+          title: 'Press Allow on the TV to connect again',
+          detail: 'Tick Always allow from this computer, so the TV doesn\'t ask again.',
+        ),
+      );
+    }
     if (c.reconnecting) {
       return const Padding(
         padding: EdgeInsets.only(bottom: Space.m),

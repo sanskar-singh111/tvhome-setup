@@ -263,6 +263,7 @@ class SetupController extends ChangeNotifier {
       await _connect(t);
     } finally {
       _connecting = false;
+      _afterGuard();
     }
   }
 
@@ -327,23 +328,51 @@ class SetupController extends ChangeNotifier {
   /// Review changes nothing on the TV has changed yet; after Done and in the editor everything has finished. Called
   /// when the link is lost there, when the app comes back to the front, from Try again, and before Put on TV and Undo
   /// everything. Never while counting (which reconnects on its own) or while changes are being made.
+  ///
+  /// Up to [reconnectAttempts] tries of [reconnectTimeout] each. When a guarded step holds the connection (connecting,
+  /// counting, making changes), it is noted and run as soon as that step lets go, so a drop is never just forgotten.
   Future<void> reconnectIfLost() async {
     final t = target;
     if (t == null || demo || profile == null || connected || _reconnecting) return;
     if (!_quietSteps.contains(step) && !editing) return;
-    if (preparingReview || _installing) return;
+    if (_inBackground) {
+      // A paused app's network is cut off on Android: attempts now would fail and use up the tries. Back in front,
+      // [resumed] connects.
+      _reconnectWanted = true;
+      log.add('link: reconnect waits for the app to be in front');
+      return;
+    }
+    if (_connecting || preparingReview || _installing) {
+      _reconnectWanted = true;
+      log.add(
+        'link: reconnect waits for ${_connecting
+            ? 'connecting'
+            : preparingReview
+            ? 'counting'
+            : 'changes'}',
+      );
+      return;
+    }
     final epoch = _epoch;
     _reconnecting = true;
     reconnectError = null;
     _changed();
     try {
-      final ok = await _reopen(epoch);
-      if (epoch != _epoch) return; // went Back meanwhile
+      var ok = false;
+      for (var attempt = 1; attempt <= reconnectAttempts && !ok; attempt++) {
+        ok = await _reopen(epoch, attempt: attempt);
+        if (epoch != _epoch) return; // went Back meanwhile
+        if (!ok && _inBackground) {
+          _reconnectWanted = true; // sent to the background meanwhile: start over once back in front
+          log.add('link: reconnect waits for the app to be in front');
+          return;
+        }
+      }
       if (ok) {
         if (_installer != null) _installer = _makeInstaller();
       } else if (!editing && step != SetupStep.done) {
-        reconnectError = 'The connection to the TV dropped. Check the TV is on and on the same Wi-Fi, then try again.';
-        log.add('link: could not reconnect on ${step.label}');
+        reconnectError = 'Couldn\'t reach the TV.';
+        log.add('link: could not reconnect on ${step.label} after $reconnectAttempts attempts');
       }
     } finally {
       _reconnecting = false;
@@ -351,16 +380,59 @@ class SetupController extends ChangeNotifier {
     }
   }
 
+  static const reconnectAttempts = 3;
+
+  /// Each reconnect attempt's limit. Not const so tests can shorten it.
+  static Duration reconnectTimeout = const Duration(seconds: 10);
+
+  /// A drop seen while a guarded step held the connection: reconnect once it lets go.
+  bool _reconnectWanted = false;
+
+  /// Called as each guarded step ends.
+  void _afterGuard() {
+    if (!_reconnectWanted) return;
+    _reconnectWanted = false;
+    if (!connected) unawaited(reconnectIfLost());
+  }
+
+  bool _inBackground = false;
+
+  /// The app went to the background (another app, or the screen off).
+  void backgrounded() {
+    if (_inBackground) return;
+    _inBackground = true;
+    log.add('app: in the background on ${step.label}');
+  }
+
+  /// While a reconnect waits on the TV's Allow (this device's key isn't kept there): the notice says so.
+  bool get reconnectNeedsAllow => _reconnecting && linkState == LinkState.awaitingAllow;
+
+  /// The app is back in front: check the connection now (a phone may have closed it while the app was paused), and
+  /// open it again if it has gone.
+  Future<void> resumed() async {
+    _inBackground = false;
+    _reconnectWanted = false;
+    if (target == null || demo) return;
+    log.add('app: back in front on ${step.label}, link ${linkState.name}');
+    final link = _link;
+    if (link != null && link.isOpen) {
+      await link.checkNow(); // a dead one is reported lost, and _watch reconnects
+    } else {
+      await reconnectIfLost();
+    }
+  }
+
   /// Opens the link to the same TV again after it dropped during [epoch]'s work, quietly: the key is trusted by then.
   /// False when it can't, or when the person has moved on meanwhile.
-  Future<bool> _reopen(int epoch) async {
+  Future<bool> _reopen(int epoch, {int attempt = 1}) async {
     final t = target;
     if (t == null || epoch != _epoch) return false;
+    log.add('link: reconnecting, attempt $attempt');
     await _link?.close();
     final link = env.openLink(t.host, t.port, await crypto);
     _link = link;
     _watch(link);
-    final ok = await link.open();
+    final ok = await link.open(within: reconnectTimeout);
     if (epoch != _epoch) return false;
     if (ok) {
       failure = null;
@@ -692,6 +764,7 @@ class SetupController extends ChangeNotifier {
     } finally {
       preparingReview = false;
       _changed();
+      _afterGuard();
     }
   }
 
@@ -800,7 +873,10 @@ class SetupController extends ChangeNotifier {
       }
       _journal.clear();
       goTo(SetupStep.done);
-    }).whenComplete(() => _installing = false);
+    }).whenComplete(() {
+      _installing = false;
+      _afterGuard();
+    });
     // The launcher may only now be one that has app pictures.
     if (step == SetupStep.done) unawaited(refreshAppArt());
   }

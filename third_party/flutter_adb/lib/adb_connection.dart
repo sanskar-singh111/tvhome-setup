@@ -93,11 +93,14 @@ class AdbConnection {
 
     _sendLock = null;
 
-    try {
-      await _socket!.flush();
-      _socket!.destroy();
-    } catch (_) {}
+    // A peer that is gone never takes the unsent bytes: flush would wait for TCP to give up (minutes; seen on a phone
+    // back from the background). Give it a moment, then destroy regardless.
+    final socket = _socket!;
     _socket = null;
+    try {
+      await socket.flush().timeout(const Duration(seconds: 1));
+    } catch (_) {}
+    socket.destroy();
 
     return true;
   }

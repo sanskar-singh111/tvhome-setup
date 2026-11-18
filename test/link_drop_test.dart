@@ -56,6 +56,15 @@ class ScriptedTv {
   /// The next this many connection attempts fail (the TV is off or away).
   int unreachable = 0;
 
+  /// The next this many connection attempts get no answer at all, until the attempt's time runs out.
+  int silent = 0;
+
+  /// While set, the next attempt shows Allow on the TV and waits for it.
+  Completer<bool>? asks;
+
+  /// The phone closed the connection while the app was in the background; nothing has noticed yet.
+  bool droppedQuietly = false;
+
   /// The connection each attempt made, newest last.
   final links = <DropLink>[];
 
@@ -95,9 +104,27 @@ class DropLink extends TvLink {
   bool get encrypted => false;
 
   @override
-  Future<bool> open() async {
+  Future<bool> open({Duration within = TvLink.approvalWindow}) async {
     tv.opens++;
     tv.links.add(this);
+    final asks = tv.asks;
+    if (asks != null) {
+      tv.asks = null;
+      _set(LinkState.awaitingAllow);
+      if (!await asks.future) {
+        _set(LinkState.refused);
+        return false;
+      }
+      _set(LinkState.connected);
+      return true;
+    }
+    if (tv.silent > 0) {
+      tv.silent--;
+      _set(LinkState.connecting);
+      await Future<void>.delayed(within);
+      _set(LinkState.timedOut);
+      return false;
+    }
     if (tv.unreachable > 0) {
       tv.unreachable--;
       _set(LinkState.unreachable);
@@ -109,6 +136,14 @@ class DropLink extends TvLink {
 
   /// The network drops the connection (the keepalive finds it gone).
   void drop() => _set(LinkState.lost);
+
+  @override
+  Future<void> checkNow() async {
+    if (isOpen && tv.droppedQuietly) {
+      tv.droppedQuietly = false;
+      _set(LinkState.lost);
+    }
+  }
 
   @override
   Future<void> close() async {
@@ -350,12 +385,12 @@ void main() {
     test('when it can\'t reconnect, the step stays with Try again, and Try again connects', () async {
       final (c, tv) = await atModelCheck(gathinTv(315));
       await c.goReview();
-      tv.unreachable = 1;
+      tv.unreachable = SetupController.reconnectAttempts;
       tv.links.last.drop();
       await settle();
       expect(c.step, SetupStep.review);
       expect(c.connected, isFalse);
-      expect(c.reconnectError, contains('dropped'));
+      expect(c.reconnectError, "Couldn't reach the TV.");
       await c.reconnectIfLost(); // Try again
       expect(c.connected, isTrue);
       expect(c.reconnectError, isNull);
@@ -364,7 +399,7 @@ void main() {
 
     test('Continue after a failed reconnect counts on a new connection, never with none', () async {
       final (c, tv) = await atModelCheck(gathinTv(315));
-      tv.unreachable = 1;
+      tv.unreachable = SetupController.reconnectAttempts;
       tv.links.last.drop();
       await settle();
       expect(c.reconnectError, isNotNull);
@@ -383,6 +418,107 @@ void main() {
       await settle();
       expect(c.failure, contains('lost'));
       expect(tv.opens, 1);
+    });
+  });
+
+  group('quiet reconnect', () {
+    setUp(() => SetupController.reconnectTimeout = const Duration(milliseconds: 50));
+    tearDown(() => SetupController.reconnectTimeout = const Duration(seconds: 10));
+
+    Future<void> settle() async {
+      for (var i = 0; i < 30; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    Future<(SetupController, ScriptedTv)> atReview() async {
+      final (c, tv) = await atModelCheck(gathinTv(5));
+      await c.goReview();
+      expect(c.step, SetupStep.review);
+      return (c, tv);
+    }
+
+    test('a drop while counting holds the guard is reconnected once the count lets go', () async {
+      final (c, tv) = await atModelCheck(gathinTv(5));
+      tv.hold = Completer();
+      final counting = c.goReview();
+      await settle();
+      expect(c.preparingReview, isTrue);
+      tv.unreachable = 2; // the count's own reopen fails, and so does the first quiet attempt
+      tv.links.last.drop();
+      await settle();
+      expect(c.log.lines.any((l) => l.endsWith('link: reconnect waits for counting')), isTrue);
+      tv.hold!.complete();
+      tv.hold = null;
+      await counting;
+      await settle();
+      expect(c.log.lines.any((l) => l.endsWith('link: reconnecting, attempt 2')), isTrue);
+      expect(c.connected, isTrue);
+      expect(c.reconnecting, isFalse);
+      expect(c.step, SetupStep.modelCheck);
+    });
+
+    test('back after a long background: a connection the phone closed is found and opened again', () async {
+      final (c, tv) = await atReview();
+      final opens = tv.opens;
+      c.backgrounded();
+      tv.droppedQuietly = true; // nothing notices while paused
+      await settle();
+      await c.resumed();
+      await settle();
+      expect(c.log.lines.any((l) => l.contains('app: back in front on Review changes')), isTrue);
+      expect(c.log.lines.any((l) => l.endsWith('link: reconnecting, attempt 1')), isTrue);
+      expect(tv.opens, opens + 1);
+      expect(c.connected, isTrue);
+      expect(c.step, SetupStep.review);
+      expect(c.reconnectError, isNull);
+    });
+
+    test('three attempts that get no answer end with Try again, and Try again connects', () async {
+      final (c, tv) = await atReview();
+      tv.silent = 3;
+      tv.links.last.drop();
+      await settle();
+      for (final n in [1, 2, 3]) {
+        expect(c.log.lines.any((l) => l.endsWith('link: reconnecting, attempt $n')), isTrue);
+      }
+      expect(c.reconnecting, isFalse);
+      expect(c.reconnectError, "Couldn't reach the TV.");
+      expect(c.step, SetupStep.review);
+      await c.reconnectIfLost();
+      expect(c.connected, isTrue);
+      expect(c.reconnectError, isNull);
+    });
+
+    test('a drop in the background uses no tries: reconnecting starts once the app is in front', () async {
+      final (c, tv) = await atReview();
+      final opens = tv.opens;
+      c.backgrounded();
+      tv.unreachable = 5; // a paused app's network is cut off
+      tv.links.last.drop();
+      await settle();
+      expect(tv.opens, opens);
+      expect(c.reconnectError, isNull);
+      expect(c.log.lines.any((l) => l.endsWith('link: reconnect waits for the app to be in front')), isTrue);
+      tv.unreachable = 0;
+      await c.resumed();
+      await settle();
+      expect(tv.opens, opens + 1);
+      expect(c.connected, isTrue);
+      expect(c.log.lines.any((l) => l.endsWith('link: reconnecting, attempt 1')), isTrue);
+    });
+
+    test('a reconnect the TV asks Allow for says so, and waits for it', () async {
+      final (c, tv) = await atReview();
+      final allow = tv.asks = Completer<bool>();
+      tv.links.last.drop();
+      await settle();
+      expect(c.reconnectNeedsAllow, isTrue);
+      expect(c.log.lines.where((l) => l.contains('link: reconnecting, attempt')), hasLength(1));
+      allow.complete(true);
+      await settle();
+      expect(c.connected, isTrue);
+      expect(c.reconnectNeedsAllow, isFalse);
     });
   });
 }
