@@ -1,6 +1,7 @@
 // The editor on a phone: the TV's name and a More button along the top, the mini TV under the title, the theme picks
-// and Put on TV under it, and Adjust as a glass sheet along the bottom. Drag the sheet's top (or tap it) to open it: it
-// rises to just under the mini TV, so each change shows on the mini TV while the controls are in reach. It moves by
+// and Put on TV under it, and a glass sheet along the bottom with two pages, Adjust and Dock. Drag the sheet's top (or
+// tap a page's name) to open it: it rises to just under the mini TV, so each change shows on the mini TV while the
+// controls are in reach. While the keyboard is up (a line above the dock), the sheet ends above it. It moves by
 // translation only, settles with the one curve, and a release after a fling may overshoot a touch (the drag-release
 // curve). The sheet's glass paints the wallpaper's pre-blurred copy when one is provided (Android), so moving it never
 // blurs live.
@@ -20,6 +21,7 @@ import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/tokens.dart';
+import 'dock_page.dart';
 import 'editor_controller.dart';
 import 'editor_screen.dart';
 import 'mini_tv.dart';
@@ -128,6 +130,17 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
     );
   }
 
+  /// A page's name in the sheet's header: opens the sheet on that page, or closes it when it's already showing.
+  void _tab(EditorPage p) {
+    final open = _sheet.value > 0.5;
+    if (e.page == p) {
+      _settle(open: !open);
+      return;
+    }
+    e.showPage(p);
+    if (!open) _settle(open: true);
+  }
+
   void _more() {
     final c = e.setup;
     showGlassDialog<void>(
@@ -203,7 +216,10 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
           final tvW = w - 2 * side;
           // The open sheet stops under the mini TV: the top bar, the title and the TV itself stay in view.
           final tvBottom = Space.s + Sizes.minTap + Space.l + 34 + Space.m + tvW * 9 / 16 + 2 * Space.xs;
-          final open = math.max(peek + 200, h - tvBottom - Space.m);
+          // With the keyboard up the sheet ends above it (its tail goes under the keyboard), so a field being typed in
+          // can scroll into view.
+          final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+          final open = math.max(peek + 200, h - tvBottom - Space.m) - keyboard;
           return Stack(
             children: [
               Positioned.fill(
@@ -217,8 +233,8 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                 Positioned(
                   left: 0,
                   right: 0,
-                  bottom: -_tail,
-                  height: open + _tail,
+                  bottom: -_tail + keyboard,
+                  height: math.max(open, peek) + _tail,
                   child: AnimatedBuilder(
                     animation: _sheet,
                     builder: (context, child) =>
@@ -229,7 +245,7 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                       controls: _controls,
                       peek: _peek,
                       tail: _tail,
-                      onToggle: () => _settle(open: _sheet.value < 0.5),
+                      onTab: _tab,
                       onDrag: (dy) => _sheet.value = (_sheet.value - dy / (open - peek)).clamp(0.0, 1.0),
                       onRelease: (v) => _settle(open: v.abs() > 700 ? v < 0 : _sheet.value > 0.5, velocity: v),
                     ),
@@ -301,6 +317,7 @@ class _Content extends StatelessWidget {
             wallpaper: wallpaperOf(c.selectedTheme),
             apps: e.apps,
             art: e.art.images,
+            focus: e.tvFocus,
             now: c.env.fixedTime,
             preload: [
               for (final t in c.env.themes)
@@ -328,68 +345,79 @@ class _Sheet extends StatelessWidget {
     required this.controls,
     required this.peek,
     required this.tail,
-    required this.onToggle,
+    required this.onTab,
     required this.onDrag,
     required this.onRelease,
   });
   final EditorController e;
   final double width, peek, tail;
   final Animation<double> controls;
-  final VoidCallback onToggle;
+  final ValueChanged<EditorPage> onTab;
   final ValueChanged<double> onDrag;
   final ValueChanged<double> onRelease;
 
   @override
   Widget build(BuildContext context) {
+    final bottom = SizedBox(height: tail + MediaQuery.paddingOf(context).bottom);
+    final reset = AppButton.secondary(
+      label: 'Reset to the theme',
+      onPressed: e.hasOverrides ? e.reset : null,
+      expand: true,
+    );
+    const pad = EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.l);
     // Only the top corners are round; the sheet runs off the bottom of the screen.
     return Glass(
       padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(
-            button: true,
-            label: 'Adjust, ${e.theme.manifest.name}',
-            hint: 'Opens or closes the Adjust controls',
-            excludeSemantics: true,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onToggle,
-              onVerticalDragUpdate: (d) => onDrag(d.delta.dy),
-              onVerticalDragEnd: (d) => onRelease(d.velocity.pixelsPerSecond.dy),
-              child: SizedBox(
-                height: peek,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(Space.xl, Space.s, Space.xl, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // The handle: a short straight line, square at the ends.
-                      const Center(
-                        child: SizedBox(width: 36, height: 3, child: ColoredBox(color: Palette.outline)),
-                      ),
-                      const SizedBox(height: Space.m),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text('Adjust', style: Type.heading),
-                          const SizedBox(width: Space.m),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 2),
-                              child: Text(
-                                e.theme.manifest.name,
-                                style: Type.bodySmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onTab(e.page),
+            onVerticalDragUpdate: (d) => onDrag(d.delta.dy),
+            onVerticalDragEnd: (d) => onRelease(d.velocity.pixelsPerSecond.dy),
+            child: SizedBox(
+              height: peek,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(Space.xl, Space.s, Space.xl, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // The handle: a short straight line, square at the ends.
+                    const Center(
+                      child: SizedBox(width: 36, height: 3, child: ColoredBox(color: Palette.outline)),
+                    ),
+                    const SizedBox(height: Space.s),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _Tab(
+                          label: 'Adjust',
+                          selected: e.page == EditorPage.theme,
+                          onTap: () => onTab(EditorPage.theme),
+                        ),
+                        const SizedBox(width: Space.l),
+                        _Tab(label: 'Dock', selected: e.page == EditorPage.dock, onTap: () => onTab(EditorPage.dock)),
+                        const SizedBox(width: Space.m),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text(
+                              e.theme.manifest.name,
+                              style: Type.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (e.hasOverrides) Text('Changed', style: Type.bodySmall),
-                        ],
-                      ),
-                    ],
-                  ),
+                        ),
+                        if (e.hasOverrides)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text('Changed', style: Type.bodySmall),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -406,22 +434,29 @@ class _Sheet extends StatelessWidget {
                 child: child!,
               ),
               child: RepaintBoundary(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.l),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      AdjustList(e: e, width: width - 2 * Space.xl),
-                      const SizedBox(height: Space.m),
-                      AppButton.secondary(
-                        label: 'Reset to the theme',
-                        onPressed: e.hasOverrides ? e.reset : null,
-                        expand: true,
+                child: e.page == EditorPage.dock
+                    ? DockPage(
+                        e: e,
+                        width: width - 2 * Space.xl,
+                        padding: pad,
+                        trailing: [
+                          const SizedBox(height: Space.xl),
+                          reset,
+                        ],
+                        bottom: tail + MediaQuery.paddingOf(context).bottom,
+                      )
+                    : SingleChildScrollView(
+                        padding: pad,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            AdjustList(e: e, width: width - 2 * Space.xl),
+                            const SizedBox(height: Space.m),
+                            reset,
+                            bottom,
+                          ],
+                        ),
                       ),
-                      SizedBox(height: tail + MediaQuery.paddingOf(context).bottom),
-                    ],
-                  ),
-                ),
               ),
             ),
           ),
@@ -429,4 +464,42 @@ class _Sheet extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A page's name in the sheet's header: the page showing is underlined. Both are white; the line says which.
+class _Tab extends StatelessWidget {
+  const _Tab({required this.label, required this.selected, required this.onTap});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    label: label,
+    hint: selected ? 'Opens or closes the $label sheet' : 'Shows $label in the sheet',
+    excludeSemantics: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Sizes.minTap),
+        child: IntrinsicWidth(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: Space.xs),
+              Text(label, style: Type.heading),
+              const SizedBox(height: 6),
+              SizedBox(height: 2, child: ColoredBox(color: selected ? Palette.white : const Color(0x00FFFFFF))),
+              const SizedBox(height: Space.xs),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }

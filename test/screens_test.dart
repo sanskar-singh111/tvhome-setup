@@ -20,6 +20,7 @@ import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/setup_journal.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/editor/dock_page.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/theme_question.dart';
@@ -295,6 +296,85 @@ void main() {
     expect(tv.apps[1].name, 'Its TV label');
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/13-editor-app-pictures.png'));
   });
+  // ---- The Dock page ----
+
+  /// The editor on a TV with the launcher's dock apps and a few more, each with a picture from the TV.
+  Future<DemoController> dockTv(WidgetTester t) async {
+    final c = controllerAt(SetupStep.done)
+      ..editing = true
+      ..homeApps = MiniApps.demoApps;
+    c.appArt = (await t.runAsync(() => appPictures(MiniApps.forTv(MiniApps.demoApps))))!;
+    return c;
+  }
+
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 30; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  List<String> dockShown(WidgetTester t) {
+    final tv = t.widget<MiniTv>(find.byType(MiniTv));
+    return [for (final a in tv.apps.take(5)) a.name];
+  }
+
+  testWidgets('14 the Dock page: drag to reorder, glow colour and a line, all on the mini TV at once', (t) async {
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Dock page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Dock'));
+    await settle(t);
+    expect(find.text('Drag an app to move it.'), findsOneWidget);
+    expect(dockShown(t), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+
+    // Picking Netflix focuses it on the mini TV.
+    await t.tap(find.widgetWithText(DockRow, 'Netflix'));
+    await settle(t);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).focus, 1);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/14-editor-dock.png'));
+
+    // With a mouse, a row moves straight away: YouTube dragged below Prime Video.
+    final from = t.getCenter(find.widgetWithText(DockRow, 'YouTube'));
+    final to = t.getCenter(find.widgetWithText(DockRow, 'Prime Video'));
+    final g = await t.startGesture(from, kind: ui.PointerDeviceKind.mouse);
+    for (var i = 1; i <= 10; i++) {
+      await g.moveTo(Offset(from.dx, from.dy + (to.dy - from.dy) * i / 10));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    await g.up();
+    await settle(t);
+    expect(dockShown(t), ['Netflix', 'JioHotstar', 'Prime Video', 'YouTube', 'NetMirror']);
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+
+    // A colour by hand: the switch off, then a swatch. The glow is off in Dusk Peaks: it can be turned on here.
+    final fromPicture = find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Glow colour from its picture');
+    await t.ensureVisible(fromPicture);
+    await t.tap(fromPicture);
+    await settle(t);
+    await t.ensureVisible(find.bySemanticsLabel('Glow colour #1DB954'));
+    await t.tap(find.bySemanticsLabel('Glow colour #1DB954'));
+    await settle(t);
+    await t.ensureVisible(find.text('Turn the glow on'));
+    await t.tap(find.text('Turn the glow on'));
+    await settle(t);
+    final tv = t.widget<MiniTv>(find.byType(MiniTv));
+    expect(tv.apps.first.glowColor, const Color(0xFF1DB954));
+    expect(tv.config['app_glow'], isTrue);
+
+    // A line above the dock, typed: the mini TV shows it as it's typed.
+    await t.ensureVisible(find.text('Add a line'));
+    await t.tap(find.text('Add a line'));
+    await settle(t);
+    await t.enterText(find.byType(EditableText).last, 'Still watching?');
+    await settle(t);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).config['dock_taglines'], {
+      'com.netflix.ninja': ['Still watching?'],
+    });
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/14b-editor-dock-changed.png'));
+  });
+
   testWidgets('12 look around without a TV', (t) async {
     // A first launch: no TV found or connected yet. scanning stands in for a scan, so the test never touches the
     // network.
@@ -324,7 +404,7 @@ void main() {
     final tv = t.widget<MiniTv>(find.byType(MiniTv));
     expect(tv.config['always_show_names'], isTrue);
     expect(tv.config['dock_opacity'], 70, reason: 'Ruska\'s own value');
-    expect(tv.apps.map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+    expect(tv.apps.map((a) => a.name).take(5), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
     expect(tv.art, isEmpty, reason: 'letter tiles without a TV');
     expect(find.text('Put on TV'), findsNothing, reason: 'still nothing to send to');
     expect(find.text('Connect a TV to apply this'), findsOneWidget);
@@ -548,6 +628,30 @@ void main() {
     expect(find.text('Connect a TV to apply this'), findsOneWidget);
     expect(find.text('Put on TV'), findsNothing);
   });
+  testWidgets('p14 the Dock page on a phone: touch and hold to move an app', (t) async {
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Dock page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Dock'));
+    await settle(t);
+    expect(find.text('Touch and hold an app, then drag it to move it.'), findsOneWidget);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p14-editor-dock.png'));
+
+    // A plain drag scrolls the sheet; touch and hold, then drag, moves the app.
+    final from = t.getCenter(find.widgetWithText(DockRow, 'Netflix'));
+    final to = t.getCenter(find.widgetWithText(DockRow, 'YouTube'));
+    final g = await t.startGesture(from);
+    await t.pump(const Duration(milliseconds: 600));
+    for (var i = 1; i <= 10; i++) {
+      await g.moveTo(Offset(from.dx, from.dy + (to.dy - from.dy - 20) * i / 10));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    await g.up();
+    await settle(t);
+    expect(dockShown(t).take(2), ['Netflix', 'YouTube']);
+    expect(t.takeException(), isNull);
+  });
+
   for (final (bar, name) in const [(48.0, 'three-button'), (24.0, 'gesture')]) {
     testWidgets('p10c editor with the $name navigation bar keeps Adjust and Put on TV above it', (t) async {
       t.view.padding = FakeViewPadding(bottom: bar);

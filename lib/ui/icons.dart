@@ -33,4 +33,5 @@ abstract final class AppIcons {
   static const IconData send = Icons.cast_rounded;
   static const IconData folder = Icons.folder_open_rounded;
   static const IconData more = Icons.more_horiz_rounded;
+  static const IconData drag = Icons.drag_indicator_rounded;
 }

@@ -95,6 +95,33 @@ labels come from package info, which only has the ones an app gives as plain tex
 names; Look around without a TV always does. `tool/emulator_art_test.dart` checks pictures and labels against an
 emulator, and `tool/editor_frames_test.dart` times the editor's frames with letters and with pictures.
 
+## The Dock page
+
+The editor's second page (Dock in the side bar on a computer, the Dock tab of the sheet on a phone) edits the dock
+with the launcher's own keys, per theme, and every change shows at once on the mini TV, which moves its focus to the
+app being edited:
+
+- **Order, adding and taking out** write `dock_apps`, the list the launcher puts first, in order. Unset, the launcher
+  uses its own list; an empty list is an empty dock. The dock has one place per app in a row (`columns`); with
+  `fill_dock` (on unless a theme turns it off) free places take the TV's other apps by name, as the mini TV shows. An
+  app the TV doesn't have stays in the list and takes no place. On a computer a row is dragged with the mouse (or moved
+  with the arrow buttons and the row's accessibility actions); on a phone a row is touched and held, then dragged.
+  The launcher drops a reorder made on the TV itself when `dock_apps` changes.
+- **Glow colour** writes `app_colors` (`{"package": "#RRGGBB"}`). Without one, the glow comes from the app's picture as
+  the launcher takes it (`AppAdapter.vividColor`, ported in `lib/editor/app_colour.dart`): the picture drawn at 12 by
+  12, the most saturated pixel that isn't dark, lifted a little; a picture with no real colour gives its average,
+  at least 55 % bright. Letter tiles glow in their own colour. When the theme has the glow off (`app_glow`), the page
+  says so and offers to turn it on.
+- **Lines above the dock** write `dock_taglines` (`{"package": ["line", ...]}`), shown while the app has focus in
+  place of its name; blank lines are kept while typing and left out of what is sent.
+
+Put on TV works as for Adjust: the playback check, the backup (Undo everything covers it), then only the files whose
+checksum differs, so a dock change sends `config.json` alone, and the log names the keys that changed. The theme check
+allows the three keys. `test/dock_test.dart` covers the keys, the colour sampling and what is sent, the screenshots
+are `14-editor-dock`, `14b-editor-dock-changed` and `p14-editor-dock`, and `tool/emulator_dock_test.dart` puts a dock
+change on an emulator, checks what arrived and that Undo everything leaves the emulator as it was.
+`tool/dock_frames_test.dart` times dock edits against Adjust changes on both layouts.
+
 ## The Android app
 
 The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup`, `android/`).
@@ -185,7 +212,7 @@ lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
              the unfinished-setup note, and the interfaces the Android app fills in: host_services.dart)
   setup/     the six setup steps and their controller
-  editor/    the editor screen and the mini TV
+  editor/    the editor screen, its Theme and Dock pages, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
   platform/  the OS around the app: power, frame times, Save dialog, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox

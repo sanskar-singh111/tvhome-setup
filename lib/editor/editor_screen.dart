@@ -16,7 +16,9 @@ import '../ui/controls.dart';
 import '../ui/form_factor.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
+import '../ui/motion.dart';
 import '../ui/tokens.dart';
+import 'dock_page.dart';
 import 'editor_controller.dart';
 import 'editor_phone.dart';
 import 'mini_tv.dart';
@@ -59,7 +61,7 @@ class EditorScreen extends StatelessWidget {
             const SizedBox(width: Space.xl),
             SizedBox(
               width: Sizes.adjustPanel,
-              child: _AdjustPanel(e: e),
+              child: e.page == EditorPage.dock ? _DockPanel(e: e) : _AdjustPanel(e: e),
             ),
           ],
         ),
@@ -118,8 +120,18 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
           const SizedBox(height: Space.xl),
-          const _NavItem(icon: AppIcons.palette, label: 'Theme', selected: true),
-          const _NavItem(icon: AppIcons.apps, label: 'Dock'),
+          _NavItem(
+            icon: AppIcons.palette,
+            label: 'Theme',
+            selected: e.page == EditorPage.theme,
+            onTap: () => e.showPage(EditorPage.theme),
+          ),
+          _NavItem(
+            icon: AppIcons.apps,
+            label: 'Dock',
+            selected: e.page == EditorPage.dock,
+            onTap: () => e.showPage(EditorPage.dock),
+          ),
           const _NavItem(icon: AppIcons.clock, label: 'Clock'),
           const _NavItem(icon: AppIcons.image, label: 'Wallpaper'),
           const Spacer(),
@@ -151,38 +163,75 @@ class _Sidebar extends StatelessWidget {
   }
 }
 
-/// A section in the sidebar. Only Theme exists so far; the rest show what's coming, at the disabled opacity.
-class _NavItem extends StatelessWidget {
-  const _NavItem({required this.icon, required this.label, this.selected = false});
+/// A section in the sidebar: Theme and Dock so far; the rest show what's coming, at the disabled opacity.
+class _NavItem extends StatefulWidget {
+  const _NavItem({required this.icon, required this.label, this.selected = false, this.onTap});
   final IconData icon;
   final String label;
   final bool selected;
 
+  /// Null for a section that's still to come.
+  final VoidCallback? onTap;
+
+  @override
+  State<_NavItem> createState() => _NavItemState();
+}
+
+class _NavItemState extends State<_NavItem> {
+  bool _hover = false, _focused = false;
+
   @override
   Widget build(BuildContext context) {
+    final w = widget, enabled = w.onTap != null;
     final row = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: Sizes.minTap),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Space.m, vertical: 10),
         child: Row(
           children: [
-            Icon(icon, color: Palette.white, size: 20),
+            Icon(w.icon, color: Palette.white, size: 20),
             const SizedBox(width: Space.m),
-            Text(label, style: selected ? Type.label : Type.body),
+            Text(w.label, style: w.selected ? Type.label : Type.body),
           ],
         ),
       ),
     );
+    final Widget shown;
+    if (w.selected) {
+      shown = GlassCard(padding: EdgeInsets.zero, radius: Radii.button, selected: true, child: row);
+    } else if (!enabled) {
+      shown = Opacity(opacity: Palette.disabledOpacity, child: row);
+    } else {
+      // Hover and keyboard focus show as the card's edge fading in; nothing moves.
+      shown = Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedOpacity(
+              opacity: _hover || _focused ? 1 : 0,
+              duration: Motion.fade(context, Motion.quick),
+              child: GlassCard(padding: EdgeInsets.zero, radius: Radii.button, child: const SizedBox.expand()),
+            ),
+          ),
+          row,
+        ],
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.xs),
       child: Semantics(
-        selected: selected,
-        enabled: selected,
-        label: selected ? label : '$label, coming later',
+        button: enabled,
+        selected: w.selected,
+        enabled: enabled || w.selected,
+        label: enabled || w.selected ? w.label : '${w.label}, coming later',
         excludeSemantics: true,
-        child: selected
-            ? GlassCard(padding: EdgeInsets.zero, radius: Radii.button, selected: true, child: row)
-            : Opacity(opacity: Palette.disabledOpacity, child: row),
+        child: FocusableActionDetector(
+          enabled: enabled && !w.selected,
+          mouseCursor: enabled && !w.selected ? SystemMouseCursors.click : SystemMouseCursors.basic,
+          onShowHoverHighlight: (v) => setState(() => _hover = v),
+          onShowFocusHighlight: (v) => setState(() => _focused = v),
+          actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => w.onTap?.call())},
+          child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: w.selected ? null : w.onTap, child: shown),
+        ),
       ),
     );
   }
@@ -298,6 +347,7 @@ class _Centre extends StatelessWidget {
                     wallpaper: wallpaperOf(c.selectedTheme),
                     apps: e.apps,
                     art: e.art.images,
+                    focus: e.tvFocus,
                     now: c.env.fixedTime,
                     // The other themes, so switching to one draws it at once.
                     preload: [
@@ -351,6 +401,43 @@ class _AdjustPanel extends StatelessWidget {
               child: SingleChildScrollView(
                 child: AdjustList(e: e, width: Sizes.adjustPanel - 2 * Space.xl),
               ),
+            ),
+          ),
+          const SizedBox(height: Space.m),
+          AppButton.secondary(label: 'Reset to the theme', onPressed: e.hasOverrides ? e.reset : null, expand: true),
+        ],
+      ),
+    );
+  }
+}
+
+/// The Dock page in the right-hand panel: the same list, colour and lines as the phone's sheet.
+class _DockPanel extends StatelessWidget {
+  const _DockPanel({required this.e});
+  final EditorController e;
+
+  @override
+  Widget build(BuildContext context) {
+    const inner = Sizes.adjustPanel - 2 * Space.xl;
+    return Glass(
+      padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, Space.xl, Space.l),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(header: true, child: Text('Dock', style: Type.heading)),
+          const SizedBox(height: Space.xs),
+          Text(e.theme.manifest.name, style: Type.bodySmall),
+          const SizedBox(height: Space.l),
+          Expanded(
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+                stops: [0, 0.94, 1],
+              ).createShader(r),
+              child: DockPage(e: e, width: inner, bottom: Space.xl),
             ),
           ),
           const SizedBox(height: Space.m),

@@ -36,6 +36,7 @@ class MiniTv extends StatefulWidget {
     this.frame = true,
     this.preload = const [],
     this.art = const {},
+    this.focus = 0,
   });
 
   /// The theme's config.json as edited.
@@ -58,6 +59,10 @@ class MiniTv extends StatefulWidget {
 
   /// The TV's own app pictures by package, already decoded (AppArtImages); an app without one gets its letter tile.
   final Map<String, ui.Image> art;
+
+  /// The dock tile in focus (0 is the first). A change glides the focus there with the launcher's spring, as the
+  /// remote's Left and Right would.
+  final int focus;
 
   @override
   State<MiniTv> createState() => MiniTvState();
@@ -91,9 +96,13 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _apply();
+    _jumpTo(_home);
     _now = widget.now ?? DateTime.now();
     _scheduleMinute();
   }
+
+  /// Where focus rests: the tile asked for, or the first when the dock has no such place.
+  int get _home => widget.focus < _layout.columns && widget.focus < widget.apps.length ? widget.focus : 0;
 
   void _apply() {
     _look = HomeLook.fromConfig(widget.config);
@@ -113,8 +122,15 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _apply();
     if (oldWidget.wallpaper != widget.wallpaper) _resolve();
     if (widget.now != oldWidget.now) _now = widget.now ?? DateTime.now();
+    if (_focus != _home && _back?.isActive != true) {
+      // The tile asked for moved, or the dock changed under it.
+      if (widget.focus != oldWidget.focus && _canMove) {
+        _moveTo(_home);
+      } else {
+        _jumpTo(_home);
+      }
+    }
     if (before.focusOvershoot != _look.focusOvershoot || before.advancedEffects != _look.advancedEffects) _showFocus();
-    if (_focus >= _layout.columns) _jumpTo(0);
   }
 
   void _resolve() {
@@ -147,13 +163,15 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   }
 
   /// Steps focus to the next dock app and back, with the launcher's spring and zoom for the current setting.
+  bool get _canMove => !(MediaQuery.maybeDisableAnimationsOf(context) ?? false) && _look.animations;
+
   void _showFocus() {
     _back?.cancel();
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) return;
-    if (!_look.animations || _layout.columns < 2) return;
-    _moveTo(1);
+    if (!_canMove || _layout.columns < 2 || widget.apps.length < 2) return;
+    final home = _home;
+    _moveTo(home + 1 < math.min(_layout.columns, widget.apps.length) ? home + 1 : home - 1);
     _back = Timer(const Duration(milliseconds: 1100), () {
-      if (mounted) _moveTo(0);
+      if (mounted) _moveTo(_home);
     });
   }
 
@@ -191,7 +209,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   void _schedulePreload(Size size, double scale, double dpr) {
     final looks = [(config: widget.config, wallpaper: widget.wallpaper), ...widget.preload];
     final key =
-        '${size.width}:$dpr:${widget.apps.length}:${Object.hashAll([for (final l in widget.apps) l.color])}:'
+        '${size.width}:$dpr:${widget.apps.length}:${Object.hashAll([for (final l in widget.apps) l.glowColor])}:'
         '${jsonEncode([for (final l in looks) '${l.wallpaper.hashCode}${jsonEncode(l.config)}'])}';
     if (key == _preloadedFor) return;
     _preloadedFor = key;
@@ -236,7 +254,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
       final layout = HomeLayout.of(look, appCount: widget.apps.length);
       if (layout.cards.isEmpty) continue;
       final g = _GlassPainter.geometry(look, layout, scale, dpr);
-      final accents = look.appGlow ? {for (final a in widget.apps) a.color} : const <Color>{};
+      final accents = look.appGlow ? {for (final a in widget.apps) a.glowColor} : const <Color>{};
       for (final accent in <Color?>[null, ...accents]) {
         if (stale()) return;
         await _bakery.bake('glass', g.key, '${accent?.toARGB32() ?? 0}', g.px, g.py, (c) {
@@ -276,7 +294,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     final look = _look, layout = _layout;
     final focused = _app(_focus);
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1;
-    final glowColor = focused?.color ?? const Color(0xFF444444);
+    final glowColor = focused?.glowColor ?? const Color(0xFF444444);
     final screen = LayoutBuilder(
       builder: (context, box) {
         final scale = box.maxWidth / HomeLayout.screen.width;

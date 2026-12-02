@@ -9,11 +9,20 @@ import 'dart:ui' show Color;
 enum MiniMark { initial, ring, play }
 
 class MiniApp {
-  const MiniApp(this.package, this.name, this.color, {this.mark = MiniMark.initial, this.banner});
+  const MiniApp(this.package, this.name, this.color, {this.mark = MiniMark.initial, this.banner, this.glow});
   final String package, name;
 
-  /// The icon's colour, and the glow's (the launcher samples the most vivid colour of the app's artwork).
+  /// The letter tile's colour, and the glow's unless [glow] says otherwise.
   final Color color;
+
+  /// The glow's colour when it isn't [color]: the theme's app_colors, else the colour the launcher samples from the
+  /// app's picture (app_colour.dart).
+  final Color? glow;
+
+  /// What the glow and the focus glass take.
+  Color get glowColor => glow ?? color;
+
+  MiniApp withGlow(Color? g) => g == glow ? this : MiniApp(package, name, color, mark: mark, banner: banner, glow: g);
   final MiniMark mark;
 
   /// A banner tile: the card is this colour all over and shows the mark and the name across it.
@@ -54,30 +63,51 @@ abstract final class MiniApps {
     'com.android.tv.settings': ('Settings', Color(0xFF5F6368)),
   };
 
+  /// The apps a TV has in Look around without a TV: the launcher's dock apps, and a few more to add to it.
+  static const demoApps = [
+    ...dockApps,
+    'com.spotify.tv.android',
+    'com.disney.disneyplus',
+    'com.google.android.youtube.tvmusic',
+    'com.plexapp.android',
+    'org.xbmc.kodi',
+    'com.android.vending',
+  ];
+
   /// What the launcher doesn't show as a tile by default: itself, its family, and hidden_apps (the Live TV app). A
   /// TV's own list (launcher 2.9) can show the family's other launcher.
   static const _self = 'io.github.sanskar_singh111.tvhome';
   static const _never = {_self, 'com.gathin.tvhome', 'com.mediatek.wwtv.tvcenter'};
 
-  /// The TV's apps (its LEANBACK_LAUNCHER entries) in the launcher's order: dock_apps first in their order, then the
-  /// rest by name (AppAdapter.reload, ignoring case). Without a TV (or a TV that didn't say), the launcher's own dock
-  /// list stands in. [labels] are the TV's names by package; an app without one keeps the name here. [fromHome]: the
-  /// list is the launcher's own (launcher 2.9, the apps Home shows), taken as it is; otherwise the apps the launcher
-  /// never shows by default are left out.
-  static List<MiniApp> forTv(List<String>? tvApps, {Map<String, String> labels = const {}, bool fromHome = false}) {
+  /// The TV's apps (its LEANBACK_LAUNCHER entries) in the launcher's order: [dock] (the theme's dock_apps, else the
+  /// launcher's own) first in its order, skipping any the TV doesn't have, then the rest by name (AppAdapter.reload,
+  /// ignoring case), which also fill the dock's free places (fill_dock). Without a TV (or a TV that didn't say), the
+  /// launcher's own dock list stands in. [labels] are the TV's names by package; an app without one keeps the name
+  /// here. [glows] are each app's glow colour where it isn't its letter tile's. [fromHome]: the list is the launcher's
+  /// own (launcher 2.9, the apps Home shows), taken as it is; otherwise the apps the launcher never shows by default
+  /// are left out.
+  static List<MiniApp> forTv(
+    List<String>? tvApps, {
+    List<String> dock = dockApps,
+    Map<String, String> labels = const {},
+    Map<String, Color> glows = const {},
+    bool fromHome = false,
+  }) {
     final have = [
       for (final p in (tvApps == null || tvApps.isEmpty ? dockApps : tvApps))
         if (fromHome ? p != _self : !_never.contains(p)) p,
     ];
-    final dock = [
-      for (final p in dockApps)
-        if (have.contains(p)) of(p, label: labels[p]),
+    final haveSet = have.toSet(), dockSet = dock.toSet();
+    MiniApp app(String p) => of(p, label: labels[p]).withGlow(glows[p]);
+    final docked = [
+      for (final p in dock.toSet())
+        if (haveSet.contains(p)) app(p),
     ];
     final rest = [
       for (final p in have)
-        if (!dockApps.contains(p)) of(p, label: labels[p]),
+        if (!dockSet.contains(p)) app(p),
     ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    return [...dock, ...rest];
+    return [...docked, ...rest];
   }
 
   /// A known app by its name and colour; any other by a name made from its package and a calm colour of its own.

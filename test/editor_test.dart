@@ -94,7 +94,8 @@ void main() {
     final c = SetupController(env)..openDemo();
     expect([c.demo, c.editing, c.connected, c.scanning], [true, true, false, false]);
     final e = EditorController(c);
-    expect(e.apps.map((a) => a.package), MiniApps.dockApps, reason: 'the launcher\'s own dock apps');
+    expect(e.apps.map((a) => a.package).take(5), MiniApps.dockApps, reason: 'the launcher\'s own dock apps');
+    expect(e.apps.map((a) => a.package).skip(5), containsAll(['com.spotify.tv.android', 'org.xbmc.kodi']));
     e.set(adj('columns'), 6);
     e.chooseTheme(env.themes[1]);
     expect(e.config['dock_opacity'], 70);

@@ -75,6 +75,8 @@ class _GlassFieldState extends State<GlassField> {
             inputFormatters: widget.inputFormatters,
             style: Type.body,
             cursorColor: Palette.white,
+            // Room for the field's own box below the text, and the sheet's fade, when the keyboard brings it into view.
+            scrollPadding: const EdgeInsets.all(56),
             decoration: InputDecoration(
               isCollapsed: true,
               border: InputBorder.none,

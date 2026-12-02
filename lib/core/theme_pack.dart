@@ -83,7 +83,8 @@ class ThemePack {
     r'^(config\.json|wallpaper\.(jpg|png)|[a-z0-9_-]+/[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)|wallpapers/captions\.txt)$',
   );
 
-  /// The config keys a shared theme may set: the look, not the TV's own wiring (inputs, Live TV, vendor actions).
+  /// The config keys a shared theme may set: the look and the dock, not the TV's own wiring (inputs, Live TV, vendor
+  /// actions).
   static const knownKeys = {
     'background_color',
     'wallpaper',
@@ -108,6 +109,9 @@ class ThemePack {
     'animations',
     'advanced_effects',
     'fill_dock',
+    'dock_apps',
+    'app_colors',
+    'dock_taglines',
     'reorder_button',
     'library_button',
     'app_library',
