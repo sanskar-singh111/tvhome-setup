@@ -6,10 +6,18 @@
 // The Dock page edits three of the launcher's keys, read the way Config.java reads them: dock_apps (the dock's apps in
 // order; the launcher's own list when a theme doesn't set it), app_colors (a glow colour by package, instead of the
 // one sampled from the app's picture) and dock_taglines (lines above the dock by package).
+//
+// The Wallpaper page puts a photo of the person's own in place of the theme's wallpaper.jpg (wallpaper_photo.dart), per
+// theme like every other change, and sets wallpaper_dim. The photo is prepared for the TV when its crop settles, and
+// Put on TV waits for that.
+import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui show Image, Rect, instantiateImageCodec;
 import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show ImageProvider, MemoryImage;
+import 'package:flutter/scheduler.dart';
 
 import '../core/theme_pack.dart';
 import '../setup/setup_controller.dart';
@@ -17,6 +25,7 @@ import 'app_art_images.dart';
 import 'app_colour.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
+import 'wallpaper_photo.dart';
 
 enum AdjustKind { toggle, slider, stepper }
 
@@ -88,8 +97,8 @@ const adjustments = [
 
 enum SendState { idle, sending, sent, failed }
 
-/// The editor's pages: the theme and its Adjust controls, and the dock's apps.
-enum EditorPage { theme, dock }
+/// The editor's pages: the theme and its Adjust controls, the dock's apps, and the wallpaper.
+enum EditorPage { theme, dock, wallpaper }
 
 /// One app in the dock list: [onTv] false when the TV doesn't have it (the launcher skips it), [inDock] false when
 /// it comes after the dock's places.
@@ -129,6 +138,30 @@ abstract final class DockKeys {
   static Map<String, List<String>> linesOf(Object? v) => HomeLook.fromConfig({lines: v}).dockTaglines;
 }
 
+/// A photo in place of a theme's wallpaper: the photo as opened, its crop, and the picture made for the TV from it.
+class ThemePhoto {
+  ThemePhoto(this.id, this.source);
+
+  /// Which photo this is (a count of the photos opened), so a new one with the same crop still differs.
+  final int id;
+  final PhotoSource source;
+  PhotoCrop crop = const PhotoCrop();
+
+  /// True while a finger or the mouse moves the crop.
+  bool moving = false;
+
+  /// The TV's picture for [preparedFor], and the editor's backdrop from it.
+  PreparedPhoto? prepared;
+  PhotoCrop? preparedFor;
+  MemoryImage? image;
+  Future<void>? preparing;
+
+  /// What went wrong making the TV's picture, in words.
+  String? problem;
+
+  bool get ready => prepared != null && preparedFor == crop && !moving;
+}
+
 class EditorController extends ChangeNotifier {
   EditorController(this.setup) {
     // What setup just put on the TV counts as already there; a TV that kept its own theme has none of ours.
@@ -149,10 +182,20 @@ class EditorController extends ChangeNotifier {
     });
   }
 
+  bool _disposed = false;
+
   @override
   void dispose() {
+    _disposed = true;
     setup.removeListener(_syncArt);
     art.dispose();
+    _prepareTimer?.cancel();
+    // The editor fades out with its last frame still showing the photo: let go of it once that's over.
+    for (final p in _photos.values) {
+      _releaseLater(p.source);
+    }
+    _photos.clear();
+    photoShown.dispose();
     super.dispose();
   }
 
@@ -172,6 +215,13 @@ class EditorController extends ChangeNotifier {
     if (p == page) return;
     page = p;
     notifyListeners();
+  }
+
+  /// Back from the Dock or Wallpaper page goes to the Theme page, the editor's top level. False when already there.
+  bool backAPage() {
+    if (page == EditorPage.theme) return false;
+    showPage(EditorPage.theme);
+    return true;
   }
 
   ThemePack get theme => setup.selectedTheme;
@@ -204,12 +254,13 @@ class EditorController extends ChangeNotifier {
 
   void reset() {
     setup.log.add('editor: reset ${theme.manifest.id} to the theme');
+    _dropPhoto(theme.manifest.id);
     _mine.clear();
     _typing.removeWhere((k, _) => k.startsWith('${theme.manifest.id}/'));
     _changedLocally();
   }
 
-  bool get hasOverrides => _mine.isNotEmpty;
+  bool get hasOverrides => _mine.isNotEmpty || _photos.containsKey(theme.manifest.id);
 
   /// The theme's config.json as edited, for the mini TV: the same map until something changes, and what the Dock page
   /// reads from it, read once per change.
@@ -434,6 +485,194 @@ class EditorController extends ChangeNotifier {
     );
   }
 
+  // ---- Wallpaper ----
+
+  final Map<String, ThemePhoto> _photos = {};
+  int _photoCount = 0;
+
+  /// The edited theme's photo, if it has one.
+  ThemePhoto? get photo => _photos[theme.manifest.id];
+
+  /// Bumped when a theme's prepared photo changes, for what shows it outside the editor's own pages (the backdrop).
+  final photoShown = ValueNotifier<int>(0);
+
+  /// Opening a photo: true while it's read, and what went wrong if it couldn't be.
+  bool openingPhoto = false;
+  String? photoProblem;
+
+  void showPhotoProblem(String? message) {
+    photoProblem = message;
+    notifyListeners();
+  }
+
+  /// A theme's wallpaper as edited: its photo's picture for the TV once one is made, else null (the theme's own).
+  ImageProvider? photoImageOf(ThemePack t) => _photos[t.manifest.id]?.image;
+
+  /// The edited theme's photo for the mini TV, while it's being cropped and after.
+  ({ui.Image image, ui.Rect src, bool live})? get miniTvPhoto {
+    final p = photo;
+    if (p == null) return null;
+    return (image: p.source.image, src: p.crop.rectIn(p.source.size), live: p.moving);
+  }
+
+  /// Opens [bytes] as a photo for the edited theme, its largest 16:9 part in the middle to start with.
+  Future<void> usePhoto(Uint8List bytes) async {
+    if (openingPhoto) return;
+    final id = theme.manifest.id;
+    openingPhoto = true;
+    photoProblem = null;
+    notifyListeners();
+    final PhotoSource source;
+    try {
+      source = await openPhoto(bytes);
+    } on PhotoProblem catch (e) {
+      setup.log.add('wallpaper: photo not opened: ${e.message}');
+      openingPhoto = false;
+      photoProblem = e.message;
+      if (!_disposed) notifyListeners();
+      return;
+    } catch (e) {
+      setup.log.add('wallpaper: photo not opened: $e');
+      openingPhoto = false;
+      photoProblem = 'This photo couldn\'t be opened.';
+      if (!_disposed) notifyListeners();
+      return;
+    }
+    openingPhoto = false;
+    if (_disposed) {
+      source.dispose();
+      return;
+    }
+    // Only sizes go to the log: never the file's name or anything in it.
+    setup.log.add(
+      'wallpaper: photo opened, ${source.width} x ${source.height}, ${source.fileBytes ~/ 1024} KB, '
+      'kept at ${source.image.width} x ${source.image.height}',
+    );
+    _dropPhoto(id);
+    final p = _photos[id] = ThemePhoto(++_photoCount, source)..crop = const PhotoCrop().clampedTo(source.size);
+    _changedLocally();
+    unawaited(_prepare(p, id));
+  }
+
+  /// Moves or zooms the crop. [moving] while a finger or the mouse is still on it: the TV's picture is made once it
+  /// settles.
+  void setCrop(PhotoCrop crop, {bool moving = false}) {
+    final p = photo;
+    if (p == null) return;
+    final c = crop.clampedTo(p.source.size);
+    if (c == p.crop && p.moving == moving) return;
+    p.crop = c;
+    p.moving = moving;
+    _changedLocally();
+    if (!moving) _schedulePrepare(p, theme.manifest.id);
+  }
+
+  /// Back to the theme's own picture.
+  void removePhoto() {
+    if (!_photos.containsKey(theme.manifest.id)) return;
+    setup.log.mark('wallpaper: back to the theme\'s own picture');
+    _dropPhoto(theme.manifest.id);
+    _changedLocally();
+  }
+
+  void _dropPhoto(String id) {
+    final old = _photos.remove(id);
+    if (old == null) return;
+    photoShown.value++;
+    _releaseLater(old.source);
+  }
+
+  /// Lets go of a photo after [frames] more frames: what's on screen, or fading out, may still draw it until then.
+  static void _releaseLater(PhotoSource source, [int frames = 40]) {
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (frames <= 0) {
+        source.dispose();
+      } else {
+        _releaseLater(source, frames - 1);
+      }
+    });
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  Timer? _prepareTimer;
+
+  void _schedulePrepare(ThemePhoto p, String id) {
+    _prepareTimer?.cancel();
+    _prepareTimer = Timer(const Duration(milliseconds: 350), () => _prepare(p, id));
+  }
+
+  /// Makes the TV's picture for the photo's crop, once at a time; again if the crop moved meanwhile.
+  Future<void> _prepare(ThemePhoto p, String id) async {
+    _prepareTimer?.cancel();
+    while (p.preparing != null) {
+      await p.preparing;
+    }
+    if (_disposed || _photos[id] != p || p.ready) return;
+    final crop = p.crop;
+    final done = Completer<void>();
+    p.preparing = done.future;
+    final sw = Stopwatch()..start();
+    try {
+      final prepared = await preparePhoto(p.source, crop);
+      if (_disposed || _photos[id] != p) return;
+      p.prepared = prepared;
+      p.preparedFor = crop;
+      p.problem = null;
+      p.image = MemoryImage(prepared.jpeg);
+      photoShown.value++;
+      setup.log.add(
+        'wallpaper: prepared ${prepared.jpeg.length ~/ 1024} KB at quality ${prepared.quality} in '
+        '${sw.elapsedMilliseconds} ms${prepared.soft ? ' (small crop, may look soft)' : ''}',
+      );
+    } catch (e) {
+      setup.log.add('wallpaper: preparing failed: $e');
+      p.problem = 'The photo couldn\'t be prepared for the TV.';
+    } finally {
+      p.preparing = null;
+      done.complete();
+      if (!_disposed) notifyListeners();
+    }
+    if (!_disposed && _photos[id] == p && !p.moving && p.preparedFor != p.crop) await _prepare(p, id);
+  }
+
+  /// wallpaper_dim, as edited.
+  int get wallpaperDim => HomeLook.fromConfig(config).wallpaperDim;
+
+  void setWallpaperDim(int percent) {
+    setup.log.mark('wallpaper: dim $percent%');
+    final base = HomeLook.fromConfig(theme.config).wallpaperDim;
+    _setValue<int>('wallpaper_dim', percent.clamp(0, PhotoRules.maxDim), base, same: (a, b) => a == b);
+  }
+
+  /// The pixels behind the clock of each theme's own wallpaper, measured once.
+  final Map<String, Uint8List> _themeClock = {};
+  final Set<String> _measuring = {};
+
+  /// The pixels behind the clock in the wallpaper shown: the photo's, or the theme's own (measured once, off a
+  /// small decode). Null until known.
+  Uint8List? get clockSamples {
+    final p = photo;
+    if (p != null) return p.prepared?.clock;
+    final t = theme, id = t.manifest.id;
+    final known = _themeClock[id];
+    if (known != null || !_measuring.add(id)) return known;
+    final bytes = t.files['wallpaper.jpg'] ?? t.files['wallpaper.png'];
+    if (bytes == null) return _themeClock[id] = Uint8List(0);
+    () async {
+      try {
+        final codec = await ui.instantiateImageCodec(bytes, targetWidth: 960);
+        final frame = await codec.getNextFrame();
+        codec.dispose();
+        _themeClock[id] = await clockSamplesOf(frame.image);
+        frame.image.dispose();
+      } catch (_) {
+        _themeClock[id] = Uint8List(0);
+      }
+      if (!_disposed) notifyListeners();
+    }();
+    return null;
+  }
+
   /// Sets a key to [value], or drops the change when [value] is what the theme has anyway.
   void _setValue<T>(String key, T value, T base, {required bool Function(T a, T b) same}) {
     if (same(value, base)) {
@@ -444,20 +683,31 @@ class EditorController extends ChangeNotifier {
     _changedLocally();
   }
 
-  /// The config.json Put on TV sends.
-  Map<String, Object?> _sentConfig() => {...theme.config, ..._mine};
+  /// The config.json Put on TV sends. A photo is always shown, even by a theme that had its wallpaper off.
+  Map<String, Object?> _sentConfig() => {
+    ...theme.config,
+    ..._mine,
+    if (_photos.containsKey(theme.manifest.id)) 'wallpaper': true,
+  };
 
-  /// The theme as edited: its files, with config.json carrying the changes.
+  /// The theme as edited: its files, with config.json carrying the changes and wallpaper.jpg the photo when there is
+  /// one (prepared for its crop; Put on TV waits for that).
   ThemePack draft() {
     final config = _sentConfig();
+    final jpeg = photo?.prepared?.jpeg;
     return ThemePack(theme.manifest, {
-      ...theme.files,
+      for (final e in theme.files.entries)
+        if (jpeg == null || e.key != 'wallpaper.png') e.key: e.value,
       'config.json': Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(config))),
+      'wallpaper.jpg': ?jpeg,
     });
   }
 
-  String _key() =>
-      '${theme.manifest.id}:${jsonEncode(Map.fromEntries([..._mine.entries]..sort((a, b) => a.key.compareTo(b.key))))}';
+  String _key() {
+    final p = photo;
+    return '${theme.manifest.id}:${jsonEncode(Map.fromEntries([..._mine.entries]..sort((a, b) => a.key.compareTo(b.key))))}'
+        '${p == null ? '' : ':photo ${p.id} ${p.crop}'}';
+  }
 
   /// Whether the TV shows something other than what's on screen here.
   bool get unsent => _key() != _onTv;
@@ -476,6 +726,18 @@ class EditorController extends ChangeNotifier {
     send = SendState.sending;
     sendMessage = null;
     notifyListeners();
+    // A photo goes as the picture made for its crop: made now if the crop has only just settled.
+    final p = photo;
+    if (p != null && !p.ready) {
+      p.moving = false;
+      await _prepare(p, theme.manifest.id);
+      if (!p.ready) {
+        send = SendState.failed;
+        sendMessage = p.problem ?? 'The photo couldn\'t be prepared for the TV.';
+        notifyListeners();
+        return;
+      }
+    }
     final key = _key();
     final sent = _sentConfig(), before = _onTvConfig;
     final changed = before == null
@@ -485,6 +747,11 @@ class EditorController extends ChangeNotifier {
               if (jsonEncode(before[k]) != jsonEncode(sent[k])) k,
           ].join(', ');
     setup.log.add('editor: config.json changes: ${changed.isEmpty ? 'none' : changed}');
+    if (p?.prepared case final pp?) {
+      setup.log.add(
+        'editor: wallpaper.jpg is a photo, 1920 x 1080, ${pp.jpeg.length ~/ 1024} KB at quality ${pp.quality}',
+      );
+    }
     final error = await setup.putThemeOnTv(draft());
     send = error == null ? SendState.sent : SendState.failed;
     sendMessage = error;

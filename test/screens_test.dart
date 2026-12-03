@@ -22,6 +22,7 @@ import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
 import 'package:tvsetup/editor/dock_page.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
+import 'package:tvsetup/editor/wallpaper_page.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/theme_question.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
@@ -41,6 +42,7 @@ import 'core_test.dart' show deviceDump;
 import 'support/app_pictures.dart';
 import 'support/fonts.dart';
 import 'support/night_wave.dart';
+import 'support/photos.dart';
 
 class DemoController extends SetupController {
   DemoController(super.env, {this.launcherWasThere = false});
@@ -208,6 +210,12 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
     await expectLater(find.byType(Directionality).first, matchesGoldenFile('goldens/9-buttons-disabled.png'));
   });
+  testWidgets('3e model when the launcher is already installed', (t) async {
+    final c = controllerAt(SetupStep.modelCheck)
+      ..profile = DeviceProfile(DeviceInfo.parse(deviceDump(launcherLine: '    versionName=2.4')), launcher);
+    await shoot(t, c, '3e-model-check-installed');
+    expect(find.text('Already installed, version 2.4. Setup updates it to version 2.6.'), findsOneWidget);
+  });
   testWidgets('3d model at the smallest window', (t) async {
     await shoot(t, controllerAt(SetupStep.modelCheck), '3d-model-check-960x640', size: const Size(960, 640));
   });
@@ -373,6 +381,72 @@ void main() {
     });
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/14b-editor-dock-changed.png'));
+  });
+
+  /// Opens the Wallpaper page and uses the test photo, waiting until the TV's picture is made.
+  Future<void> usePhotoOnPage(WidgetTester t, {bool bright = true}) async {
+    wallpaperPicker = () async => testPhoto(bright: bright);
+    addTearDown(() => wallpaperPicker = () async => null);
+    if (find.text('Use my own photo').evaluate().isEmpty) {
+      await t.tap(find.text('Wallpaper'));
+      await settle(t);
+    }
+    await t.ensureVisible(find.text('Use my own photo'));
+    await t.tap(find.text('Use my own photo'));
+    for (var i = 0; i < 200 && find.text('Ready for the TV').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    expect(find.text('Ready for the TV'), findsOneWidget);
+    await settle(t);
+  }
+
+  testWidgets('15 the Wallpaper page: a photo of my own, cropped on the mini TV, bright behind the clock', (t) async {
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Wallpaper page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Wallpaper'));
+    await settle(t);
+    expect(find.text('Use my own photo'), findsOneWidget);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/15-editor-wallpaper.png'));
+
+    await usePhotoOnPage(t);
+    final tv = t.widget<MiniTv>(find.byType(MiniTv));
+    expect(tv.photo, isNotNull);
+    expect(tv.photo!.src.width / tv.photo!.src.height, closeTo(16 / 9, 1e-6));
+    expect(find.text('Very bright behind the clock'), findsOneWidget);
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+
+    // Dragging the frame moves the crop, live on the mini TV.
+    final box = find.byType(CropBox);
+    final before = tv.photo!.src;
+    final g = await t.startGesture(t.getCenter(box));
+    for (var i = 1; i <= 8; i++) {
+      await g.moveBy(const Offset(0, 6));
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).photo!.live, isTrue);
+    await g.up();
+    await settle(t);
+    final after = t.widget<MiniTv>(find.byType(MiniTv)).photo!;
+    expect(after.live, isFalse);
+    expect(after.src.top, greaterThan(before.top));
+    for (var i = 0; i < 200 && find.text('Ready for the TV').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/15b-editor-wallpaper-photo.png'));
+
+    // The offered dim fixes it.
+    final dimTo = find.textContaining(RegExp(r'^Dim to \d+%$'));
+    await t.ensureVisible(dimTo);
+    await t.tap(dimTo);
+    await settle(t);
+    expect(find.text('Very bright behind the clock'), findsNothing);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).config['wallpaper_dim'], greaterThan(0));
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/15c-editor-wallpaper-dimmed.png'));
   });
 
   testWidgets('12 look around without a TV', (t) async {
@@ -650,6 +724,36 @@ void main() {
     await settle(t);
     expect(dockShown(t).take(2), ['Netflix', 'YouTube']);
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('p15 the Wallpaper page on a phone: the photo cropped, the mini TV above the sheet', (t) async {
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Wallpaper page', compare: false);
+    await settle(t);
+    await usePhotoOnPage(t);
+    expect(find.text('Drag the frame to move it. Pinch to zoom.'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p15-editor-wallpaper.png'));
+  });
+  testWidgets('p15b the sheet\'s three tabs fit the smallest phone, changed', (t) async {
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'small phone editor', size: const Size(360, 640), compare: false);
+    await settle(t);
+    await t.tap(find.text('Wallpaper'));
+    await settle(t);
+    await t.ensureVisible(find.text('Dim the wallpaper'));
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSlider && w.label == 'Dim the wallpaper'));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    expect(find.text('Dusk Peaks, changed'), findsOneWidget);
+  });
+  testWidgets('p16 Back on the editor\'s top level asks first', (t) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    await shootPhone(t, c, 'phone editor before Back', compare: false);
+    await t.binding.handlePopRoute();
+    await settle(t);
+    expect(find.text('Leave the editor?'), findsOneWidget);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p16-leave-editor.png'));
   });
 
   for (final (bar, name) in const [(48.0, 'three-button'), (24.0, 'gesture')]) {

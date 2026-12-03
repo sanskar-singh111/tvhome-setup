@@ -25,6 +25,10 @@ import 'home_look.dart';
 import 'mini_apps.dart';
 import '../ui/profile_knobs.dart';
 
+/// A photo being cropped: the picture, the part of it the TV shows, and whether it's moving (a finger or the mouse on
+/// the crop): while it moves the wallpaper is drawn straight from the photo on each frame instead of being baked.
+typedef MiniTvPhoto = ({ui.Image image, Rect src, bool live});
+
 class MiniTv extends StatefulWidget {
   const MiniTv({
     super.key,
@@ -37,6 +41,7 @@ class MiniTv extends StatefulWidget {
     this.preload = const [],
     this.art = const {},
     this.focus = 0,
+    this.photo,
   });
 
   /// The theme's config.json as edited.
@@ -63,6 +68,9 @@ class MiniTv extends StatefulWidget {
   /// The dock tile in focus (0 is the first). A change glides the focus there with the launcher's spring, as the
   /// remote's Left and Right would.
   final int focus;
+
+  /// A photo of the person's own, cropped: shown in place of [wallpaper].
+  final MiniTvPhoto? photo;
 
   @override
   State<MiniTv> createState() => MiniTvState();
@@ -238,9 +246,9 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
         img?.dispose();
         return;
       }
-      final v = _WallpaperPainter.variant(provider, img != null, look.background);
+      final v = _WallpaperPainter.variant(provider, img != null, look.background, dim: look.wallpaperDim);
       await _bakery.bake('wall', '$w:$h', v, w, h, (c) {
-        _WallpaperPainter.drawInto(c, img, look.background, Size(w.toDouble(), h.toDouble()));
+        _WallpaperPainter.drawInto(c, img, look.background, Size(w.toDouble(), h.toDouble()), dim: look.wallpaperDim);
       }, keep: _keepWalls);
       img?.dispose();
       await breathe();
@@ -306,7 +314,19 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              layer(_WallpaperPainter(_bakery, _wallpaper, widget.wallpaper, look.wallpaper, look.background, dpr)),
+              layer(
+                _WallpaperPainter(
+                  _bakery,
+                  widget.photo?.image ?? _wallpaper,
+                  widget.photo?.image ?? widget.wallpaper,
+                  look.wallpaper,
+                  look.background,
+                  dpr,
+                  src: widget.photo?.src,
+                  dim: look.wallpaperDim,
+                  live: widget.photo?.live ?? false,
+                ),
+              ),
               if (look.ambientGlow && !(profiling && Knobs.miniNoGlow))
                 layer(_GlowPainter(_bakery, look, glowColor, dpr)),
               if (!(profiling && Knobs.miniNoText)) layer(_HeaderPainter(look, _now, _use24h, scale)),
@@ -422,9 +442,20 @@ class _Bakery extends ChangeNotifier {
 /// How many variants of each kind stay baked: a few themes' wallpapers, the glass in a dozen colours.
 const _keepWalls = 4, _keepGlass = 16;
 
-/// background_color, then the wallpaper as the launcher shows it: centre-cropped to fill the screen.
+/// background_color, then the wallpaper as the launcher shows it: centre-cropped to fill the screen (or the part of a
+/// photo being cropped), with wallpaper_dim's black over it.
 class _WallpaperPainter extends CustomPainter {
-  _WallpaperPainter(this.bakery, this.image, this.source, this.on, this.background, this.dpr) : super(repaint: bakery);
+  _WallpaperPainter(
+    this.bakery,
+    this.image,
+    this.source,
+    this.on,
+    this.background,
+    this.dpr, {
+    this.src,
+    this.dim = 0,
+    this.live = false,
+  }) : super(repaint: bakery);
   final _Bakery bakery;
   final ui.Image? image;
 
@@ -434,14 +465,31 @@ class _WallpaperPainter extends CustomPainter {
   final Color background;
   final double dpr;
 
-  static String variant(Object? source, bool shown, Color background) =>
-      '${shown ? source.hashCode : 'none'}:${background.toARGB32()}';
+  /// The part of [image] shown; null is the launcher's centre crop.
+  final Rect? src;
 
-  static void drawInto(Canvas c, ui.Image? img, Color background, Size s) {
+  /// wallpaper_dim, in percent.
+  final int dim;
+
+  /// Drawn straight from the picture on every frame, never baked: a crop that's moving.
+  final bool live;
+
+  static String variant(Object? source, bool shown, Color background, {Rect? src, int dim = 0}) =>
+      '${shown ? source.hashCode : 'none'}:${background.toARGB32()}:$dim'
+      '${src == null ? '' : ':${src.left.round()},${src.top.round()},${src.width.round()}'}';
+
+  static void drawInto(Canvas c, ui.Image? img, Color background, Size s, {Rect? src, int dim = 0, bool fast = false}) {
     c.drawRect(Offset.zero & s, Paint()..color = background);
     if (img == null) return;
-    final src = centerCrop(img.width.toDouble(), img.height.toDouble(), s.width / s.height);
-    c.drawImageRect(img, src, Offset.zero & s, Paint()..filterQuality = FilterQuality.high);
+    final from = src ?? centerCrop(img.width.toDouble(), img.height.toDouble(), s.width / s.height);
+    c.drawImageRect(
+      img,
+      from,
+      Offset.zero & s,
+      Paint()..filterQuality = fast ? FilterQuality.medium : FilterQuality.high,
+    );
+    // The launcher draws the dim into the decoded picture: black at dim percent, over the wallpaper only.
+    if (dim > 0) c.drawRect(Offset.zero & s, Paint()..color = Color.fromARGB((dim * 255 / 100).round(), 0, 0, 0));
   }
 
   @override
@@ -449,16 +497,21 @@ class _WallpaperPainter extends CustomPainter {
     _counted('wallpaper');
     final w = (size.width * dpr).round(), h = (size.height * dpr).round();
     final img = on ? image : null;
-    final v = variant(source, img != null, background);
+    if (live) {
+      _counted('wallpaper live');
+      drawInto(canvas, img, background, size, src: src, dim: dim, fast: true);
+      return;
+    }
+    final v = variant(source, img != null, background, src: src, dim: dim);
     final baked = bakery.lookup('wall', '$w:$h', v);
     if (baked != null) {
       canvas.drawImageRect(baked, Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Offset.zero & size, Paint());
       return;
     }
     _counted('wallpaper unbaked');
-    drawInto(canvas, img, background, size);
+    drawInto(canvas, img, background, size, src: src, dim: dim);
     bakery.bake('wall', '$w:$h', v, w, h, (c) {
-      drawInto(c, img, background, Size(w.toDouble(), h.toDouble()));
+      drawInto(c, img, background, Size(w.toDouble(), h.toDouble()), src: src, dim: dim);
     }, keep: _keepWalls);
   }
 
@@ -474,7 +527,14 @@ class _WallpaperPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WallpaperPainter o) =>
-      o.image != image || o.source != source || o.on != on || o.background != background || o.dpr != dpr;
+      o.image != image ||
+      o.source != source ||
+      o.on != on ||
+      o.background != background ||
+      o.dpr != dpr ||
+      o.src != src ||
+      o.dim != dim ||
+      o.live != live;
 }
 
 /// ambient_glow, glow_style radial (MainActivity.setAmbient): a 480 x 270 white mask stretched over the screen and

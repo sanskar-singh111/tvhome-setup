@@ -22,9 +22,11 @@ import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import 'dock_page.dart';
+import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_screen.dart';
 import 'mini_tv.dart';
+import 'wallpaper_page.dart';
 import '../platform/android.dart';
 import '../ui/profile_knobs.dart';
 
@@ -203,6 +205,18 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     if (profiling && Knobs.hideUi) return const SizedBox.expand();
+    return EditorBack(e: e, closeSheet: _closeSheet, child: _build(context));
+  }
+
+  /// Back closes the sheet first when it's open (or opening).
+  bool _closeSheet() {
+    final closing = _sheet.isAnimating && _sheet.velocity < 0;
+    if (_sheet.value == 0 || closing) return false;
+    _settle(open: false);
+    return true;
+  }
+
+  Widget _build(BuildContext context) {
     return ListenableBuilder(
       listenable: Listenable.merge([e, e.setup, e.art]),
       builder: (context, _) => LayoutBuilder(
@@ -319,6 +333,7 @@ class _Content extends StatelessWidget {
             art: e.art.images,
             focus: e.tvFocus,
             now: c.env.fixedTime,
+            photo: e.miniTvPhoto,
             preload: [
               for (final t in c.env.themes)
                 if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
@@ -398,23 +413,25 @@ class _Sheet extends StatelessWidget {
                         ),
                         const SizedBox(width: Space.l),
                         _Tab(label: 'Dock', selected: e.page == EditorPage.dock, onTap: () => onTab(EditorPage.dock)),
+                        const SizedBox(width: Space.l),
+                        _Tab(
+                          label: 'Wallpaper',
+                          selected: e.page == EditorPage.wallpaper,
+                          onTap: () => onTab(EditorPage.wallpaper),
+                        ),
                         const SizedBox(width: Space.m),
+                        // The theme's name (and whether it's changed) takes what's left, shortened on a narrow phone.
                         Expanded(
                           child: Padding(
                             padding: const EdgeInsets.only(bottom: 12),
                             child: Text(
-                              e.theme.manifest.name,
+                              e.hasOverrides ? '${e.theme.manifest.name}, changed' : e.theme.manifest.name,
                               style: Type.bodySmall,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
                         ),
-                        if (e.hasOverrides)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text('Changed', style: Type.bodySmall),
-                          ),
                       ],
                     ),
                   ],
@@ -434,29 +451,40 @@ class _Sheet extends StatelessWidget {
                 child: child!,
               ),
               child: RepaintBoundary(
-                child: e.page == EditorPage.dock
-                    ? DockPage(
-                        e: e,
-                        width: width - 2 * Space.xl,
-                        padding: pad,
-                        trailing: [
-                          const SizedBox(height: Space.xl),
-                          reset,
-                        ],
-                        bottom: tail + MediaQuery.paddingOf(context).bottom,
-                      )
-                    : SingleChildScrollView(
-                        padding: pad,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            AdjustList(e: e, width: width - 2 * Space.xl),
-                            const SizedBox(height: Space.m),
-                            reset,
-                            bottom,
-                          ],
-                        ),
-                      ),
+                child: switch (e.page) {
+                  EditorPage.dock => DockPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    trailing: [
+                      const SizedBox(height: Space.xl),
+                      reset,
+                    ],
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.wallpaper => WallpaperPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    trailing: [
+                      const SizedBox(height: Space.xl),
+                      reset,
+                    ],
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.theme => SingleChildScrollView(
+                    padding: pad,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        AdjustList(e: e, width: width - 2 * Space.xl),
+                        const SizedBox(height: Space.m),
+                        reset,
+                        bottom,
+                      ],
+                    ),
+                  ),
+                },
               ),
             ),
           ),

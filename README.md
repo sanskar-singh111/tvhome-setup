@@ -51,6 +51,8 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
   Continue, Connect and Make these changes each run once at a time, so tapping again while one runs does nothing, and
   going Back stops a count without moving on (`test/link_drop_test.dart`). Found on a real phone: each extra tap on
   Continue used to start a count, and when the link closed each one entered Review changes with a partial count.
+- **Model check names the launcher already there.** When the launcher is on the TV, its line says "Already installed,
+  version X" (and that setup updates it, when this app carries a newer one) instead of "Can be installed".
 
 ## Look
 
@@ -122,6 +124,44 @@ are `14-editor-dock`, `14b-editor-dock-changed` and `p14-editor-dock`, and `tool
 change on an emulator, checks what arrived and that Undo everything leaves the emulator as it was.
 `tool/dock_frames_test.dart` times dock edits against Adjust changes on both layouts.
 
+## The Wallpaper page
+
+The editor's third page (Wallpaper in the side bar on a computer, the Wallpaper tab of the sheet on a phone) puts a
+photo of the person's own in place of the theme's picture, per theme, and the mini TV shows it at once.
+
+- **Choosing:** Use my own photo opens the file picker on a computer (`file_selector`, starting in Pictures) and
+  Android's photo picker on a phone (`ACTION_PICK_IMAGES` where Android has it, else the gallery through
+  `ACTION_GET_CONTENT`; no storage permission either way). Files over 80 MB, or over 120 million pixels, are refused
+  in words, and so is a file that isn't a picture. The photo is opened upright (its EXIF orientation applied) and kept
+  in memory at 3200 pixels across at most; the log has its size in pixels and KB, never its name.
+- **Cropping:** a 16:9 frame over the whole photo, dragged to move and pinched (or the mouse wheel) to zoom, up to 4
+  times; the arrow keys and + and - do the same, and so do the frame's accessibility actions. While the frame moves,
+  the mini TV draws the photo straight from memory; once it settles (350 ms) the photo is prepared for the TV and the
+  mini TV shows exactly that picture.
+- **Prepared for the TV** (`lib/editor/wallpaper_photo.dart`): the crop drawn at 1920 x 1080 (the launcher decodes the
+  wallpaper at screen size into a 16-bit bitmap, and TVs have little memory), encoded as a baseline JPEG at quality 90,
+  stepped down to 70 if it would pass 2 MB (the launcher reads up to 8.4 million pixels), off the UI thread. The JPEG
+  is made from raw pixels, so it carries no EXIF at all: no location, camera, date or thumbnail. About 120 ms on a Mac
+  for a 12-megapixel phone photo. A crop smaller than 1280 pixels across is stretched to fill and the page says it may
+  look soft. The theme check now also refuses a wallpaper over the launcher's 8.4 million pixels.
+- **Brightness:** Dim the wallpaper writes `wallpaper_dim` (0 to 90 %), which the launcher lays as black over the
+  picture as it decodes it; the mini TV and the editor's own background show it too. The page measures the picture
+  behind the clock and greeting (the brightest quarter of that area, after the dim) and, when it is very bright, says
+  so and offers the dim that makes it readable, in steps of 5. Both shipped themes pass without a dim.
+- **No blurred copy is needed.** TV Studio made a pre-blurred `glass_strip` for the launcher's icon dock with glass,
+  but the classic dock these themes use (`DockDecoration`) draws its glass as a white tint and never reads one, and
+  a theme can't turn the icon dock on. So nothing is blurred, on the phone or on the TV.
+
+Put on TV works as on the other pages: the playback check, the backup, then only what differs, so a photo sends
+`wallpaper.jpg` and `config.json`. The backup is made before the first change, with the launcher's theme files when the
+launcher was already on the TV, so Undo everything puts the old wallpaper back, checked file by file. Use the theme's
+picture (or Reset to the theme) drops the photo. `test/wallpaper_test.dart` covers the crop, orientation, the EXIF
+and GPS being gone, size, quality, the bright-clock warning and what is sent; the screenshots are
+`15-editor-wallpaper`, `15b-editor-wallpaper-photo`, `15c-editor-wallpaper-dimmed` and `p15-editor-wallpaper`, and
+`tool/emulator_wallpaper_test.dart` starts from an emulator with the launcher and a theme of its own, puts a 12
+megapixel photo on through the editor, checks what arrived (exactly the JPEG made, 1920 x 1080, no EXIF,
+`wallpaper_dim`), then that Undo everything brings the old theme back file for file.
+
 ## The Android app
 
 The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup`, `android/`).
@@ -133,6 +173,9 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
   under the mini TV. Closed, the sheet shows its header above Android's navigation bar (three buttons or the gesture
   handle) and its glass runs on underneath; its controls are painted only once it moves. Phones stay upright. Tablets
   get the desktop layout.
+- **Back in the editor** never closes the app (`lib/editor/editor_back.dart`): it closes the sheet if it is open, then
+  goes back to the Theme page, and on the Theme page asks "Leave the editor?". Leave goes back to where the editor was
+  opened from; the question says whether changes not yet on the TV would be lost.
 - **Network:** mDNS holds a multicast lock while it looks (and no `reusePort`, which Android's Dart refuses), and the
   sweep skips the phone's own addresses. INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE and
   CHANGE_WIFI_MULTICAST_STATE cover Android 8 to 16. ACCESS_LOCAL_NETWORK is declared for Android 17, and asked for at
@@ -212,9 +255,9 @@ lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
              the unfinished-setup note, and the interfaces the Android app fills in: host_services.dart)
   setup/     the six setup steps and their controller
-  editor/    the editor screen, its Theme and Dock pages, and the mini TV
+  editor/    the editor screen, its Theme, Dock and Wallpaper pages, the photo preparation, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
-  platform/  the OS around the app: power, frame times, Save dialog, and Android (android.dart)
+  platform/  the OS around the app: power, frame times, Save dialog, photo picker, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox
 assets/
   themes/    the two shipped themes (manifest.json, config.json, wallpaper.jpg)

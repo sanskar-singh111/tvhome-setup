@@ -12,6 +12,7 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.ext.SdkExtensions
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -22,12 +23,14 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 /**
  * The app's own platform code, on two channels:
  *  - tvsetup/android: the Keystore secrets, the multicast lock, the local network permission, the work guard (the
- *    foreground service and keeping the screen on), whether this is a low-end phone, and the Save dialog.
+ *    foreground service and keeping the screen on), whether this is a low-end phone, the Save dialog and the photo
+ *    picker.
  *  - tvsetup/power: battery saver and the battery level, as the macOS runner reports them, read once and then each
  *    time they change.
  *
@@ -52,6 +55,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
     private var permissionResult: MethodChannel.Result? = null
     private var saveResult: MethodChannel.Result? = null
     private var saveBytes: ByteArray? = null
+    private var pickResult: MethodChannel.Result? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -155,6 +159,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             }
             "deviceClass" -> result.success(deviceClass())
             "saveDocument" -> saveDocument(call, result)
+            "pickPhoto" -> pickPhoto(result)
             else -> result.notImplemented()
         }
     }
@@ -291,7 +296,69 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
         a.startActivityForResult(i, REQUEST_SAVE)
     }
 
+    // ---- Photo picker ----
+
+    /**
+     * Android's photo picker where there is one (Android 13 and later, and 11 and 12 with the update that brings it),
+     * else the system's Choose an image screen, which offers the gallery. Either hands back one photo the person
+     * chose, readable once, so the app asks for no permission to the phone's photos.
+     */
+    private fun pickPhoto(result: MethodChannel.Result) {
+        val a = activity?.activity
+        if (a == null || pickResult != null) {
+            result.error("no-screen", "The photo picker needs the app on screen.", null)
+            return
+        }
+        pickResult = result
+        val picker = Build.VERSION.SDK_INT >= 33 ||
+            (Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2)
+        val i = if (picker) Intent("android.provider.action.PICK_IMAGES").setType("image/*")
+        else Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        try {
+            a.startActivityForResult(i, REQUEST_PICK)
+        } catch (e: Exception) {
+            pickResult = null
+            result.error("no-picker", "${e.javaClass.simpleName}: ${e.message}", null)
+        }
+    }
+
+    private fun pickedPhoto(resultCode: Int, data: Intent?) {
+        val r = pickResult ?: return
+        pickResult = null
+        val uri: Uri? = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            r.success(null)
+            return
+        }
+        io.execute {
+            try {
+                val out = ByteArrayOutputStream()
+                context.contentResolver.openInputStream(uri)!!.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (out.size() + n > MAX_PHOTO_BYTES) throw PhotoTooBig()
+                        out.write(buf, 0, n)
+                    }
+                }
+                val bytes = out.toByteArray()
+                main.post { r.success(bytes) }
+            } catch (e: PhotoTooBig) {
+                main.post { r.error("too-big", "over ${MAX_PHOTO_BYTES / 1024 / 1024} MB", null) }
+            } catch (e: Exception) {
+                main.post { r.error("read", "${e.javaClass.simpleName}: ${e.message}", null) }
+            }
+        }
+    }
+
+    private class PhotoTooBig : Exception()
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (requestCode == REQUEST_PICK) {
+            pickedPhoto(resultCode, data)
+            return true
+        }
         if (requestCode != REQUEST_SAVE) return false
         val r = saveResult ?: return true
         val bytes = saveBytes
@@ -318,5 +385,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
         const val REQUEST_LOCAL_NETWORK = 4701
         const val REQUEST_NOTIFICATIONS = 4702
         const val REQUEST_SAVE = 4703
+        const val REQUEST_PICK = 4704
+        const val MAX_PHOTO_BYTES = 80 * 1024 * 1024
     }
 }

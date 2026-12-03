@@ -104,7 +104,10 @@ class TvSetupApp extends StatefulWidget {
 class _TvSetupAppState extends State<TvSetupApp> {
   late SetupController c = widget.controller ?? SetupController(widget.env);
 
-  double get _luminance => widget.env.wallpaperLuminance[c.selectedTheme.manifest.id] ?? 0.5;
+  /// The brightness of the photo the editor shows in place of the theme's wallpaper, when it shows one.
+  final _photoLuminance = ValueNotifier<double?>(null);
+
+  double get _luminance => _photoLuminance.value ?? widget.env.wallpaperLuminance[c.selectedTheme.manifest.id] ?? 0.5;
 
   void _restart() {
     final old = c;
@@ -115,6 +118,7 @@ class _TvSetupAppState extends State<TvSetupApp> {
   @override
   void dispose() {
     if (widget.controller != c) c.dispose();
+    _photoLuminance.dispose();
     super.dispose();
   }
 
@@ -131,7 +135,7 @@ class _TvSetupAppState extends State<TvSetupApp> {
         highlightColor: Colors.transparent,
       ),
       builder: (context, child) => ListenableBuilder(
-        listenable: c,
+        listenable: Listenable.merge([c, _photoLuminance]),
         builder: (context, _) => FormFactorScope(
           value: widget.formFactor ?? FormFactor.forSize(MediaQuery.sizeOf(context)),
           child: WallpaperToneScope(
@@ -151,6 +155,7 @@ class _TvSetupAppState extends State<TvSetupApp> {
           luminance: () => _luminance,
           onFinish: _restart,
           bakedGlass: widget.bakedGlass ?? Platform.isAndroid,
+          photoLuminance: _photoLuminance,
         ),
       ),
     );
@@ -158,11 +163,20 @@ class _TvSetupAppState extends State<TvSetupApp> {
 }
 
 class _Home extends StatefulWidget {
-  const _Home({required this.c, required this.luminance, required this.onFinish, required this.bakedGlass});
+  const _Home({
+    required this.c,
+    required this.luminance,
+    required this.onFinish,
+    required this.bakedGlass,
+    required this.photoLuminance,
+  });
   final SetupController c;
   final double Function() luminance;
   final VoidCallback onFinish;
   final bool bakedGlass;
+
+  /// Set while the editor shows a photo of the person's own, so the whole app follows its brightness.
+  final ValueNotifier<double?> photoLuminance;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -327,6 +341,9 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     if (!c.editing) {
       _editor?.dispose();
       _editor = null;
+      if (widget.photoLuminance.value != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => widget.photoLuminance.value = null);
+      }
       return null;
     }
     if (_editor?.setup != c) {
@@ -351,14 +368,41 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
   };
 
   /// On Android the editor's glass paints the wallpaper's pre-blurred copy (WallpaperGlass).
-  Widget _editorGlass(Widget child) => widget.bakedGlass
-      ? WallpaperGlass(
-          key: const ValueKey('editor'),
-          image: wallpaperOf(c.selectedTheme),
-          dim: WallpaperTone.dimFor(widget.luminance()),
-          child: child,
-        )
-      : child;
+  Widget _editorGlass(ImageProvider image, double dim, Widget child) =>
+      widget.bakedGlass ? WallpaperGlass(image: image, dim: dim, child: child) : child;
+
+  /// The editor over the edited theme's wallpaper: its photo once the TV's picture is made, else its own.
+  Widget _editorView(EditorController editor) => ValueListenableBuilder<int>(
+    key: const ValueKey('editor'),
+    valueListenable: editor.photoShown,
+    builder: (context, _, _) {
+      final photo = editor.photoImageOf(c.selectedTheme);
+      final lum = photo == null ? null : editor.photo?.prepared?.luminance;
+      if (widget.photoLuminance.value != lum) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => widget.photoLuminance.value = lum);
+      }
+      final image = photo ?? wallpaperOf(c.selectedTheme);
+      final dim = WallpaperTone.dimFor(lum ?? widget.luminance());
+      return _editorGlass(
+        image,
+        dim,
+        WallpaperBackdrop(
+          image: image,
+          dim: dim,
+          child: SafeArea(
+            // The Adjust sheet runs under the gesture bar on a phone; it pads its own end.
+            bottom: !FormFactor.of(context).isPhone,
+            child: EditorScreen(
+              e: editor,
+              wallpaperOf: wallpaperOf,
+              onExportLog: _exportLog,
+              onSetUpAnother: widget.onFinish,
+            ),
+          ),
+        ),
+      );
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -375,23 +419,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
             reverseDuration: Motion.fade(context, Motion.exit),
             switchInCurve: Motion.curve,
             child: editor != null
-                ? _editorGlass(
-                    WallpaperBackdrop(
-                      key: const ValueKey('editor'),
-                      image: wallpaperOf(c.selectedTheme),
-                      dim: WallpaperTone.dimFor(widget.luminance()),
-                      child: SafeArea(
-                        // The Adjust sheet runs under the gesture bar on a phone; it pads its own end.
-                        bottom: !FormFactor.of(context).isPhone,
-                        child: EditorScreen(
-                          e: editor,
-                          wallpaperOf: wallpaperOf,
-                          onExportLog: _exportLog,
-                          onSetUpAnother: widget.onFinish,
-                        ),
-                      ),
-                    ),
-                  )
+                ? _editorView(editor)
                 : NightWave(
                     key: const ValueKey('setup'),
                     onFrozen: c.log.add,

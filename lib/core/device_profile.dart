@@ -197,6 +197,14 @@ class DeviceProfile {
   List<Capability> get capabilities => [
     if (tooOld)
       Capability(Support.no, 'Launcher', 'This TV runs Android ${info.android}. The launcher needs Android 8 or newer.')
+    else if (info.installedLauncherVersion case final v?)
+      Capability(
+        Support.yes,
+        'Launcher',
+        v == launcher.versionName
+            ? 'Already installed, version $v.'
+            : 'Already installed, version $v. Setup updates it to version ${launcher.versionName}.',
+      )
     else
       const Capability(Support.yes, 'Launcher', 'Can be installed.'),
     if (tooOld)

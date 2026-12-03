@@ -7,6 +7,7 @@ class HomeLook {
   const HomeLook({
     this.background = const Color(0xFF000000),
     this.wallpaper = true,
+    this.wallpaperDim = 0,
     this.columns = 5,
     this.rowsBelowDock = 0,
     this.dockOpacity = 100,
@@ -32,6 +33,9 @@ class HomeLook {
 
   final Color background;
   final bool wallpaper;
+
+  /// wallpaper_dim: percent of black laid over the wallpaper as it's decoded (WallpaperPlayer), 0 to 90.
+  final int wallpaperDim;
   final int columns, rowsBelowDock, dockOpacity;
   final bool dockRow, dockTitle, dockGlass;
 
@@ -64,6 +68,7 @@ class HomeLook {
     return HomeLook(
       background: parseColor(c['background_color']) ?? d.background,
       wallpaper: b('wallpaper', true),
+      wallpaperDim: i('wallpaper_dim', d.wallpaperDim, 0, 90),
       columns: i('columns', d.columns, 1, 8),
       rowsBelowDock: i('rows_below_dock', d.rowsBelowDock, 0, 3),
       dockOpacity: i('dock_opacity', d.dockOpacity, 30, 100),

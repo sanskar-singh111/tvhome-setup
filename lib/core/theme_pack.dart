@@ -2,11 +2,12 @@
 // launcher reads, so applying one is copying files. A .tvtheme file is a zip of exactly this folder.
 //
 // Every theme is checked before it's shown or sent: known file names only, config.json no bigger than 256 KB with only
-// known keys, wallpapers under 10 MB.
+// known keys, wallpapers under 10 MB and no bigger than the launcher decodes (8.4 megapixels, a little over 4K).
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:image/image.dart' as img;
 
 class ThemeManifest {
   const ThemeManifest({
@@ -73,9 +74,30 @@ class ThemePack {
       if (!allowedPath.hasMatch(e.key)) problems.add('${e.key} is not a file a theme may carry.');
       if (e.key.endsWith('.jpg') || e.key.endsWith('.png') || e.key.endsWith('.webp')) {
         if (e.value.length > 10 * 1024 * 1024) problems.add('${e.key} is bigger than 10 MB.');
+        final size = pictureSize(e.value);
+        if (size != null && size.$1 * size.$2 > maxPicturePixels) {
+          problems.add('${e.key} is ${size.$1} x ${size.$2}, more than the launcher shows (4K at most).');
+        }
       }
     }
     return problems;
+  }
+
+  /// The launcher refuses a picture with more pixels than this (WallpaperSize.MAX_PIXELS): 4K and a little more.
+  static const maxPicturePixels = 8400000;
+
+  /// A JPEG's or PNG's width and height from its header alone, or null for anything else.
+  static (int, int)? pictureSize(Uint8List bytes) {
+    final img.Decoder decoder;
+    if (bytes.length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+      decoder = img.JpegDecoder();
+    } else if (bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50) {
+      decoder = img.PngDecoder();
+    } else {
+      return null;
+    }
+    final info = decoder.startDecode(bytes);
+    return info == null ? null : (info.width, info.height);
   }
 
   /// config.json, wallpaper.jpg/.png, and pictures in lower-case folders, as the launcher's theme tools allow.
@@ -90,6 +112,7 @@ class ThemePack {
     'wallpaper',
     'wallpaper_rotation_minutes',
     'wallpaper_true_color',
+    'wallpaper_dim',
     'ambient_glow',
     'dock_opacity',
     'app_glow',

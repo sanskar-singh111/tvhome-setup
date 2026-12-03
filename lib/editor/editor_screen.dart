@@ -19,9 +19,11 @@ import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import 'dock_page.dart';
+import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_phone.dart';
 import 'mini_tv.dart';
+import 'wallpaper_page.dart';
 import '../ui/profile_knobs.dart';
 
 class EditorScreen extends StatelessWidget {
@@ -38,32 +40,42 @@ class EditorScreen extends StatelessWidget {
   final VoidCallback onExportLog;
   final VoidCallback onSetUpAnother;
 
+  /// Each theme's wallpaper as edited: its photo once the TV's picture is made, else its own.
+  ImageProvider _shown(ThemePack t) => e.photoImageOf(t) ?? wallpaperOf(t);
+
   @override
   Widget build(BuildContext context) {
     if (FormFactor.of(context).isPhone) {
-      return EditorPhone(e: e, wallpaperOf: wallpaperOf, onExportLog: onExportLog, onSetUpAnother: onSetUpAnother);
+      return EditorPhone(e: e, wallpaperOf: _shown, onExportLog: onExportLog, onSetUpAnother: onSetUpAnother);
     }
-    return ListenableBuilder(
-      listenable: Listenable.merge([e, e.setup, e.art]),
-      builder: (context, _) => Padding(
-        padding: const EdgeInsets.all(Space.l),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: Sizes.sidebar,
-              child: _Sidebar(e: e, onExportLog: onExportLog, onSetUpAnother: onSetUpAnother),
-            ),
-            const SizedBox(width: Space.xl),
-            Expanded(
-              child: _Centre(e: e, wallpaperOf: wallpaperOf),
-            ),
-            const SizedBox(width: Space.xl),
-            SizedBox(
-              width: Sizes.adjustPanel,
-              child: e.page == EditorPage.dock ? _DockPanel(e: e) : _AdjustPanel(e: e),
-            ),
-          ],
+    return EditorBack(
+      e: e,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([e, e.setup, e.art]),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(Space.l),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: Sizes.sidebar,
+                child: _Sidebar(e: e, onExportLog: onExportLog, onSetUpAnother: onSetUpAnother),
+              ),
+              const SizedBox(width: Space.xl),
+              Expanded(
+                child: _Centre(e: e, wallpaperOf: _shown),
+              ),
+              const SizedBox(width: Space.xl),
+              SizedBox(
+                width: Sizes.adjustPanel,
+                child: switch (e.page) {
+                  EditorPage.dock => _DockPanel(e: e),
+                  EditorPage.wallpaper => _WallpaperPanel(e: e),
+                  EditorPage.theme => _AdjustPanel(e: e),
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -132,8 +144,13 @@ class _Sidebar extends StatelessWidget {
             selected: e.page == EditorPage.dock,
             onTap: () => e.showPage(EditorPage.dock),
           ),
+          _NavItem(
+            icon: AppIcons.image,
+            label: 'Wallpaper',
+            selected: e.page == EditorPage.wallpaper,
+            onTap: () => e.showPage(EditorPage.wallpaper),
+          ),
           const _NavItem(icon: AppIcons.clock, label: 'Clock'),
-          const _NavItem(icon: AppIcons.image, label: 'Wallpaper'),
           const Spacer(),
           if (canRevealFolders) ...[
             AppButton.secondary(
@@ -163,7 +180,7 @@ class _Sidebar extends StatelessWidget {
   }
 }
 
-/// A section in the sidebar: Theme and Dock so far; the rest show what's coming, at the disabled opacity.
+/// A section in the sidebar: Theme, Dock and Wallpaper so far; Clock shows what's coming, at the disabled opacity.
 class _NavItem extends StatefulWidget {
   const _NavItem({required this.icon, required this.label, this.selected = false, this.onTap});
   final IconData icon;
@@ -349,6 +366,7 @@ class _Centre extends StatelessWidget {
                     art: e.art.images,
                     focus: e.tvFocus,
                     now: c.env.fixedTime,
+                    photo: e.miniTvPhoto,
                     // The other themes, so switching to one draws it at once.
                     preload: [
                       for (final t in c.env.themes)
@@ -438,6 +456,43 @@ class _DockPanel extends StatelessWidget {
                 stops: [0, 0.94, 1],
               ).createShader(r),
               child: DockPage(e: e, width: inner, bottom: Space.xl),
+            ),
+          ),
+          const SizedBox(height: Space.m),
+          AppButton.secondary(label: 'Reset to the theme', onPressed: e.hasOverrides ? e.reset : null, expand: true),
+        ],
+      ),
+    );
+  }
+}
+
+/// The Wallpaper page in the right-hand panel: the same page as the phone's sheet.
+class _WallpaperPanel extends StatelessWidget {
+  const _WallpaperPanel({required this.e});
+  final EditorController e;
+
+  @override
+  Widget build(BuildContext context) {
+    const inner = Sizes.adjustPanel - 2 * Space.xl;
+    return Glass(
+      padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, Space.xl, Space.l),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(header: true, child: Text('Wallpaper', style: Type.heading)),
+          const SizedBox(height: Space.xs),
+          Text(e.theme.manifest.name, style: Type.bodySmall),
+          const SizedBox(height: Space.l),
+          Expanded(
+            child: ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (r) => const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+                stops: [0, 0.94, 1],
+              ).createShader(r),
+              child: WallpaperPage(e: e, width: inner, bottom: Space.xl),
             ),
           ),
           const SizedBox(height: Space.m),

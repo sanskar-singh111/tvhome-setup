@@ -118,6 +118,16 @@ void main() {
       expect(p.capabilities.firstWhere((c) => c.title == 'Home button').support, Support.limited);
     });
 
+    test('Model check says when the launcher is already installed, and which version', () {
+      String line(String launcherLine) => DeviceProfile(
+        DeviceInfo.parse(deviceDump(launcherLine: launcherLine)),
+        launcher,
+      ).capabilities.firstWhere((c) => c.title == 'Launcher').detail;
+      expect(line(''), 'Can be installed.');
+      expect(line('    versionName=2.6'), 'Already installed, version 2.6.');
+      expect(line('    versionName=2.4'), 'Already installed, version 2.4. Setup updates it to version 2.6.');
+    });
+
     test('Android 7 is too old', () {
       final p = DeviceProfile(DeviceInfo.parse(deviceDump(sdk: '25')), launcher);
       expect(p.canInstall, isFalse);
