@@ -30,22 +30,22 @@ bool _touch(BuildContext context) => FormFactor.of(context).isPhone || Platform.
 /// The picker "Use my own photo" opens; tests put a photo of their own here.
 Future<Uint8List?> Function() wallpaperPicker = pickPhoto;
 
-/// Opens the system's picker and the photo chosen in it.
-Future<void> chooseWallpaperPhoto(EditorController e) async {
+/// Opens the system's picker and the photo chosen in it, for the wallpaper or the screensaver.
+Future<void> chooseWallpaperPhoto(EditorController e, {PhotoSlot slot = PhotoSlot.wallpaper}) async {
   final Uint8List? bytes;
   try {
     bytes = await wallpaperPicker();
   } on PickProblem catch (p) {
-    e.setup.log.add('wallpaper: picker: ${p.message}');
-    e.showPhotoProblem(p.message);
+    e.setup.log.add('${slot.name}: picker: ${p.message}');
+    e.showPhotoProblem(p.message, slot: slot);
     return;
   } catch (err) {
-    e.setup.log.add('wallpaper: picker failed: $err');
-    e.showPhotoProblem('The photo couldn\'t be opened.');
+    e.setup.log.add('${slot.name}: picker failed: $err');
+    e.showPhotoProblem('The photo couldn\'t be opened.', slot: slot);
     return;
   }
   if (bytes == null) return; // cancelled
-  await e.usePhoto(bytes);
+  await e.usePhoto(bytes, slot: slot);
 }
 
 /// The Wallpaper page, scrolling, [width] wide inside [padding]: the panel on a computer, the sheet on a phone.
@@ -73,7 +73,7 @@ class WallpaperPage extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (p == null) ..._ownPicture(context) else ..._photo(context, p),
-          if (e.photoProblem case final problem?) ...[
+          if (e.photoProblem case final problem? when e.problemSlot == PhotoSlot.wallpaper) ...[
             const SizedBox(height: Space.m),
             MarkLine(mark: const Mark.problem(), title: problem),
           ],
@@ -106,8 +106,8 @@ class WallpaperPage extends StatelessWidget {
   List<Widget> _ownPicture(BuildContext context) => [
     Text('The theme\'s own picture is on the TV.', style: Type.body),
     const SizedBox(height: Space.m),
-    if (e.openingPhoto)
-      const _Busy('Opening the photo')
+    if (e.openingPhoto && e.openingSlot == PhotoSlot.wallpaper)
+      const PageBusy('Opening the photo')
     else
       AppButton(label: 'Use my own photo', icon: AppIcons.image, expand: true, onPressed: () => _choose()),
     const SizedBox(height: Space.s),
@@ -119,70 +119,83 @@ class WallpaperPage extends StatelessWidget {
 
   Future<void> _choose() => chooseWallpaperPhoto(e);
 
-  List<Widget> _photo(BuildContext context, ThemePhoto p) {
-    final zoomPercent = (p.crop.zoom * 100).round();
-    final pp = p.prepared;
-    return [
-      Text(
-        _touch(context) ? 'Drag the frame to move it. Pinch to zoom.' : 'Drag the frame to move it. Scroll to zoom.',
-        style: Type.bodySmall,
-      ),
-      const SizedBox(height: Space.s),
-      CropBox(e: e, photo: p, width: width),
-      const SizedBox(height: Space.s),
-      ControlRow(
-        label: 'Zoom',
-        stacked: true,
-        control: GlassSlider(
-          value: zoomPercent.clamp(100, (PhotoRules.maxZoom * 100).round()),
-          min: 100,
-          max: (PhotoRules.maxZoom * 100).round(),
-          step: 10,
-          label: 'Zoom',
-          format: (v) => '$v%',
-          width: width - 44 - Space.m,
-          onChanged: (v) => e.setCrop(p.crop.zoomedTo(v / 100, p.source.size)),
-        ),
-      ),
-      const SizedBox(height: Space.xs),
-      if (p.problem != null)
-        MarkLine(mark: const Mark.problem(), title: p.problem!)
-      else if (!p.ready)
-        const _Busy('Preparing the photo for the TV')
-      else ...[
-        MarkLine(
-          mark: const Mark.done(),
-          title: 'Ready for the TV',
-          detail: '1920 x 1080, ${_kb(pp!.jpeg.length)}, no location or camera details.',
-        ),
-        if (pp.soft)
-          const MarkLine(
-            mark: Mark.info(),
-            title: 'This part of the photo is small',
-            detail: 'It\'s stretched to fill the TV, so it may look soft. Zoom out or choose a larger photo.',
-          ),
-      ],
-      const SizedBox(height: Space.m),
-      if (e.openingPhoto)
-        const _Busy('Opening the photo')
-      else
-        AppButton.secondary(
-          label: 'Choose another photo',
-          icon: AppIcons.image,
-          expand: true,
-          onPressed: () => _choose(),
-        ),
-      const SizedBox(height: Space.s),
-      AppButton.secondary(label: 'Use the theme\'s picture', expand: true, onPressed: e.removePhoto),
-    ];
-  }
-
-  static String _kb(int bytes) =>
-      bytes >= 1024 * 1024 ? '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB' : '${(bytes / 1024).round()} KB';
+  List<Widget> _photo(BuildContext context, ThemePhoto p) => [
+    ...photoCropControls(context, e, p, width: width),
+    const SizedBox(height: Space.s),
+    AppButton.secondary(label: 'Use the theme\'s picture', expand: true, onPressed: e.removePhoto),
+  ];
 }
 
-class _Busy extends StatelessWidget {
-  const _Busy(this.text);
+/// A photo being cropped for the TV, in [slot]: the hint, the crop box, Zoom, whether the TV's picture is ready, and
+/// Choose another photo. The Wallpaper and Screensaver pages both use it.
+List<Widget> photoCropControls(
+  BuildContext context,
+  EditorController e,
+  ThemePhoto p, {
+  required double width,
+  PhotoSlot slot = PhotoSlot.wallpaper,
+}) {
+  final zoomPercent = (p.crop.zoom * 100).round();
+  final pp = p.prepared;
+  return [
+    Text(
+      _touch(context) ? 'Drag the frame to move it. Pinch to zoom.' : 'Drag the frame to move it. Scroll to zoom.',
+      style: Type.bodySmall,
+    ),
+    const SizedBox(height: Space.s),
+    CropBox(e: e, photo: p, width: width, slot: slot),
+    const SizedBox(height: Space.s),
+    ControlRow(
+      label: 'Zoom',
+      stacked: true,
+      control: GlassSlider(
+        value: zoomPercent.clamp(100, (PhotoRules.maxZoom * 100).round()),
+        min: 100,
+        max: (PhotoRules.maxZoom * 100).round(),
+        step: 10,
+        label: 'Zoom',
+        format: (v) => '$v%',
+        width: width - 44 - Space.m,
+        onChanged: (v) => e.setCrop(p.crop.zoomedTo(v / 100, p.source.size), slot: slot),
+      ),
+    ),
+    const SizedBox(height: Space.xs),
+    if (p.problem != null)
+      MarkLine(mark: const Mark.problem(), title: p.problem!)
+    else if (!p.ready)
+      const PageBusy('Preparing the photo for the TV')
+    else ...[
+      MarkLine(
+        mark: const Mark.done(),
+        title: 'Ready for the TV',
+        detail: '1920 x 1080, ${_kb(pp!.jpeg.length)}, no location or camera details.',
+      ),
+      if (pp.soft)
+        const MarkLine(
+          mark: Mark.info(),
+          title: 'This part of the photo is small',
+          detail: 'It\'s stretched to fill the TV, so it may look soft. Zoom out or choose a larger photo.',
+        ),
+    ],
+    const SizedBox(height: Space.m),
+    if (e.openingPhoto && e.openingSlot == slot)
+      const PageBusy('Opening the photo')
+    else
+      AppButton.secondary(
+        label: 'Choose another photo',
+        icon: AppIcons.image,
+        expand: true,
+        onPressed: e.openingPhoto ? null : () => chooseWallpaperPhoto(e, slot: slot),
+      ),
+  ];
+}
+
+String _kb(int bytes) =>
+    bytes >= 1024 * 1024 ? '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB' : '${(bytes / 1024).round()} KB';
+
+/// A spinner and what's being done, one line tall.
+class PageBusy extends StatelessWidget {
+  const PageBusy(this.text, {super.key});
   final String text;
 
   @override
@@ -236,10 +249,19 @@ class _BrightClock extends StatelessWidget {
 
 /// The whole photo with the TV's 16:9 frame over it; what's outside the frame is darkened.
 class CropBox extends StatefulWidget {
-  const CropBox({super.key, required this.e, required this.photo, required this.width});
+  const CropBox({
+    super.key,
+    required this.e,
+    required this.photo,
+    required this.width,
+    this.slot = PhotoSlot.wallpaper,
+  });
   final EditorController e;
   final ThemePhoto photo;
   final double width;
+
+  /// Which photo the box crops: the wallpaper's or the screensaver's.
+  final PhotoSlot slot;
 
   @override
   State<CropBox> createState() => _CropBoxState();
@@ -261,7 +283,7 @@ class _CropBoxState extends State<CropBox> {
     return (k: k, box: Size(photo.width * k, photo.height * k));
   }
 
-  void _set(PhotoCrop c, {bool moving = false}) => widget.e.setCrop(c, moving: moving);
+  void _set(PhotoCrop c, {bool moving = false}) => widget.e.setCrop(c, moving: moving, slot: widget.slot);
 
   void _start(ScaleStartDetails d) {
     _startCrop = p.crop;
@@ -283,7 +305,7 @@ class _CropBoxState extends State<CropBox> {
 
   void _end(ScaleEndDetails d) {
     _set(p.crop);
-    if (_startCrop != p.crop) widget.e.setup.log.mark('wallpaper: crop ${p.crop}');
+    if (_startCrop != p.crop) widget.e.setup.log.mark('${widget.slot.name}: crop ${p.crop}');
     _startCrop = null;
     _last = null;
   }

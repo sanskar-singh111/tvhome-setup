@@ -21,11 +21,13 @@ import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/tokens.dart';
+import 'clock_page.dart';
 import 'dock_page.dart';
 import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_screen.dart';
 import 'mini_tv.dart';
+import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
 import '../platform/android.dart';
 import '../ui/profile_knobs.dart';
@@ -334,6 +336,10 @@ class _Content extends StatelessWidget {
             focus: e.tvFocus,
             now: c.env.fixedTime,
             photo: e.miniTvPhoto,
+            idle: e.miniTvIdle,
+            saverPhoto: e.miniTvSaverPhoto,
+            wakeShown: e.wakeShown,
+            use24h: e.use24h,
             preload: [
               for (final t in c.env.themes)
                 if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
@@ -403,36 +409,41 @@ class _Sheet extends StatelessWidget {
                       child: SizedBox(width: 36, height: 3, child: ColoredBox(color: Palette.outline)),
                     ),
                     const SizedBox(height: Space.s),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _Tab(
-                          label: 'Adjust',
-                          selected: e.page == EditorPage.theme,
-                          onTap: () => onTab(EditorPage.theme),
-                        ),
-                        const SizedBox(width: Space.l),
-                        _Tab(label: 'Dock', selected: e.page == EditorPage.dock, onTap: () => onTab(EditorPage.dock)),
-                        const SizedBox(width: Space.l),
-                        _Tab(
-                          label: 'Wallpaper',
-                          selected: e.page == EditorPage.wallpaper,
-                          onTap: () => onTab(EditorPage.wallpaper),
-                        ),
-                        const SizedBox(width: Space.m),
-                        // The theme's name (and whether it's changed) takes what's left, shortened on a narrow phone.
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text(
-                              e.hasOverrides ? '${e.theme.manifest.name}, changed' : e.theme.manifest.name,
-                              style: Type.bodySmall,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                    // Five pages don't fit a phone's width: the row scrolls sideways, fading at the right edge
+                    // while there's more, and the theme's name (and whether it's changed) follows the last tab.
+                    ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (r) => const LinearGradient(
+                        colors: [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+                        stops: [0, 0.88, 1],
+                      ).createShader(r),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(right: Space.xl),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (final (label, page) in const [
+                              ('Adjust', EditorPage.theme),
+                              ('Dock', EditorPage.dock),
+                              ('Wallpaper', EditorPage.wallpaper),
+                              ('Clock', EditorPage.clock),
+                              ('Screensaver', EditorPage.screensaver),
+                            ]) ...[
+                              _Tab(label: label, selected: e.page == page, onTap: () => onTab(page)),
+                              const SizedBox(width: Space.l),
+                            ],
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Text(
+                                e.hasOverrides ? '${e.theme.manifest.name}, changed' : e.theme.manifest.name,
+                                style: Type.bodySmall,
+                                maxLines: 1,
+                              ),
                             ),
-                          ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
@@ -463,6 +474,26 @@ class _Sheet extends StatelessWidget {
                     bottom: tail + MediaQuery.paddingOf(context).bottom,
                   ),
                   EditorPage.wallpaper => WallpaperPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    trailing: [
+                      const SizedBox(height: Space.xl),
+                      reset,
+                    ],
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.clock => ClockPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    trailing: [
+                      const SizedBox(height: Space.xl),
+                      reset,
+                    ],
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.screensaver => ScreensaverPage(
                     e: e,
                     width: width - 2 * Space.xl,
                     padding: pad,

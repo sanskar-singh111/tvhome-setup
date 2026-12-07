@@ -10,6 +10,15 @@
 // The Wallpaper page puts a photo of the person's own in place of the theme's wallpaper.jpg (wallpaper_photo.dart), per
 // theme like every other change, and sets wallpaper_dim. The photo is prepared for the TV when its crop settles, and
 // Put on TV waits for that.
+//
+// The Clock page edits the launcher's clock keys (clock_look.dart): big_clock with its size, place and opacity,
+// clock_only, and fonts.clock, which names a font the launcher bundles or one this app adds to the theme's fonts/ folder
+// (Outfit for the big clock, the clock digits for the small one). 12 or 24-hour time is the TV's own setting, not the
+// theme's: it's kept apart and set with Put on TV.
+//
+// The Screensaver page edits the idle fade's keys (idle_fade_minutes, screensaver, screensaver_dim, wake_animation,
+// idle_key). Its photo goes through the Wallpaper page's pipeline (1920 x 1080, no EXIF) into screensaver/photo.jpg,
+// sent only while the screensaver shows it.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ui' as ui show Image, Rect, instantiateImageCodec;
@@ -18,11 +27,13 @@ import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show ImageProvider, MemoryImage;
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 
 import '../core/theme_pack.dart';
 import '../setup/setup_controller.dart';
 import 'app_art_images.dart';
 import 'app_colour.dart';
+import 'clock_look.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
 import 'wallpaper_photo.dart';
@@ -97,8 +108,11 @@ const adjustments = [
 
 enum SendState { idle, sending, sent, failed }
 
-/// The editor's pages: the theme and its Adjust controls, the dock's apps, and the wallpaper.
-enum EditorPage { theme, dock, wallpaper }
+/// The editor's pages: the theme and its Adjust controls, the dock's apps, the wallpaper, the clock and the screensaver.
+enum EditorPage { theme, dock, wallpaper, clock, screensaver }
+
+/// Where a photo of the person's own goes: in place of the wallpaper, or on the screensaver.
+enum PhotoSlot { wallpaper, screensaver }
 
 /// One app in the dock list: [onTv] false when the TV doesn't have it (the launcher skips it), [inDock] false when
 /// it comes after the dock's places.
@@ -254,13 +268,16 @@ class EditorController extends ChangeNotifier {
 
   void reset() {
     setup.log.add('editor: reset ${theme.manifest.id} to the theme');
-    _dropPhoto(theme.manifest.id);
+    for (final slot in PhotoSlot.values) {
+      _dropPhoto(_slotKey(theme.manifest.id, slot));
+    }
     _mine.clear();
     _typing.removeWhere((k, _) => k.startsWith('${theme.manifest.id}/'));
     _changedLocally();
   }
 
-  bool get hasOverrides => _mine.isNotEmpty || _photos.containsKey(theme.manifest.id);
+  bool get hasOverrides =>
+      _mine.isNotEmpty || PhotoSlot.values.any((s) => _photos.containsKey(_slotKey(theme.manifest.id, s)));
 
   /// The theme's config.json as edited, for the mini TV: the same map until something changes, and what the Dock page
   /// reads from it, read once per change.
@@ -276,6 +293,8 @@ class EditorController extends ChangeNotifier {
     int places,
     Map<String, Color> glows,
     Map<String, List<String>> lines,
+    ClockLook clock,
+    SaverLook saver,
   })?
   _d;
 
@@ -287,6 +306,8 @@ class EditorController extends ChangeNotifier {
     int places,
     Map<String, Color> glows,
     Map<String, List<String>> lines,
+    ClockLook clock,
+    SaverLook saver,
   })
   get _derived {
     final d = _d;
@@ -300,6 +321,8 @@ class EditorController extends ChangeNotifier {
       places: HomeLook.fromConfig(config).columns,
       glows: DockKeys.colorsOf(config[DockKeys.colors]),
       lines: DockKeys.linesOf(config[DockKeys.lines]),
+      clock: ClockLook.fromConfig(config),
+      saver: SaverLook.fromConfig(config),
     );
   }
 
@@ -487,21 +510,31 @@ class EditorController extends ChangeNotifier {
 
   // ---- Wallpaper ----
 
+  /// Photos by theme and slot (_slotKey).
   final Map<String, ThemePhoto> _photos = {};
   int _photoCount = 0;
 
-  /// The edited theme's photo, if it has one.
+  static String _slotKey(String themeId, PhotoSlot slot) =>
+      slot == PhotoSlot.wallpaper ? themeId : '$themeId#${slot.name}';
+
+  /// The edited theme's wallpaper photo, if it has one.
   ThemePhoto? get photo => _photos[theme.manifest.id];
+
+  /// The edited theme's photo in [slot], if it has one.
+  ThemePhoto? photoIn(PhotoSlot slot) => _photos[_slotKey(theme.manifest.id, slot)];
 
   /// Bumped when a theme's prepared photo changes, for what shows it outside the editor's own pages (the backdrop).
   final photoShown = ValueNotifier<int>(0);
 
-  /// Opening a photo: true while it's read, and what went wrong if it couldn't be.
+  /// Opening a photo: true while it's read (and for which slot), and what went wrong if it couldn't be.
   bool openingPhoto = false;
+  PhotoSlot openingSlot = PhotoSlot.wallpaper;
   String? photoProblem;
+  PhotoSlot problemSlot = PhotoSlot.wallpaper;
 
-  void showPhotoProblem(String? message) {
+  void showPhotoProblem(String? message, {PhotoSlot slot = PhotoSlot.wallpaper}) {
     photoProblem = message;
+    problemSlot = slot;
     notifyListeners();
   }
 
@@ -515,24 +548,28 @@ class EditorController extends ChangeNotifier {
     return (image: p.source.image, src: p.crop.rectIn(p.source.size), live: p.moving);
   }
 
-  /// Opens [bytes] as a photo for the edited theme, its largest 16:9 part in the middle to start with.
-  Future<void> usePhoto(Uint8List bytes) async {
+  /// Opens [bytes] as a photo for the edited theme's [slot], its largest 16:9 part in the middle to start with. A photo
+  /// for the screensaver also makes the screensaver show it.
+  Future<void> usePhoto(Uint8List bytes, {PhotoSlot slot = PhotoSlot.wallpaper}) async {
     if (openingPhoto) return;
-    final id = theme.manifest.id;
+    final id = _slotKey(theme.manifest.id, slot);
+    final what = slot == PhotoSlot.wallpaper ? 'wallpaper' : 'screensaver';
     openingPhoto = true;
+    openingSlot = slot;
     photoProblem = null;
+    problemSlot = slot;
     notifyListeners();
     final PhotoSource source;
     try {
       source = await openPhoto(bytes);
     } on PhotoProblem catch (e) {
-      setup.log.add('wallpaper: photo not opened: ${e.message}');
+      setup.log.add('$what: photo not opened: ${e.message}');
       openingPhoto = false;
       photoProblem = e.message;
       if (!_disposed) notifyListeners();
       return;
     } catch (e) {
-      setup.log.add('wallpaper: photo not opened: $e');
+      setup.log.add('$what: photo not opened: $e');
       openingPhoto = false;
       photoProblem = 'This photo couldn\'t be opened.';
       if (!_disposed) notifyListeners();
@@ -545,26 +582,30 @@ class EditorController extends ChangeNotifier {
     }
     // Only sizes go to the log: never the file's name or anything in it.
     setup.log.add(
-      'wallpaper: photo opened, ${source.width} x ${source.height}, ${source.fileBytes ~/ 1024} KB, '
+      '$what: photo opened, ${source.width} x ${source.height}, ${source.fileBytes ~/ 1024} KB, '
       'kept at ${source.image.width} x ${source.image.height}',
     );
     _dropPhoto(id);
     final p = _photos[id] = ThemePhoto(++_photoCount, source)..crop = const PhotoCrop().clampedTo(source.size);
-    _changedLocally();
+    if (slot == PhotoSlot.screensaver) {
+      _setSaverMode('slideshow');
+    } else {
+      _changedLocally();
+    }
     unawaited(_prepare(p, id));
   }
 
   /// Moves or zooms the crop. [moving] while a finger or the mouse is still on it: the TV's picture is made once it
   /// settles.
-  void setCrop(PhotoCrop crop, {bool moving = false}) {
-    final p = photo;
+  void setCrop(PhotoCrop crop, {bool moving = false, PhotoSlot slot = PhotoSlot.wallpaper}) {
+    final p = photoIn(slot);
     if (p == null) return;
     final c = crop.clampedTo(p.source.size);
     if (c == p.crop && p.moving == moving) return;
     p.crop = c;
     p.moving = moving;
     _changedLocally();
-    if (!moving) _schedulePrepare(p, theme.manifest.id);
+    if (!moving) _schedulePrepare(p, _slotKey(theme.manifest.id, slot));
   }
 
   /// Back to the theme's own picture.
@@ -621,11 +662,11 @@ class EditorController extends ChangeNotifier {
       p.image = MemoryImage(prepared.jpeg);
       photoShown.value++;
       setup.log.add(
-        'wallpaper: prepared ${prepared.jpeg.length ~/ 1024} KB at quality ${prepared.quality} in '
-        '${sw.elapsedMilliseconds} ms${prepared.soft ? ' (small crop, may look soft)' : ''}',
+        '${id.contains('#') ? 'screensaver' : 'wallpaper'}: prepared ${prepared.jpeg.length ~/ 1024} KB at quality '
+        '${prepared.quality} in ${sw.elapsedMilliseconds} ms${prepared.soft ? ' (small crop, may look soft)' : ''}',
       );
     } catch (e) {
-      setup.log.add('wallpaper: preparing failed: $e');
+      setup.log.add('photo: preparing failed: $e');
       p.problem = 'The photo couldn\'t be prepared for the TV.';
     } finally {
       p.preparing = null;
@@ -690,27 +731,53 @@ class EditorController extends ChangeNotifier {
     if (_photos.containsKey(theme.manifest.id)) 'wallpaper': true,
   };
 
-  /// The theme as edited: its files, with config.json carrying the changes and wallpaper.jpg the photo when there is
-  /// one (prepared for its crop; Put on TV waits for that).
+  /// The screensaver's photo when it's to be sent: the screensaver shows the slideshow and there is one.
+  ThemePhoto? get _sentSaverPhoto => saverLook.mode == 'slideshow' ? photoIn(PhotoSlot.screensaver) : null;
+
+  /// The fonts this app adds to the theme's fonts/ folder, read from its assets once.
+  static final Map<String, Uint8List> _fontBytes = {};
+
+  /// Where fonts are read from; tests may put their own bundle here.
+  static AssetBundle fontAssets = rootBundle;
+
+  /// Reads the font files the edited theme needs, so [draft] has them; Put on TV waits for this.
+  Future<void> loadFonts() => _loadFonts(_sentConfig());
+
+  /// Reads the font files [config] needs into [_fontBytes].
+  static Future<void> _loadFonts(Map<String, Object?> config) async {
+    for (final f in ClockKeys.filesFor(config)) {
+      if (_fontBytes.containsKey(f)) continue;
+      final data = await fontAssets.load(ClockFont.files[f]!);
+      _fontBytes[f] = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    }
+  }
+
+  /// The theme as edited: its files, with config.json carrying the changes, wallpaper.jpg the photo when there is
+  /// one (prepared for its crop; Put on TV waits for that), screensaver/photo.jpg the screensaver's, and the clock's
+  /// font from this app when the config names one.
   ThemePack draft() {
     final config = _sentConfig();
     final jpeg = photo?.prepared?.jpeg;
+    final saver = _sentSaverPhoto?.prepared?.jpeg;
     return ThemePack(theme.manifest, {
       for (final e in theme.files.entries)
-        if (jpeg == null || e.key != 'wallpaper.png') e.key: e.value,
+        if ((jpeg == null || e.key != 'wallpaper.png') && (saver == null || e.key != SaverKeys.photoFile))
+          e.key: e.value,
       'config.json': Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(config))),
       'wallpaper.jpg': ?jpeg,
+      SaverKeys.photoFile: ?saver,
+      for (final f in ClockKeys.filesFor(config)) f: ?_fontBytes[f],
     });
   }
 
   String _key() {
-    final p = photo;
+    final p = photo, sp = _sentSaverPhoto;
     return '${theme.manifest.id}:${jsonEncode(Map.fromEntries([..._mine.entries]..sort((a, b) => a.key.compareTo(b.key))))}'
-        '${p == null ? '' : ':photo ${p.id} ${p.crop}'}';
+        '${p == null ? '' : ':photo ${p.id} ${p.crop}'}${sp == null ? '' : ':saver ${sp.id} ${sp.crop}'}';
   }
 
-  /// Whether the TV shows something other than what's on screen here.
-  bool get unsent => _key() != _onTv;
+  /// Whether the TV shows something other than what's on screen here: the theme, or the TV's 12 or 24-hour setting.
+  bool get unsent => _key() != _onTv || timeUnsent;
 
   void _changedLocally() {
     _rev++;
@@ -728,15 +795,25 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
     // A photo goes as the picture made for its crop: made now if the crop has only just settled.
     final p = photo;
-    if (p != null && !p.ready) {
-      p.moving = false;
-      await _prepare(p, theme.manifest.id);
-      if (!p.ready) {
+    for (final (slot, ph) in [(PhotoSlot.wallpaper, p), (PhotoSlot.screensaver, _sentSaverPhoto)]) {
+      if (ph == null || ph.ready) continue;
+      ph.moving = false;
+      await _prepare(ph, _slotKey(theme.manifest.id, slot));
+      if (!ph.ready) {
         send = SendState.failed;
-        sendMessage = p.problem ?? 'The photo couldn\'t be prepared for the TV.';
+        sendMessage = ph.problem ?? 'The photo couldn\'t be prepared for the TV.';
         notifyListeners();
         return;
       }
+    }
+    try {
+      await loadFonts();
+    } catch (e) {
+      setup.log.add('editor: the clock\'s font couldn\'t be read: $e');
+      send = SendState.failed;
+      sendMessage = 'The clock\'s font couldn\'t be read. Choose another font.';
+      notifyListeners();
+      return;
     }
     final key = _key();
     final sent = _sentConfig(), before = _onTvConfig;
@@ -752,7 +829,14 @@ class EditorController extends ChangeNotifier {
         'editor: wallpaper.jpg is a photo, 1920 x 1080, ${pp.jpeg.length ~/ 1024} KB at quality ${pp.quality}',
       );
     }
-    final error = await setup.putThemeOnTv(draft());
+    if (_sentSaverPhoto?.prepared case final sp?) {
+      setup.log.add(
+        'editor: ${SaverKeys.photoFile} is a photo, 1920 x 1080, ${sp.jpeg.length ~/ 1024} KB at quality ${sp.quality}',
+      );
+    }
+    final use24h = timeUnsent ? _use24h : null;
+    if (use24h != null) setup.log.add('editor: the TV\'s clock to ${use24h ? 24 : 12}-hour time');
+    final error = await setup.putThemeOnTv(draft(), use24h: use24h);
     send = error == null ? SendState.sent : SendState.failed;
     sendMessage = error;
     if (error == null) {
@@ -760,5 +844,196 @@ class EditorController extends ChangeNotifier {
       _onTvConfig = sent;
     }
     notifyListeners();
+  }
+
+  // ---- Clock ----
+
+  /// The clock as edited.
+  ClockLook get clockLook => _derived.clock;
+
+  ClockLook get _baseClock => ClockLook.fromConfig(theme.config);
+
+  void _setInt(String key, int value, int base, String what) {
+    setup.log.mark('clock: $what $value');
+    _setValue<int>(key, value, base, same: (a, b) => a == b);
+  }
+
+  void setClockSize(int v) => _setInt(ClockKeys.size, v, _baseClock.size, 'size');
+  void setClockTop(int v) => _setInt(ClockKeys.top, v, _baseClock.top, 'top');
+  void setClockOpacity(int v) => _setInt(ClockKeys.opacity, v, _baseClock.opacity, 'opacity');
+
+  /// The big clock in the middle, or the small one at the top left. The font stays the one shown: where the two
+  /// clocks' defaults differ, fonts.clock says it.
+  void setBigClock(bool big) {
+    final font = clockLook.font;
+    setup.log.mark('clock: ${big ? 'big, in the middle' : 'small, top left'}');
+    _put(ClockKeys.big, big, _baseClock.big);
+    _putFont(font, big: big);
+    _changedLocally();
+  }
+
+  /// The greeting and the date beside the small clock (clock_only off).
+  void setGreetingAndDate(bool shown) {
+    setup.log.mark('clock: greeting and date ${shown ? 'on' : 'off'}');
+    _setValue<bool>(ClockKeys.clockOnly, !shown, _baseClock.clockOnly, same: (a, b) => a == b);
+  }
+
+  void setClockFont(ClockFont font) {
+    if (font == ClockFont.theme) return;
+    setup.log.mark('clock: font ${font.name}');
+    _putFont(font, big: clockLook.big);
+    _changedLocally();
+  }
+
+  /// Sets [key] to [value] in the overrides, or drops it when that's what the theme has; no notification.
+  void _put(String key, Object value, Object base) {
+    if (jsonEncode(value) == jsonEncode(base)) {
+      _mine.remove(key);
+    } else {
+      _mine[key] = value;
+    }
+  }
+
+  /// fonts with its clock place for [font] on the [big] or small clock, its other places as they are.
+  void _putFont(ClockFont font, {required bool big}) {
+    final current = config[ClockKeys.fonts];
+    final enc = font == ClockFont.theme
+        ? (current is Map ? current[ClockKeys.clockPlace] : null)
+        : ClockKeys.encode(font, big: big);
+    final next = <String, Object?>{
+      if (current is Map)
+        for (final e in current.entries)
+          if (e.key is String && e.key != ClockKeys.clockPlace) e.key as String: e.value,
+      ClockKeys.clockPlace: ?enc,
+    };
+    final base = theme.config[ClockKeys.fonts];
+    if (next.isEmpty && base == null) {
+      _mine.remove(ClockKeys.fonts);
+    } else {
+      _put(ClockKeys.fonts, next, base ?? const <String, Object?>{});
+    }
+  }
+
+  /// 12 or 24-hour time as chosen here; null leaves the TV's own setting as it is.
+  bool? _use24h;
+
+  /// The TV's clocks in 24-hour time, as chosen here or as the TV has it; null when neither says (the TV then goes by
+  /// its language, which the mini TV takes from this device).
+  bool? get use24h => _use24h ?? (setup.demo ? null : setup.tvUses24h);
+
+  void setUse24h(bool v) {
+    setup.log.mark('clock: ${v ? 24 : 12}-hour time');
+    _use24h = v;
+    _changedLocally();
+  }
+
+  /// Whether the 12 or 24-hour choice differs from what the TV has.
+  bool get timeUnsent => !setup.demo && _use24h != null && _use24h != setup.tvUses24h;
+
+  // ---- Screensaver ----
+
+  /// The screensaver as edited.
+  SaverLook get saverLook => _derived.saver;
+
+  SaverLook get _themeSaver => SaverLook.fromConfig(theme.config);
+
+  /// The screensaver on or off: on, it starts after the theme's own wait, else 5 minutes.
+  void setSaverOn(bool on) {
+    setup.log.mark('screensaver: ${on ? 'on' : 'off'}');
+    final themeMinutes = _themeSaver.minutes;
+    _setValue<int>(
+      SaverKeys.minutes,
+      on ? (themeMinutes > 0 ? themeMinutes : SaverKeys.minutesWhenOn) : 0,
+      themeMinutes,
+      same: (a, b) => a == b,
+    );
+  }
+
+  void setSaverMinutes(int minutes) {
+    setup.log.mark('screensaver: after $minutes min');
+    _setValue<int>(
+      SaverKeys.minutes,
+      minutes.clamp(1, SaverKeys.minutesMax),
+      _themeSaver.minutes,
+      same: (a, b) => a == b,
+    );
+  }
+
+  /// What the screensaver shows. The photo needs one: [SaverShows.photo] without one does nothing (the page opens the
+  /// picker, and the photo sets it once opened).
+  void setSaverShows(SaverShows shows) {
+    switch (shows) {
+      case SaverShows.clock:
+        // clock_weather is the clock too; it stays as the theme has it.
+        if (!saverLook.showsClock) _setSaverMode('clock');
+      case SaverShows.wallpaper:
+        _setSaverMode('wallpaper');
+      case SaverShows.photo:
+        if (photoIn(PhotoSlot.screensaver) != null) _setSaverMode('slideshow');
+    }
+  }
+
+  void _setSaverMode(String mode) {
+    setup.log.mark('screensaver: shows $mode');
+    _setValue<String>(SaverKeys.shows, mode, _themeSaver.mode, same: (a, b) => a == b);
+  }
+
+  void setSaverDim(int percent) {
+    setup.log.mark('screensaver: dim $percent%');
+    _setValue<int>(SaverKeys.dim, percent.clamp(0, SaverKeys.dimMax), _themeSaver.dim, same: (a, b) => a == b);
+  }
+
+  /// Bumped when the wake animation changes, so the mini TV wakes once to show it.
+  int wakeShown = 0;
+
+  void setWakeAnimation(bool on) {
+    setup.log.mark('screensaver: wake animation ${on ? 'on' : 'off'}');
+    wakeShown++;
+    _setValue<bool>(SaverKeys.wake, on, _themeSaver.wake, same: (a, b) => a == b);
+  }
+
+  /// The remote button that can show the screensaver on this TV, or null where none is known.
+  ({String name, int scancode})? get idleButton => setup.demo ? null : setup.profile?.idleButton;
+
+  /// A few quick presses of [idleButton] show the screensaver (idle_key with its scancode).
+  void setIdleKey(bool on) {
+    final b = idleButton;
+    if (on && b == null) return;
+    setup.log.mark('screensaver: from the remote ${on ? 'on' : 'off'}');
+    _put(SaverKeys.idleKey, on, _themeSaver.idleKey);
+    if (on) {
+      _put(SaverKeys.scancodes, [b!.scancode], theme.config[SaverKeys.scancodes] ?? const <int>[]);
+    } else {
+      _mine.remove(SaverKeys.scancodes);
+    }
+    _changedLocally();
+  }
+
+  void setIdlePresses(int n) {
+    setup.log.mark('screensaver: $n presses');
+    _setValue<int>(SaverKeys.presses, n, _themeSaver.presses, same: (a, b) => a == b);
+  }
+
+  /// What Preview on TV last said went wrong, if it did.
+  String? previewProblem;
+
+  /// Shows the TV's screensaver for a few seconds, after the playback check.
+  Future<void> previewOnTv() async {
+    previewProblem = null;
+    notifyListeners();
+    setup.log.mark('screensaver: preview on the TV');
+    previewProblem = await setup.previewScreensaver();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Whether the mini TV shows the screensaver: on the Screensaver page, while there is one to show.
+  bool get miniTvIdle => page == EditorPage.screensaver && (saverLook.on || saverLook.idleKey);
+
+  /// The screensaver's photo while it's being cropped, drawn straight from the photo.
+  ({ui.Image image, ui.Rect src, bool live})? get miniTvSaverPhoto {
+    if (saverLook.mode != 'slideshow') return null;
+    final p = photoIn(PhotoSlot.screensaver);
+    if (p == null) return null;
+    return (image: p.source.image, src: p.crop.rectIn(p.source.size), live: p.moving);
   }
 }

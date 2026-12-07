@@ -20,6 +20,7 @@ import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/setup_journal.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/editor/clock_look.dart';
 import 'package:tvsetup/editor/dock_page.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/editor/wallpaper_page.dart';
@@ -735,7 +736,7 @@ void main() {
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p15-editor-wallpaper.png'));
   });
-  testWidgets('p15b the sheet\'s three tabs fit the smallest phone, changed', (t) async {
+  testWidgets('p15b the sheet\'s tabs scroll on the smallest phone, changed', (t) async {
     final c = await dockTv(t);
     await shootPhone(t, c, 'small phone editor', size: const Size(360, 640), compare: false);
     await settle(t);
@@ -746,6 +747,134 @@ void main() {
     await settle(t);
     expect(t.takeException(), isNull);
     expect(find.text('Dusk Peaks, changed'), findsOneWidget);
+  });
+  // ---- The Clock and Screensaver pages ----
+
+  Map<String, Object?> tvConfig(WidgetTester t) => t.widget<MiniTv>(find.byType(MiniTv)).config;
+
+  Future<void> tapCard(WidgetTester t, String title) async {
+    await t.ensureVisible(find.text(title));
+    await t.tap(find.text(title));
+    await settle(t);
+  }
+
+  testWidgets('16 the Clock page: small or big, its size and font, live on the mini TV', (t) async {
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Clock page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    expect(find.text('Greeting and date'), findsOneWidget);
+    expect(find.text('Size, position and opacity are for the big clock.'), findsOneWidget);
+    expect(find.text('The theme\'s font'), findsNothing, reason: 'only shown when the theme has a font of its own');
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16-editor-clock.png'));
+
+    await tapCard(t, 'Big');
+    expect(tvConfig(t)['big_clock'], isTrue);
+    expect(find.text('Greeting and date'), findsNothing);
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSlider && w.label == 'Size'));
+    await settle(t);
+    expect(tvConfig(t)['big_clock_size'], isNot(ClockKeys.sizeDefault));
+    await tapCard(t, 'Inter');
+    expect(tvConfig(t)['fonts'], {
+      'clock': {'bundled': 'inter'},
+    });
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16b-editor-clock-big.png'));
+  });
+
+  testWidgets('17 the Screensaver page: on, what it shows, the remote\'s button, and Preview on TV', (t) async {
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Screensaver page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Screensaver').first);
+    await settle(t);
+    // Off by default: the remote's button and the preview still show, with why the preview can't run.
+    expect(find.text('Starts after'), findsNothing);
+    expect(find.text('Show it from the remote'), findsOneWidget, reason: 'the MiTV-MOOQ3 has the PatchWall button');
+    expect(find.text('Turn the screensaver on to see it on the TV.'), findsOneWidget);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).idle, isFalse);
+
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Screensaver'));
+    await settle(t);
+    await tapCard(t, 'Big clock');
+    expect(tvConfig(t)['idle_fade_minutes'], SaverKeys.minutesWhenOn);
+    expect(tvConfig(t)['screensaver'], 'clock');
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).idle, isTrue, reason: 'the mini TV shows the screensaver');
+    expect(find.text('Put your changes on the TV first, then preview them.'), findsOneWidget);
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/17-editor-screensaver.png'));
+
+    // My own photo: the picker opens, the photo is cropped here like the wallpaper's, and shows on the mini TV.
+    wallpaperPicker = () async => testPhoto(bright: false);
+    addTearDown(() => wallpaperPicker = () async => null);
+    await tapCard(t, 'My own photo');
+    for (var i = 0; i < 200 && find.text('Ready for the TV').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    expect(find.text('Ready for the TV'), findsOneWidget);
+    expect(tvConfig(t)['screensaver'], 'slideshow');
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).saverPhoto, isNotNull);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).photo, isNull, reason: 'the wallpaper keeps the theme\'s picture');
+    await t.ensureVisible(find.text('Show it from the remote'));
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Show it from the remote'));
+    await settle(t);
+    expect(tvConfig(t)['idle_key'], isTrue);
+    expect(tvConfig(t)['idle_key_scancodes'], [580]);
+    expect(find.text('Presses'), findsOneWidget);
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/17b-editor-screensaver-photo.png'));
+  });
+
+  testWidgets('17c without a TV: the remote\'s button and the preview say why they aren\'t here', (t) async {
+    final c = DemoController(env)..scanning = true;
+    await shoot(t, c, 'find tv before looking around', compare: false);
+    await t.tap(find.text('Look around without a TV'));
+    await settle(t);
+    expect(c.demo, isTrue);
+    await t.tap(find.text('Screensaver').first);
+    await settle(t);
+    expect(find.text('Show it from the remote'), findsNothing);
+    expect(
+      find.text('With a TV connected, this says whether its remote has a button that can show the screensaver.'),
+      findsOneWidget,
+    );
+    expect(find.text('Connect a TV to see it there.'), findsOneWidget);
+  });
+
+  testWidgets('p17 the Clock page on a phone', (t) async {
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Clock page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    await tapCard(t, 'Big');
+    await t.drag(find.text('Position'), const Offset(0, -200));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p17-editor-clock.png'));
+  });
+
+  testWidgets('p18 the Screensaver page on a phone, the mini TV showing it', (t) async {
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Screensaver page', compare: false);
+    await settle(t);
+    await t.drag(find.text('Adjust'), const Offset(-300, 0));
+    await settle(t);
+    await t.tap(find.text('Screensaver').first);
+    await settle(t);
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Screensaver'));
+    await settle(t);
+    await tapCard(t, 'Big clock');
+    await settle(t);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).idle, isTrue);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p18-editor-screensaver.png'));
   });
   testWidgets('p16 Back on the editor\'s top level asks first', (t) async {
     final c = controllerAt(SetupStep.done)..editing = true;

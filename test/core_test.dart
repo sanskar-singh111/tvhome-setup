@@ -499,6 +499,106 @@ void main() {
       await expectLater(make(tv).runStep('install'), throwsA(isA<StepFailed>()));
       expect(tv.commands.where((c) => c.contains('am start')), isEmpty);
     });
+
+    group('the clock\'s 12 or 24-hour setting', () {
+      const free =
+          '@@front\n  mCurrentFocus=Window{1 u0 com.google.android.tvlauncher/com.google.android.tvlauncher.MainActivity}\n'
+          '@@media\n  Sessions Stack - have 0 sessions:\n@@tvinput\n  sessionStateMap:\n  mCallbacks:\n';
+
+      test(
+        'the backup records it, and a record from before keeps saying nothing until the app first changes it',
+        () async {
+          final tv = FakeTv({'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n@@time\n12\n'});
+          final b = await make(tv).backup();
+          expect(b.timeFormat, '12');
+          expect(Backup.fromJson(b.toJson()).timeFormat, '12');
+          expect(Backup.timeFormatValue('null\n'), 'null');
+          expect(Backup.timeFormatValue('24'), '24');
+          expect(Backup.timeFormatValue('weird'), 'null');
+
+          final old = Backup.fromJson(b.toJson()..remove('time_12_24'));
+          expect(old.timeFormat, isNull);
+          expect(make(tv).undoPlan(old, removeLauncher: true).join(' '), isNot(contains('12 or 24-hour')));
+          final amendTv = FakeTv({'settings get system time_12_24': '24\n'});
+          final amended = await make(amendTv).rememberTimeFormat(old);
+          expect(amended.timeFormat, '24');
+          expect(amendTv.pushed.keys.single, '${Backup.remotePath}.new');
+          expect(amendTv.commands.last, contains('mv -f ${Backup.remotePath}.new ${Backup.remotePath}'));
+          // Once recorded it's never replaced: the TV's value now is not how it was.
+          final again = FakeTv({'settings get system time_12_24': '12\n'});
+          expect((await make(again).rememberTimeFormat(amended)).timeFormat, '24');
+          expect(again.commands, isEmpty);
+          expect(make(tv).undoPlan(amended, removeLauncher: true).join(' '), contains('12 or 24-hour setting back'));
+        },
+      );
+
+      test('setting it reads it back, and says so when the TV didn\'t take it', () async {
+        final ok = FakeTv({'settings put system time_12_24 24': '24\n'});
+        await make(ok).setTimeFormat(use24h: true);
+        expect(ok.commands.single, 'settings put system time_12_24 24; settings get system time_12_24');
+        final refused = FakeTv({'settings put system time_12_24 12': 'null\n'});
+        await expectLater(make(refused).setTimeFormat(use24h: false), throwsA(isA<StepFailed>()));
+      });
+
+      test('Undo everything puts it back, or deletes it when the TV never had it set', () async {
+        for (final (was, command) in [
+          ('24', 'settings put system time_12_24 24'),
+          ('null', 'settings delete system time_12_24'),
+        ]) {
+          final tv = FakeTv({
+            'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n@@time\n$was\n',
+            'dumpsys window displays': free,
+          });
+          final i = make(tv);
+          await i.backup();
+          await i.undoEverything(removeLauncher: true);
+          expect(tv.commands.where((c) => c.contains('time_12_24')).last, contains(command));
+        }
+      });
+
+      test('the TV\'s setting is read with the model check', () {
+        expect(DeviceInfo.timeFormatOf('24'), '24');
+        expect(DeviceInfo.timeFormatOf(' 12\n'), '12');
+        expect(DeviceInfo.timeFormatOf('null'), isNull);
+        expect(DeviceInfo.timeFormatOf(null), isNull);
+        expect(DeviceInfo.parse('${deviceDump()}@@time\n24\n').timeFormat, '24');
+      });
+    });
+
+    group('the screensaver preview', () {
+      String front(String pkg) =>
+          '@@front\n  mCurrentFocus=Window{1 u0 $pkg/$pkg.MainActivity}\n@@media\n  Sessions Stack - have 0 sessions:\n'
+          '@@tvinput\n  sessionStateMap:\n  mCallbacks:\n';
+
+      test('shows the idle screen with the launcher\'s own action', () async {
+        final tv = FakeTv({});
+        await make(tv).showIdleNow();
+        expect(tv.commands.single, 'am start -n ${launcher.component} -a ${Installer.idleNowAction} 2>&1');
+        final broken = FakeTv({'am start': 'Error: Activity not started'});
+        await expectLater(make(broken).showIdleNow(), throwsA(isA<StepFailed>()));
+      });
+
+      test('ends with a key Home ignores, only while the launcher is in front', () async {
+        final home = FakeTv({'dumpsys window displays': front(launcher.package)});
+        await make(home).endIdlePreview();
+        expect(home.commands.last, 'input keyevent ${Installer.quietKey}');
+        final app = FakeTv({'dumpsys window displays': front('com.netflix.ninja')});
+        await make(app).endIdlePreview();
+        expect(app.commands.where((c) => c.startsWith('input keyevent')), isEmpty);
+      });
+    });
+
+    test('a spare remote button for the screensaver only where one is known', () {
+      final mooq3 = DeviceProfile(DeviceInfo.parse(deviceDump()), launcher);
+      expect(mooq3.idleButton, (name: 'PatchWall button', scancode: 580));
+      final otherModel = DeviceProfile(
+        DeviceInfo.parse(deviceDump().replaceFirst('MiTV-MOOQ3', 'MiTV-AYFR0')),
+        launcher,
+      );
+      expect(otherModel.idleButton, isNull);
+      final notHome = DeviceProfile(DeviceInfo.parse(deviceDump(home: 'com.vendor.home/.Main')), launcher);
+      expect(notHome.idleButton, isNull, reason: 'the launcher isn\'t Home, so its helper doesn\'t run');
+    });
   });
 }
 

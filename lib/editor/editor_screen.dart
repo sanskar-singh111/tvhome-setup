@@ -18,11 +18,13 @@ import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/tokens.dart';
+import 'clock_page.dart';
 import 'dock_page.dart';
 import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_phone.dart';
 import 'mini_tv.dart';
+import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
 import '../ui/profile_knobs.dart';
 
@@ -70,7 +72,9 @@ class EditorScreen extends StatelessWidget {
                 width: Sizes.adjustPanel,
                 child: switch (e.page) {
                   EditorPage.dock => _DockPanel(e: e),
-                  EditorPage.wallpaper => _WallpaperPanel(e: e),
+                  EditorPage.wallpaper => _PagePanel(e: e, title: 'Wallpaper', page: WallpaperPage.new),
+                  EditorPage.clock => _PagePanel(e: e, title: 'Clock', page: ClockPage.new),
+                  EditorPage.screensaver => _PagePanel(e: e, title: 'Screensaver', page: ScreensaverPage.new),
                   EditorPage.theme => _AdjustPanel(e: e),
                 },
               ),
@@ -150,7 +154,18 @@ class _Sidebar extends StatelessWidget {
             selected: e.page == EditorPage.wallpaper,
             onTap: () => e.showPage(EditorPage.wallpaper),
           ),
-          const _NavItem(icon: AppIcons.clock, label: 'Clock'),
+          _NavItem(
+            icon: AppIcons.clock,
+            label: 'Clock',
+            selected: e.page == EditorPage.clock,
+            onTap: () => e.showPage(EditorPage.clock),
+          ),
+          _NavItem(
+            icon: AppIcons.screensaver,
+            label: 'Screensaver',
+            selected: e.page == EditorPage.screensaver,
+            onTap: () => e.showPage(EditorPage.screensaver),
+          ),
           const Spacer(),
           if (canRevealFolders) ...[
             AppButton.secondary(
@@ -180,7 +195,7 @@ class _Sidebar extends StatelessWidget {
   }
 }
 
-/// A section in the sidebar: Theme, Dock and Wallpaper so far; Clock shows what's coming, at the disabled opacity.
+/// A section in the sidebar. One without [onTap] shows at the disabled opacity.
 class _NavItem extends StatefulWidget {
   const _NavItem({required this.icon, required this.label, this.selected = false, this.onTap});
   final IconData icon;
@@ -367,6 +382,10 @@ class _Centre extends StatelessWidget {
                     focus: e.tvFocus,
                     now: c.env.fixedTime,
                     photo: e.miniTvPhoto,
+                    idle: e.miniTvIdle,
+                    saverPhoto: e.miniTvSaverPhoto,
+                    wakeShown: e.wakeShown,
+                    use24h: e.use24h,
                     // The other themes, so switching to one draws it at once.
                     preload: [
                       for (final t in c.env.themes)
@@ -467,9 +486,22 @@ class _DockPanel extends StatelessWidget {
 }
 
 /// The Wallpaper page in the right-hand panel: the same page as the phone's sheet.
-class _WallpaperPanel extends StatelessWidget {
-  const _WallpaperPanel({required this.e});
+/// The pages that take [EditorController], a width and some room at the bottom: Wallpaper, Clock and Screensaver.
+typedef _Page = Widget Function({
+  Key? key,
+  required EditorController e,
+  required double width,
+  EdgeInsets padding,
+  List<Widget> trailing,
+  double bottom,
+});
+
+/// A page in the right-hand panel, under its [title] and the theme's name, with Reset to the theme at the bottom.
+class _PagePanel extends StatelessWidget {
+  const _PagePanel({required this.e, required this.title, required this.page});
   final EditorController e;
+  final String title;
+  final _Page page;
 
   @override
   Widget build(BuildContext context) {
@@ -479,7 +511,7 @@ class _WallpaperPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Semantics(header: true, child: Text('Wallpaper', style: Type.heading)),
+          Semantics(header: true, child: Text(title, style: Type.heading)),
           const SizedBox(height: Space.xs),
           Text(e.theme.manifest.name, style: Type.bodySmall),
           const SizedBox(height: Space.l),
@@ -492,7 +524,7 @@ class _WallpaperPanel extends StatelessWidget {
                 colors: [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
                 stops: [0, 0.94, 1],
               ).createShader(r),
-              child: WallpaperPage(e: e, width: inner, bottom: Space.xl),
+              child: page(e: e, width: inner, bottom: Space.xl),
             ),
           ),
           const SizedBox(height: Space.m),

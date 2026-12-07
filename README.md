@@ -162,6 +162,63 @@ and GPS being gone, size, quality, the bright-clock warning and what is sent; th
 megapixel photo on through the editor, checks what arrived (exactly the JPEG made, 1920 x 1080, no EXIF,
 `wallpaper_dim`), then that Undo everything brings the old theme back file for file.
 
+## The Clock page
+
+The editor's fourth page (Clock in the side bar, the Clock tab of the sheet on a phone). Every change shows on the mini
+TV at once. The keys are launcher 2.9's own, with its defaults and ranges (`lib/editor/clock_look.dart`, from
+`Config.java` and `config.xml`):
+
+- **Style:** Small (at the top left, the default) or Big (`big_clock`: the time large in the middle, behind the dock,
+  with the date above it, as `BigClock.java` draws it). The big clock has Size (`big_clock_size`, 15 to 50 % of the
+  screen's height, default 34), Position (`big_clock_top`, 5 to 40 %, default 16) and Opacity (`big_clock_opacity`,
+  30 to 100 %, default 80). The small clock has none of these in the launcher, so the page says they are for the big
+  clock. The launcher keeps its top bar with the big clock; so does the mini TV.
+- **Greeting and date:** beside the small clock, on or off (`clock_only`). The big clock always has its date line.
+- **24-hour time:** the launcher has no key for it: its clocks are Android TextClocks, which follow the TV's own
+  setting (`time_12_24`). So the page changes that setting with Put on TV, reads it back, and records how the TV had it
+  in the backup (a backup from before this page gets it added once, before the first change). Undo everything puts
+  it back, or deletes it when it was never set. Without a TV it only changes the mini TV.
+- **Font:** only the free fonts the launcher bundles: Outfit (the small clock's own), Inter, Roboto Flex, and Roboto
+  Flex's clock digits (the big clock's own). Written as the launcher reads `fonts.clock`: Inter and Roboto Flex as
+  `{"bundled": ...}`; Outfit on the big clock and the clock digits on the small one as a file in the theme's `fonts/`
+  folder, sent from this app's own copy (`assets/fonts/`); nothing at all where the font is that clock's default.
+  Changing Small or Big keeps the font that shows. A theme with a font of its own keeps it until another is chosen.
+
+## The Screensaver page
+
+The fifth page. The screensaver is the launcher's idle fade (`MainActivity`, `Screensaver.java`): after a while
+untouched on Home, everything but the background fades and the screensaver shows; any button brings Home back. Unlike
+Android's own screensaver it never starts over live TV or an app. On the page:
+
+- **Screensaver** on or off, and **Starts after** 1 to 60 minutes (`idle_fade_minutes`; on starts at 5, or the
+  theme's own wait; a longer wait from a theme is kept until the slider moves).
+- **What it shows** (`screensaver`): Big clock (`clock`, in the clock's font, else Outfit Light), The wallpaper
+  (`wallpaper`), or My own photo (`slideshow`, which shows the pictures in the theme's `screensaver/` folder). The photo
+  goes through the Wallpaper page's own pipeline: the same picker, 16:9 crop, 1920 x 1080 JPEG with no EXIF, sent as
+  `screensaver/photo.jpg`, per theme, apart from the wallpaper's photo. Choosing another option stops sending it.
+- **How dark it gets** (`screensaver_dim`, 0 to 80 %) and **Wake animation** (`wake_animation`: a button brings the
+  dock up from below on the launcher's spring, `WakeMotion.java`; the mini TV plays it once when switched).
+- **From the remote** (`idle_key`, `idle_key_scancodes`, `idle_key_presses`): a few quick presses of a spare remote
+  button show the screensaver, through the launcher's Home key helper. Offered only where the model's profile knows
+  such a button (`DeviceProfile.idleButton`): the Xiaomi MiTV-MOOQ3's PatchWall button (scancode 580), which does
+  nothing once PatchWall isn't Home. The Mi Box S sends the same scancode for its Apps button, but the helper already
+  makes that one Home, so it isn't offered. Elsewhere a short line says the remote has no button this app knows to be
+  free; without a TV it says a TV is needed to tell.
+- **Preview on TV** shows the TV's screensaver for 10 seconds: only with a TV connected and nothing unsent, and only
+  after the playback check (nothing playing, no input showing). It starts the launcher's own idle action
+  (`com.gathin.tvhome.action.IDLE_NOW`), counts down on the page, then wakes Home with a key Home ignores (F12), and
+  only if the launcher is still in front, so nothing reaches an app opened meanwhile.
+
+While the Screensaver page is open the mini TV shows the screensaver, fading as the launcher does. Put on TV, the
+backup and Undo everything work as on the other pages; font and screensaver files are theme files, so they are sent
+as a delta, checked and renamed, and put back or removed by Undo file by file. `test/clock_test.dart` covers the keys,
+ranges, font encoding, what is sent and the theme check; `test/core_test.dart` the 12 or 24-hour backup, Undo and the
+preview's commands; the screenshots are `16-editor-clock`, `16b-editor-clock-big`, `17-editor-screensaver`,
+`17b-editor-screensaver-photo`, `p17-editor-clock` and `p18-editor-screensaver`. `tool/emulator_clock_test.dart`
+(tv-preview only) puts the clock digits, no greeting, a 24-hour clock and a photo screensaver on through the editor,
+checks each on the emulator, previews the screensaver with screenshots, then checks Undo everything brings every
+theme file and the time setting back.
+
 ## The Android app
 
 The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup`, `android/`).
@@ -255,7 +312,8 @@ lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
              the unfinished-setup note, and the interfaces the Android app fills in: host_services.dart)
   setup/     the six setup steps and their controller
-  editor/    the editor screen, its Theme, Dock and Wallpaper pages, the photo preparation, and the mini TV
+  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock and Screensaver pages, the photo preparation,
+             and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
   platform/  the OS around the app: power, frame times, Save dialog, photo picker, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox
@@ -304,6 +362,7 @@ new launcher becomes Home in its place, setup can copy its theme across, and Und
   The Ruska wallpaper was drawn in code by Riku Pirttinokka; Dusk Peaks' shapes by Manas Arora, recoloured here
   (`tool/wallpapers/`).
 - ADB client: flutter_adb by Pepe Tiebosch, BSD-3-Clause, modified.
-- Fonts: Inter, and Outfit (the launcher's, for the mini TV), both SIL Open Font License 1.1.
+- Fonts: Inter, Outfit, Roboto Flex and its clock digits (the launcher's, for the mini TV and a theme's `fonts/`
+  folder), all SIL Open Font License 1.1.
 
 The licence texts are in `licences/`.

@@ -1,8 +1,10 @@
-// The shareable theme format. A theme is manifest.json + config.json + pictures (and later fonts/), the same files the
-// launcher reads, so applying one is copying files. A .tvtheme file is a zip of exactly this folder.
+// The shareable theme format. A theme is manifest.json + config.json + pictures (and the clock's font in fonts/), the
+// same files the launcher reads, so applying one is copying files. A .tvtheme file is a zip of exactly this folder.
 //
 // Every theme is checked before it's shown or sent: known file names only, config.json no bigger than 256 KB with only
-// known keys, wallpapers under 10 MB and no bigger than the launcher decodes (8.4 megapixels, a little over 4K).
+// known keys, wallpapers under 10 MB and no bigger than the launcher decodes (8.4 megapixels, a little over 4K). The
+// only fonts a theme may carry are the two free ones this app has (Outfit, and Roboto Flex's clock digits), and a font
+// the config names must be in the theme.
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -70,6 +72,9 @@ class ThemePack {
         problems.add('config.json is not valid JSON.');
       }
     }
+    for (final f in fontFiles) {
+      if (!files.containsKey(f)) problems.add('config.json names $f, which the theme doesn\'t have.');
+    }
     for (final e in files.entries) {
       if (!allowedPath.hasMatch(e.key)) problems.add('${e.key} is not a file a theme may carry.');
       if (e.key.endsWith('.jpg') || e.key.endsWith('.png') || e.key.endsWith('.webp')) {
@@ -100,9 +105,25 @@ class ThemePack {
     return info == null ? null : (info.width, info.height);
   }
 
-  /// config.json, wallpaper.jpg/.png, and pictures in lower-case folders, as the launcher's theme tools allow.
+  /// The font files the config's fonts key names, from the theme's own folder.
+  List<String> get fontFiles {
+    try {
+      final f = config['fonts'];
+      if (f is! Map) return const [];
+      return [
+        for (final place in f.values)
+          if (place is Map && place['file'] is String) (place['file'] as String).trim(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// config.json, wallpaper.jpg/.png, pictures in lower-case folders, as the launcher's theme tools allow, and the two
+  /// free clock fonts this app carries.
   static final allowedPath = RegExp(
-    r'^(config\.json|wallpaper\.(jpg|png)|[a-z0-9_-]+/[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)|wallpapers/captions\.txt)$',
+    r'^(config\.json|wallpaper\.(jpg|png)|[a-z0-9_-]+/[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)|wallpapers/captions\.txt|'
+    r'fonts/(outfit|clock_digits)\.ttf)$',
   );
 
   /// The config keys a shared theme may set: the look and the dock, not the TV's own wiring (inputs, Live TV, vendor
@@ -140,5 +161,23 @@ class ThemePack {
     'app_library',
     'greeting_name',
     'shamsi_date',
+    // The Clock page.
+    'big_clock',
+    'big_clock_size',
+    'big_clock_top',
+    'big_clock_opacity',
+    'clock_only',
+    'fonts',
+    // The Screensaver page.
+    'idle_fade_minutes',
+    'screensaver',
+    'screensaver_dim',
+    'screensaver_fade_ms',
+    'screensaver_slide_minutes',
+    'wake_animation',
+    'wake_animation_speed',
+    'idle_key',
+    'idle_key_scancodes',
+    'idle_key_presses',
   };
 }

@@ -10,6 +10,12 @@
 //
 // "Calm focus" only shows in motion: when it changes, focus steps to the next app and back with the launcher's own
 // springs (critically damped when calm, a swing past the tile when not). Reduced motion skips that.
+//
+// The clock is drawn as the launcher draws it (clock_look.dart): the small clock at the top left in the font chosen,
+// with or without its greeting and date, or the big clock in the middle (BigClock.java), its own layer, which stays
+// when Home fades. [MiniTv.idle] shows the screensaver: everything but the wallpaper and the big clock fades as the
+// launcher's idle fade does, and the screensaver's layer (its photo, dim and clock) comes up over it. With
+// wake_animation, waking brings the dock up from below on the launcher's spring (WakeMotion.java).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -20,6 +26,7 @@ import 'package:flutter/widgets.dart';
 
 import '../ui/tokens.dart';
 import '../core/app_art.dart';
+import 'clock_look.dart';
 import 'home_layout.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
@@ -42,6 +49,9 @@ class MiniTv extends StatefulWidget {
     this.art = const {},
     this.focus = 0,
     this.photo,
+    this.idle = false,
+    this.saverPhoto,
+    this.wakeShown = 0,
   });
 
   /// The theme's config.json as edited.
@@ -72,6 +82,15 @@ class MiniTv extends StatefulWidget {
   /// A photo of the person's own, cropped: shown in place of [wallpaper].
   final MiniTvPhoto? photo;
 
+  /// Home faded into its screensaver, as after idle_fade_minutes.
+  final bool idle;
+
+  /// The screensaver's own photo, cropped, when it shows one.
+  final MiniTvPhoto? saverPhoto;
+
+  /// Bumped to wake the screensaver once and let it fade again, to show how Home wakes.
+  final int wakeShown;
+
   @override
   State<MiniTv> createState() => MiniTvState();
 }
@@ -79,6 +98,8 @@ class MiniTv extends StatefulWidget {
 class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   late HomeLook _look;
   late HomeLayout _layout;
+  late ClockLook _clock;
+  late SaverLook _saver;
   ui.Image? _wallpaper;
   ImageStream? _stream;
   ImageStreamListener? _listener;
@@ -100,6 +121,14 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   /// What was last preloaded for (the size on screen and the looks), so it runs again only when one changes.
   String? _preloadedFor;
 
+  /// How awake Home is: the alpha of everything that fades (1 awake, 0 faded into the screensaver) and where the dock
+  /// stands (1 in place, 0 below the screen), as the launcher's idle fade or wake spring moves them.
+  final _wake = ValueNotifier<({double alpha, double place})>((alpha: 1, place: 1));
+  late final AnimationController _wakeClock = AnimationController(vsync: this)..addListener(_wakeStep);
+  ({double alpha, double place}) _wakeFrom = (alpha: 1, place: 1);
+  bool _coming = true, _spring = false;
+  Timer? _sleepAgain;
+
   @override
   void initState() {
     super.initState();
@@ -107,6 +136,53 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _jumpTo(_home);
     _now = widget.now ?? DateTime.now();
     _scheduleMinute();
+    if (widget.idle) _wake.value = (alpha: 0, place: _saver.wake ? 0 : 1);
+  }
+
+  /// MainActivity.goIdle and unfade: a plain fade (saver fade time going, 250 ms coming back), or with
+  /// wake_animation the launcher's spring for the dock and its eased fade for everything (WakeMotion).
+  void _wakeTo({required bool awake}) {
+    _wakeClock.stop();
+    _coming = awake;
+    _wakeFrom = _wake.value;
+    final moves = !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (!moves) {
+      _wake.value = (alpha: awake ? 1 : 0, place: awake || !_saver.wake ? 1 : 0);
+      return;
+    }
+    _spring = _saver.wake && _look.animations;
+    // WakeMotion.END_S at wake_animation_speed 100; the fade's length from screensaver_fade_ms (1000 by default).
+    final ms = _spring ? 700 : (awake ? 250 : _saverFadeMs);
+    _wakeClock.duration = Duration(milliseconds: ms);
+    _wakeClock.forward(from: 0);
+  }
+
+  int get _saverFadeMs => intKey(widget.config, 'screensaver_fade_ms', 1000, 250, 5000);
+
+  void _wakeStep() {
+    final t = _wakeClock.value, target = _coming ? 1.0 : 0.0, f = _wakeFrom;
+    if (_spring) {
+      final seconds = t * 0.7;
+      _wake.value = (
+        alpha: f.alpha + (target - f.alpha) * _ease(seconds / 0.3),
+        place: f.place + (target - f.place) * _springAt(seconds),
+      );
+    } else {
+      _wake.value = (alpha: f.alpha + (target - f.alpha) * t, place: 1);
+    }
+  }
+
+  /// WakeMotion.spring: a little under critical, about 4 % past rest, within 1 % of it half a second in.
+  static double _springAt(double seconds) {
+    if (seconds <= 0) return 0;
+    const damping = 0.72, frequency = 14.0;
+    final decay = damping * frequency, wobble = frequency * math.sqrt(1 - damping * damping);
+    return 1 - math.exp(-decay * seconds) * (math.cos(wobble * seconds) + decay / wobble * math.sin(wobble * seconds));
+  }
+
+  static double _ease(double a) {
+    final x = a.clamp(0.0, 1.0);
+    return x * x * (3 - 2 * x);
   }
 
   /// Where focus rests: the tile asked for, or the first when the dock has no such place.
@@ -115,6 +191,8 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   void _apply() {
     _look = HomeLook.fromConfig(widget.config);
     _layout = HomeLayout.of(_look, appCount: widget.apps.length);
+    _clock = ClockLook.fromConfig(widget.config);
+    _saver = SaverLook.fromConfig(widget.config);
   }
 
   @override
@@ -130,6 +208,17 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _apply();
     if (oldWidget.wallpaper != widget.wallpaper) _resolve();
     if (widget.now != oldWidget.now) _now = widget.now ?? DateTime.now();
+    if (widget.idle != oldWidget.idle) {
+      _sleepAgain?.cancel();
+      _wakeTo(awake: !widget.idle);
+    } else if (widget.wakeShown != oldWidget.wakeShown && widget.idle) {
+      // Wake once to show how Home comes back, then fade into the screensaver again.
+      _sleepAgain?.cancel();
+      _wakeTo(awake: true);
+      _sleepAgain = Timer(const Duration(milliseconds: 1600), () {
+        if (mounted && widget.idle) _wakeTo(awake: false);
+      });
+    }
     if (_focus != _home && _back?.isActive != true) {
       // The tile asked for moved, or the dock changed under it.
       if (widget.focus != oldWidget.focus && _canMove) {
@@ -210,6 +299,9 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _back?.cancel();
     _glide.dispose();
     _zoomIn.dispose();
+    _sleepAgain?.cancel();
+    _wakeClock.dispose();
+    _wake.dispose();
     _bakery.dispose();
     super.dispose();
   }
@@ -295,6 +387,10 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
 
   bool get _use24h => widget.use24h ?? MediaQuery.maybeAlwaysUse24HourFormatOf(context) ?? false;
 
+  /// Screensaver.draws: the faded Home shows a layer of its own only with something in it.
+  bool get _saverDraws =>
+      _saver.dim > 0 || _saver.showsClock || (_saver.mode == 'slideshow' && widget.saverPhoto != null);
+
   MiniApp? _app(int i) => i < widget.apps.length ? widget.apps[i] : null;
 
   @override
@@ -310,6 +406,21 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
         Widget layer(CustomPainter p) => RepaintBoundary(
           child: CustomPaint(size: Size(box.maxWidth, box.maxWidth * 9 / 16), painter: p),
         );
+        // What the idle fade takes away (everything but the wallpaper and the big clock), the dock sliding with
+        // wake_animation from below the screen (WakeMotion's distance: from the dock's top, 40 dp past the bottom).
+        final slide = HomeLayout.screen.height - (layout.cards.isEmpty ? 0 : layout.cards.first.top - 14) + 40;
+        Widget fades(Widget child, {bool slides = false}) => ValueListenableBuilder(
+          valueListenable: _wake,
+          child: child,
+          builder: (context, v, child) {
+            if (v.alpha <= 0) return const SizedBox.shrink();
+            Widget c = child!;
+            if (slides && v.place != 1)
+              c = Transform.translate(offset: Offset(0, (1 - v.place) * slide * scale), child: c);
+            return v.alpha >= 1 ? c : Opacity(opacity: v.alpha, child: c);
+          },
+        );
+        final text = !(profiling && Knobs.miniNoText);
         return ClipRect(
           child: Stack(
             fit: StackFit.expand,
@@ -327,15 +438,32 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                   live: widget.photo?.live ?? false,
                 ),
               ),
+              if (text && _clock.big) layer(_BigClockPainter(_clock, _now, _use24h, scale)),
               if (look.ambientGlow && !(profiling && Knobs.miniNoGlow))
-                layer(_GlowPainter(_bakery, look, glowColor, dpr)),
-              if (!(profiling && Knobs.miniNoText)) layer(_HeaderPainter(look, _now, _use24h, scale)),
-              if (!(profiling && Knobs.miniNoText))
-                layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
+                fades(layer(_GlowPainter(_bakery, look, glowColor, dpr))),
+              if (text) fades(layer(_HeaderPainter(look, _clock, _now, _use24h, scale))),
+              if (text)
+                fades(
+                  layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
+                ),
               if (!(profiling && Knobs.miniNoDock))
-                layer(_DockPainter(look, layout, widget.apps, widget.art, _focus, _from, _zoomIn, scale)),
+                fades(
+                  layer(_DockPainter(look, layout, widget.apps, widget.art, _focus, _from, _zoomIn, scale)),
+                  slides: true,
+                ),
               if (widget.apps.isNotEmpty && !(profiling && Knobs.miniNoSlab))
-                layer(_GlassPainter(_bakery, look, layout, _glide, glowColor, look.appGlow, scale, dpr)),
+                fades(
+                  layer(_GlassPainter(_bakery, look, layout, _glide, glowColor, look.appGlow, scale, dpr)),
+                  slides: true,
+                ),
+              // The screensaver's layer, over everything once Home has faded (MainActivity.showSaver).
+              ValueListenableBuilder(
+                valueListenable: _wake,
+                child: layer(_SaverPainter(_saver, _clock, widget.saverPhoto, _now, _use24h, scale)),
+                builder: (context, v, child) => v.alpha >= 1 || !_saverDraws
+                    ? const SizedBox.shrink()
+                    : Opacity(opacity: 1 - v.alpha, child: child),
+              ),
             ],
           ),
         );
@@ -343,7 +471,13 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     );
     final labelled = Semantics(
       image: true,
-      label: 'Preview of your TV\'s Home screen with ${focused?.name ?? 'no apps'} in focus',
+      label: widget.idle
+          ? 'Preview of your TV\'s screensaver: ${switch (_saver.shows) {
+              SaverShows.clock => 'a big clock',
+              SaverShows.wallpaper => 'the wallpaper',
+              SaverShows.photo => 'your photo',
+            }}'
+          : 'Preview of your TV\'s Home screen with ${focused?.name ?? 'no apps'} in focus',
       child: ExcludeSemantics(
         child: AspectRatio(aspectRatio: 16 / 9, child: screen),
       ),
@@ -751,6 +885,99 @@ void _atBaseline(Canvas c, TextPainter t, double x, double baselineY) {
   t.paint(c, Offset(x, baselineY - b));
 }
 
+/// A clock font as the TV sets it ([ClockFont.family] and its weight), the clock digits falling back to Roboto Flex for
+/// what they don't have (AM and PM), as Android falls back to its own sans.
+TextStyle clockStyle(ClockFont f, double size, Color color, {double em = 0}) => TextStyle(
+  fontFamily: f.family,
+  fontFamilyFallback: const ['RobotoFlex'],
+  fontSize: size,
+  fontVariations: f.variations,
+  letterSpacing: em * size,
+  color: color,
+);
+
+/// The time as TextClock shows it: h:mm or HH:mm.
+String clockText(DateTime now, bool use24h) {
+  final mm = now.minute.toString().padLeft(2, '0');
+  if (use24h) return '${now.hour.toString().padLeft(2, '0')}:$mm';
+  return '${now.hour % 12 == 0 ? 12 : now.hour % 12}:$mm';
+}
+
+/// big_clock (BigClock.java): the date line, then the time under it, large, in the middle. The digits are
+/// big_clock_size percent of the screen's height whatever the font (the text size is that over the font's digit
+/// share), their top at big_clock_top percent, big_clock_opacity solid; the line starts 6.3 % of the height above
+/// them. Its soft shadow is left out, as every blur is here.
+class _BigClockPainter extends CustomPainter {
+  _BigClockPainter(this.clock, this.now, this.use24h, this.scale);
+  final ClockLook clock;
+  final DateTime now;
+  final bool use24h;
+  final double scale;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('big clock');
+    canvas.scale(scale);
+    const h = 540.0, w = 960.0;
+    final f = clock.font;
+    final textSize = h * clock.size / 100 / f.digitShare;
+    final colour = Color.fromARGB((255 * clock.opacity / 100).round(), 255, 255, 255);
+    final digits = _text(clockText(now, use24h), clockStyle(f, textSize, colour));
+    _atBaseline(canvas, digits, (w - digits.width) / 2, h * (clock.top + clock.size) / 100);
+    final date = '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]}';
+    final line = _text(date, const TextStyle(fontFamily: 'Inter', fontSize: 17, color: Color(0xF2FFFFFF)));
+    line.paint(canvas, Offset((w - line.width) / 2, h * (clock.top / 100 - 0.063)));
+  }
+
+  @override
+  bool shouldRepaint(_BigClockPainter o) =>
+      o.clock != clock ||
+      o.now.minute != now.minute ||
+      o.now.hour != now.hour ||
+      o.now.day != now.day ||
+      o.use24h != use24h ||
+      o.scale != scale;
+}
+
+/// The screensaver's layer (MainActivity.buildSaver): the slideshow's picture, centre-cropped; black at
+/// screensaver_dim; and for the clock, the time at 150 sp in the middle, in fonts.clock or Outfit Light.
+class _SaverPainter extends CustomPainter {
+  _SaverPainter(this.saver, this.clock, this.photo, this.now, this.use24h, this.scale);
+  final SaverLook saver;
+  final ClockLook clock;
+  final MiniTvPhoto? photo;
+  final DateTime now;
+  final bool use24h;
+  final double scale;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('screensaver');
+    final p = photo;
+    if (saver.mode == 'slideshow' && p != null) {
+      canvas.drawImageRect(p.image, p.src, Offset.zero & size, Paint()..filterQuality = FilterQuality.medium);
+    }
+    if (saver.dim > 0)
+      canvas.drawRect(Offset.zero & size, Paint()..color = Color.fromARGB((saver.dim * 2.55).round(), 0, 0, 0));
+    if (!saver.showsClock) return;
+    canvas.scale(scale);
+    final t = _text(clockText(now, use24h), clockStyle(clock.saverFont, 150, const Color(0xF2FFFFFF), em: -0.04));
+    t.paint(canvas, Offset((960 - t.width) / 2, (540 - t.height) / 2));
+  }
+
+  @override
+  bool shouldRepaint(_SaverPainter o) =>
+      o.saver.mode != saver.mode ||
+      o.saver.dim != saver.dim ||
+      o.clock.saverFont != clock.saverFont ||
+      o.photo?.image != photo?.image ||
+      o.photo?.src != photo?.src ||
+      o.now.minute != now.minute ||
+      o.now.hour != now.hour ||
+      o.use24h != use24h ||
+      o.scale != scale;
+}
+
 const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const _months = [
   'January',
@@ -772,8 +999,9 @@ const _months = [
 /// worth re-deriving: the clock at 93 dp and the date half a dp lower, AM/PM 6.25 dp above the clock, the greeting
 /// at 37.5 dp. Every text edge then lands within a pixel of the launcher's.
 class _HeaderPainter extends CustomPainter {
-  _HeaderPainter(this.look, this.now, this.use24h, this.scale);
+  _HeaderPainter(this.look, this.clock, this.now, this.use24h, this.scale);
   final HomeLook look;
+  final ClockLook clock;
   final DateTime now;
   final bool use24h;
   final double scale;
@@ -793,28 +1021,44 @@ class _HeaderPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     _counted('header');
     canvas.scale(scale);
-    final g = greeting(now.hour) + (look.greetingName.isEmpty ? '' : ', ${look.greetingName}');
-    _atBaseline(canvas, _text(g.toUpperCase(), outfit(12, 500, const Color(0x8CFFFFFF), em: 0.22)), 60, 37.5);
+    // The big clock takes the small one's place, its greeting and date too (updateClockVisibility).
+    if (!clock.big) _paintClock(canvas);
+    _paintPills(canvas);
+  }
 
-    final h12 = now.hour % 12 == 0 ? 12 : now.hour % 12;
-    final mm = now.minute.toString().padLeft(2, '0');
-    final time = use24h ? '${now.hour.toString().padLeft(2, '0')}:$mm' : '$h12:$mm';
+  /// The greeting, the clock and AM/PM, the divider and the date; with clock_only the time alone. The clock and AM/PM
+  /// take fonts.clock when it's set (useThemeFonts).
+  void _paintClock(Canvas canvas) {
+    if (!clock.clockOnly) {
+      final g = greeting(now.hour) + (look.greetingName.isEmpty ? '' : ', ${look.greetingName}');
+      _atBaseline(canvas, _text(g.toUpperCase(), outfit(12, 500, const Color(0x8CFFFFFF), em: 0.22)), 60, 37.5);
+    }
+    final time = clockText(now, use24h);
     const base = 93.0;
-    final clock = _text(time, outfit(52, 300, const Color(0xFFFFFFFF), em: -0.04));
-    _atBaseline(canvas, clock, 56, base);
-    var x = 56 + clock.width + 6;
+    final f = clock.font;
+    final shown = f == ClockFont.outfit
+        ? _text(time, outfit(52, 300, const Color(0xFFFFFFFF), em: -0.04))
+        : _text(time, clockStyle(f, 52, const Color(0xFFFFFFFF), em: -0.04));
+    _atBaseline(canvas, shown, 56, base);
+    var x = 56 + shown.width + 6;
     if (!use24h) {
-      final ampm = _text(now.hour < 12 ? 'AM' : 'PM', outfit(15, 500, const Color(0xB3FFFFFF), em: 0.08));
+      final label = now.hour < 12 ? 'AM' : 'PM';
+      final ampm = clock.chosenFont == null
+          ? _text(label, outfit(15, 500, const Color(0xB3FFFFFF), em: 0.08))
+          : _text(label, clockStyle(f, 15, const Color(0xB3FFFFFF), em: 0.08));
       _atBaseline(canvas, ampm, x, base - 6.25);
       x += ampm.width;
     }
+    if (clock.clockOnly) return;
     x += 16;
     canvas.drawRect(Rect.fromLTWH(x, 72.5, 1, 26), Paint()..color = const Color(0x33FFFFFF));
     x += 1 + 16;
     // date_format "EEEE  d MMMM": Android's resource compiler folds the two spaces into one.
     final date = '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]}'.toUpperCase();
     _atBaseline(canvas, _text(date, outfit(14, 400, const Color(0xA6FFFFFF), em: 0.14)), x, base + 0.5);
+  }
 
+  void _paintPills(Canvas canvas) {
     // The pills, right to left from the right padding: Settings, [reorder], Wi-Fi, Inputs.
     final pills = <(String?, String)>[
       if (look.showInputsPill) (look.iconOnlyButtons ? null : 'Inputs', LauncherIcons.input),
@@ -859,6 +1103,7 @@ class _HeaderPainter extends CustomPainter {
       o.now.day != now.day ||
       o.use24h != use24h ||
       o.scale != scale ||
+      o.clock != clock ||
       o.look.greetingName != look.greetingName ||
       o.look.showInputsPill != look.showInputsPill ||
       o.look.showNetworkPill != look.showNetworkPill ||

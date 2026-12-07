@@ -965,7 +965,8 @@ class SetupController extends ChangeNotifier {
 
   /// Sends [t] to the TV as a delta, after the playback guard. Null when it's on the TV, or what went wrong in plain
   /// words (the detail goes to the log).
-  Future<String?> putThemeOnTv(ThemePack t) async {
+  /// Puts [t] on the TV, and with [use24h] the TV's own 12 or 24-hour setting, which the launcher's clocks follow.
+  Future<String?> putThemeOnTv(ThemePack t, {bool? use24h}) async {
     await reconnectIfLost();
     final link = _link, p = profile;
     if (link == null || !link.isOpen || p == null) return 'The TV isn\'t connected. Set it up again to reconnect.';
@@ -983,14 +984,85 @@ class SetupController extends ChangeNotifier {
         await i.guard('theme from the editor');
         // A copy of what's there before the first change from the editor too. The first record wins, so this is
         // instant once setup has saved one.
-        await i.backup();
+        final b = await i.backup();
         await i.applyTheme(t);
+        if (use24h != null && use24h != tvUses24h) {
+          // How the TV had it goes into the backup first, so Undo everything puts it back.
+          await i.rememberTimeFormat(b);
+          await i.setTimeFormat(use24h: use24h);
+          tvTimeFormat = use24h ? '24' : '12';
+        }
       });
       log.add('editor: put ${t.manifest.id} on the TV');
       return null;
     } catch (e) {
       log.add('editor: put on TV failed: $e');
       return e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+    }
+  }
+
+  /// The TV's own 12 or 24-hour setting as last read or set: '12', '24', or null when it isn't set.
+  String? _tvTimeFormat;
+  bool _tvTimeKnown = false;
+  String? get tvTimeFormat => _tvTimeKnown ? _tvTimeFormat : profile?.info.timeFormat;
+  set tvTimeFormat(String? v) {
+    _tvTimeFormat = v;
+    _tvTimeKnown = true;
+  }
+
+  /// Whether the TV's clocks show 24-hour time. Unset, Android goes by the TV's language; this app takes that as
+  /// 12-hour unless this device itself uses 24-hour time, as the mini TV does.
+  bool? get tvUses24h => switch (tvTimeFormat) {
+    '24' => true,
+    '12' => false,
+    _ => null,
+  };
+
+  /// True while the screensaver is being shown on the TV; [previewLeft] counts down its seconds.
+  bool previewing = false;
+  int previewLeft = 0;
+
+  /// How long Preview on TV shows the screensaver.
+  static const previewSeconds = 10;
+
+  /// Shows the TV's screensaver for [previewSeconds] seconds, as a few presses of the remote's button would, once the
+  /// playback check passes: nothing playing, no input or Live TV showing. Then Home wakes. Returns what went wrong, in
+  /// words, or null.
+  Future<String?> previewScreensaver({Duration tick = const Duration(seconds: 1)}) async {
+    if (previewing) return null;
+    await reconnectIfLost();
+    final link = _link, p = profile;
+    if (link == null || !link.isOpen || p == null) return 'The TV isn\'t connected. Set it up again to reconnect.';
+    final i = Installer(
+      tv: link,
+      profile: p,
+      launcher: env.launcher,
+      apk: Uint8List(0),
+      theme: null,
+      backupFolder: backupFolder,
+      log: log,
+    );
+    previewing = true;
+    previewLeft = previewSeconds;
+    notifyListeners();
+    try {
+      await _guarded('screensaver preview', () async {
+        await i.guard('screensaver preview');
+        await i.showIdleNow();
+        for (; previewLeft > 0; previewLeft--) {
+          if (!_disposed) notifyListeners();
+          await Future<void>.delayed(tick);
+        }
+        await i.endIdlePreview();
+      });
+      return null;
+    } catch (e) {
+      log.add('preview: failed: $e');
+      return e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+    } finally {
+      previewing = false;
+      previewLeft = 0;
+      if (!_disposed) notifyListeners();
     }
   }
 

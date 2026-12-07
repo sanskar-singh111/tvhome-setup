@@ -60,6 +60,7 @@ class Backup {
     this.themeFiles,
     this.themeReadable = true,
     this.themeMissing = false,
+    this.timeFormat,
   });
 
   final String tvId;
@@ -82,6 +83,33 @@ class Backup {
   /// The launcher had never made its theme folder (installed but not opened yet), so there was no theme to save.
   final bool themeMissing;
 
+  /// The TV's 12 or 24-hour setting as it was (system time_12_24): '12', '24', or 'null' when it wasn't set. Null when
+  /// the record is older than the Clock page and the app hasn't changed it since (see Installer.rememberTimeFormat).
+  final String? timeFormat;
+
+  /// The record with [format] as the time setting it had, for a record that didn't say.
+  Backup withTimeFormat(String format) => Backup(
+    tvId: tvId,
+    takenAt: takenAt,
+    homeComponent: homeComponent,
+    stockLauncher: stockLauncher,
+    stockEnabled: stockEnabled,
+    a11yServices: a11yServices,
+    a11yEnabled: a11yEnabled,
+    scales: scales,
+    launcherVersionBefore: launcherVersionBefore,
+    themeFiles: themeFiles,
+    themeReadable: themeReadable,
+    themeMissing: themeMissing,
+    timeFormat: format,
+  );
+
+  /// 'settings get system time_12_24' as a record value: '12', '24', else 'null' (not set).
+  static String timeFormatValue(String out) {
+    final v = out.trim();
+    return v == '12' || v == '24' ? v : 'null';
+  }
+
   static const remotePath = '/data/local/tmp/tvsetup-backup.json';
   static const themeRemoteDir = '/data/local/tmp/tvsetup-theme-backup';
   static const scaleKeys = ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'];
@@ -100,6 +128,7 @@ class Backup {
     'theme_files': themeFiles,
     'theme_readable': themeReadable,
     'theme_missing': themeMissing,
+    'time_12_24': ?timeFormat,
   };
 
   factory Backup.fromJson(Map<String, dynamic> m) => Backup(
@@ -115,6 +144,7 @@ class Backup {
     themeFiles: m['theme_files'] == null ? null : Map<String, String>.from(m['theme_files'] as Map),
     themeReadable: (m['theme_readable'] as bool?) ?? true,
     themeMissing: (m['theme_missing'] as bool?) ?? false,
+    timeFormat: m['time_12_24'] as String?,
   );
 }
 
@@ -299,6 +329,7 @@ class Installer {
         'echo @@a11y; settings get secure enabled_accessibility_services',
         'echo @@a11yon; settings get secure accessibility_enabled',
         for (final k in Backup.scaleKeys) 'echo @@$k; settings get global $k',
+        'echo @@time; settings get system time_12_24',
         if (stock != null) 'echo @@stock; pm list packages -d $stock',
       ].join('; '),
     );
@@ -318,21 +349,76 @@ class Installer {
       themeFiles: snapshot?.files,
       themeReadable: snapshot?.readable ?? true,
       themeMissing: snapshot?.missing ?? false,
+      timeFormat: Backup.timeFormatValue(s['time'] ?? ''),
     );
+    // On the TV too, in a place that survives removing the launcher. Written only if no record is there yet.
+    await _saveRecord(b, replace: false);
+    log.add('backup: saved (home ${b.homeComponent}, stock ${b.stockLauncher}, a11y ${b.a11yServices})');
+    return b;
+  }
+
+  /// Writes [b] on this computer and on the TV, the TV's copy only once the copy sent is checked whole. [replace] false
+  /// leaves a record already on the TV as it is (the first record wins).
+  Future<void> _saveRecord(Backup b, {required bool replace}) async {
     final json = const JsonEncoder.withIndent('  ').convert(b.toJson());
     backupFolder.createSync(recursive: true);
     _writeLocal(_localBackup, utf8.encode(json));
-    // On the TV too, in a place that survives removing the launcher. Written only if no record is there yet, and only
-    // once the copy sent is checked whole.
     final bytes = Uint8List.fromList(utf8.encode(json));
     await tv.push(bytes, '${Backup.remotePath}.new');
+    final move = 'mv -f ${Backup.remotePath}.new ${Backup.remotePath}';
     await tv.run(
       'case "\$(md5sum ${Backup.remotePath}.new 2>/dev/null)" in ${md5.convert(bytes)}*) '
-      '[ -f ${Backup.remotePath} ] || mv ${Backup.remotePath}.new ${Backup.remotePath} ;; esac; '
+      '${replace ? move : '[ -f ${Backup.remotePath} ] || $move'} ;; esac; '
       'rm -f ${Backup.remotePath}.new; sync',
     );
-    log.add('backup: saved (home ${b.homeComponent}, stock ${b.stockLauncher}, a11y ${b.a11yServices})');
-    return b;
+  }
+
+  /// The TV's 12 or 24-hour setting as it is now, added to the backup [b] when the record doesn't have it yet (one
+  /// taken before the Clock page existed). Called before the app first changes the setting, so what's recorded is how
+  /// the TV had it; once recorded it's never replaced.
+  Future<Backup> rememberTimeFormat(Backup b) async {
+    if (b.timeFormat != null) return b;
+    final now = Backup.timeFormatValue(await tv.run('settings get system time_12_24'));
+    final amended = b.withTimeFormat(now);
+    await _saveRecord(amended, replace: true);
+    log.add('backup: added the TV\'s time format as it was ($now)');
+    return amended;
+  }
+
+  // ---- clock and screensaver ----
+
+  /// Sets the TV's own 12 or 24-hour setting, which the launcher's clocks follow, and reads it back.
+  Future<void> setTimeFormat({required bool use24h}) async {
+    final want = use24h ? '24' : '12';
+    final out = (await tv.run('settings put system time_12_24 $want; settings get system time_12_24')).trim();
+    log.add('clock: time format $want (TV says ${out.split('\n').last})');
+    if (!out.endsWith(want)) throw StepFailed('The TV didn\'t take the 12 or 24-hour setting.', detail: out);
+  }
+
+  /// MainActivity's idle_key action: Home shows its idle screen (the screensaver) now.
+  static const idleNowAction = 'com.gathin.tvhome.action.IDLE_NOW';
+
+  /// Shows the screensaver now, as a few presses of the remote's button would (the launcher's IDLE_NOW).
+  Future<void> showIdleNow() async {
+    final out = await tv.run('am start -n ${launcher.component} -a $idleNowAction 2>&1');
+    log.add('preview: screensaver shown (${out.trim().split('\n').first})');
+    if (out.contains('Error')) throw StepFailed('The TV didn\'t show the screensaver.', detail: out.trim());
+  }
+
+  /// A key the launcher's Home ignores, so it only wakes Home from its idle screen: a person who already woke it with
+  /// the remote sees nothing happen.
+  static const quietKey = 'KEYCODE_F12';
+
+  /// Ends the preview: wakes Home with [quietKey], but only while the launcher is what's in front, so nothing reaches
+  /// an app the person opened meanwhile.
+  Future<void> endIdlePreview() async {
+    final front = Playback.parse(await tv.run(Playback.command)).front;
+    if (front != launcher.package) {
+      log.add('preview: ended, $front is in front now, so no key was sent');
+      return;
+    }
+    await tv.run('input keyevent $quietKey');
+    log.add('preview: ended, Home woken');
   }
 
   Directory get _localTheme => Directory('${backupFolder.path}/$tvId-theme');
@@ -867,7 +953,9 @@ class Installer {
   List<String> undoPlan(Backup b, {required bool removeLauncher}) => [
     if (previousHomeOf(b) != null) 'Make your current launcher Home again. It was never switched off or removed.',
     if (b.stockLauncher != null) 'Turn ${DeviceProfile.homeName(b.stockLauncher)} back on and make it Home again.',
-    'Put the accessibility settings back as they were.',
+    b.timeFormat == null
+        ? 'Put the accessibility settings back as they were.'
+        : 'Put the accessibility settings and the clock\'s 12 or 24-hour setting back as they were.',
     if (b.launcherVersionBefore != null) ...[
       'Keep the launcher, which was on the TV before this app.',
       if (b.themeMissing)
@@ -919,6 +1007,10 @@ class Installer {
         if (RegExp(r'^[01]$').hasMatch(b.a11yEnabled)) 'settings put secure accessibility_enabled ${b.a11yEnabled}',
         for (final e in b.scales.entries)
           if (RegExp(r'^-?\d+(\.\d+)?$').hasMatch(e.value)) 'settings put global ${e.key} ${e.value}',
+        if (b.timeFormat == '12' || b.timeFormat == '24')
+          'settings put system time_12_24 ${b.timeFormat}'
+        else if (b.timeFormat == 'null')
+          'settings delete system time_12_24',
       ].join('; '),
     );
     if (b.launcherVersionBefore != null && b.themeReadable) {

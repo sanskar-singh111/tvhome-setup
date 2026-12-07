@@ -17,6 +17,7 @@ class DeviceInfo {
     required this.installedLauncherVersion,
     required this.packages,
     this.tvApps = const [],
+    this.timeFormat,
   });
 
   final String manufacturer, brand, model, device, android, fingerprint;
@@ -32,6 +33,10 @@ class DeviceInfo {
 
   /// Packages with a TV launcher entry (LEANBACK_LAUNCHER), in the TV's order: the apps a TV Home screen lists.
   final List<String> tvApps;
+
+  /// The TV's own 12 or 24-hour setting (system time_12_24), which the launcher's clocks follow: '12', '24', or null
+  /// when it isn't set (the TV then goes by its language).
+  final String? timeFormat;
 
   String get homePackage => homeComponent.split('/').first;
 
@@ -72,6 +77,8 @@ class DeviceInfo {
     'pm list packages',
     'echo @@apps',
     'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER',
+    'echo @@time',
+    'settings get system time_12_24',
   ].join('; ');
 
   static DeviceInfo parse(String out) {
@@ -106,9 +113,19 @@ class DeviceInfo {
       installedLauncherVersion: version,
       packages: packages,
       tvApps: apps.toList(),
+      timeFormat: timeFormatOf(s['time']),
     );
   }
+
+  /// '12' or '24' from `settings get system time_12_24`; anything else (null, unset) is null.
+  static String? timeFormatOf(String? out) {
+    final v = (out ?? '').trim();
+    return v == '12' || v == '24' ? v : null;
+  }
 }
+
+/// A remote button the launcher's idle_key can listen for: its name on the remote and the scancode it sends.
+typedef RemoteButton = ({String name, int scancode});
 
 /// Splits "echo @@name" sections from one command's output.
 Map<String, String> sections(String out) {
@@ -187,6 +204,19 @@ class DeviceProfile {
   bool get wantsHomeKeyService {
     final b = '${info.brand} ${info.manufacturer}'.toLowerCase();
     return b.contains('xiaomi') || RegExp(r'\bmi\b').hasMatch(b) || b.contains('redmi');
+  }
+
+  /// The remote button that can show the screensaver with a few quick presses (the launcher's idle_key), on models whose
+  /// remote was checked: the button's scancode is the kernel's, so it's per remote, and the launcher's Home key helper
+  /// (HomeKeyService, which setup turns on for these remotes) is what listens. The Xiaomi MiTV-MOOQ3's PatchWall button
+  /// sends KEY_APPSELECT, 580, and does nothing once PatchWall is no longer Home (themes/README.md). The Mi Box S sends
+  /// the same scancode for its Apps button, but there the helper already turns it into Home, so it isn't offered.
+  RemoteButton? get idleButton {
+    if (!wantsHomeKeyService || launcherOnly) return null;
+    return switch (info.model.trim().toLowerCase()) {
+      'mitv-mooq3' => (name: 'PatchWall button', scancode: 580),
+      _ => null,
+    };
   }
 
   /// Fire TV keeps its own Home, so the launcher can be installed and opened but never becomes Home.

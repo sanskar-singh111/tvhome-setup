@@ -34,6 +34,14 @@ flutter:
     - family: Outfit
       fonts:
         - asset: assets/fonts/Outfit.ttf
+    # The launcher's other clock fonts, for the mini TV and for a theme's fonts/ folder (Roboto Flex, SIL OFL 1.1):
+    # Roboto Flex as the launcher bundles it, and its clock digits (the big clock's own, digits and colon only).
+    - family: RobotoFlex
+      fonts:
+        - asset: assets/fonts/RobotoFlex.ttf
+    - family: ClockDigits
+      fonts:
+        - asset: assets/fonts/ClockDigits.ttf
   assets:
     - assets/themes/ruska/
     - assets/themes/dusk-peaks/
