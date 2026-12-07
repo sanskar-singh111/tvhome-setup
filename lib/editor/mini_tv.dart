@@ -27,9 +27,11 @@ import 'package:flutter/widgets.dart';
 import '../ui/tokens.dart';
 import '../core/app_art.dart';
 import 'clock_look.dart';
+import 'clock_room.dart';
 import 'home_layout.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
+import 'weather_look.dart';
 import '../ui/profile_knobs.dart';
 
 /// A photo being cropped: the picture, the part of it the TV shows, and whether it's moving (a finger or the mouse on
@@ -52,6 +54,7 @@ class MiniTv extends StatefulWidget {
     this.idle = false,
     this.saverPhoto,
     this.wakeShown = 0,
+    this.clockLimit = false,
   });
 
   /// The theme's config.json as edited.
@@ -91,6 +94,10 @@ class MiniTv extends StatefulWidget {
   /// Bumped to wake the screensaver once and let it fade again, to show how Home wakes.
   final int wakeShown;
 
+  /// Marks the room the launcher's top bar keeps, which the big clock stays out of (clock_room.dart): shown while the
+  /// big clock's size and place are being changed.
+  final bool clockLimit;
+
   @override
   State<MiniTv> createState() => MiniTvState();
 }
@@ -100,6 +107,10 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   late HomeLayout _layout;
   late ClockLook _clock;
   late SaverLook _saver;
+
+  /// weather_city is set: the mini TV shows [sampleWeather] where the launcher shows the weather.
+  bool _weather = false;
+  ClockRoom? _room;
   ui.Image? _wallpaper;
   ImageStream? _stream;
   ImageStreamListener? _listener;
@@ -193,6 +204,8 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _layout = HomeLayout.of(_look, appCount: widget.apps.length);
     _clock = ClockLook.fromConfig(widget.config);
     _saver = SaverLook.fromConfig(widget.config);
+    _weather = WeatherLook.fromConfig(widget.config).on;
+    _room = widget.clockLimit && _clock.big ? ClockRoom.of(widget.config) : null;
   }
 
   @override
@@ -438,10 +451,10 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                   live: widget.photo?.live ?? false,
                 ),
               ),
-              if (text && _clock.big) layer(_BigClockPainter(_clock, _now, _use24h, scale)),
+              if (text && _clock.big) layer(_BigClockPainter(_clock, _now, _use24h, scale, weather: _weather)),
               if (look.ambientGlow && !(profiling && Knobs.miniNoGlow))
                 fades(layer(_GlowPainter(_bakery, look, glowColor, dpr))),
-              if (text) fades(layer(_HeaderPainter(look, _clock, _now, _use24h, scale))),
+              if (text) fades(layer(_HeaderPainter(look, _clock, _now, _use24h, scale, weather: _weather))),
               if (text)
                 fades(
                   layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
@@ -459,11 +472,22 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
               // The screensaver's layer, over everything once Home has faded (MainActivity.showSaver).
               ValueListenableBuilder(
                 valueListenable: _wake,
-                child: layer(_SaverPainter(_saver, _clock, widget.saverPhoto, _now, _use24h, scale)),
+                child: layer(
+                  _SaverPainter(
+                    _saver,
+                    _clock,
+                    widget.saverPhoto,
+                    _now,
+                    _use24h,
+                    scale,
+                    weather: _weather && _saver.mode == WeatherKeys.saverMode,
+                  ),
+                ),
                 builder: (context, v, child) => v.alpha >= 1 || !_saverDraws
                     ? const SizedBox.shrink()
                     : Opacity(opacity: 1 - v.alpha, child: child),
               ),
+              if (_room case final room?) layer(_ClockLimitPainter(room.keepOut, scale)),
             ],
           ),
         );
@@ -908,11 +932,15 @@ String clockText(DateTime now, bool use24h) {
 /// share), their top at big_clock_top percent, big_clock_opacity solid; the line starts 6.3 % of the height above
 /// them. Its soft shadow is left out, as every blur is here.
 class _BigClockPainter extends CustomPainter {
-  _BigClockPainter(this.clock, this.now, this.use24h, this.scale);
+  _BigClockPainter(this.clock, this.now, this.use24h, this.scale, {required this.weather});
   final ClockLook clock;
   final DateTime now;
   final bool use24h;
   final double scale;
+
+  /// The line goes on after the date: the icon (19 dp, 12 dp after the date, 6 dp before its text) and
+  /// "24° Partly cloudy".
+  final bool weather;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -925,8 +953,26 @@ class _BigClockPainter extends CustomPainter {
     final digits = _text(clockText(now, use24h), clockStyle(f, textSize, colour));
     _atBaseline(canvas, digits, (w - digits.width) / 2, h * (clock.top + clock.size) / 100);
     final date = '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]}';
-    final line = _text(date, const TextStyle(fontFamily: 'Inter', fontSize: 17, color: Color(0xF2FFFFFF)));
-    line.paint(canvas, Offset((w - line.width) / 2, h * (clock.top / 100 - 0.063)));
+    const lineStyle = TextStyle(fontFamily: 'Inter', fontSize: 17, color: Color(0xF2FFFFFF));
+    final line = _text(date, lineStyle);
+    final y = h * (clock.top / 100 - 0.063);
+    if (!weather) {
+      line.paint(canvas, Offset((w - line.width) / 2, y));
+      return;
+    }
+    final s = sampleWeather;
+    final reading = _text(bigClockWeatherLine(s.celsius, weatherCondition(s.code)), lineStyle);
+    final total = line.width + 12 + 19 + 6 + reading.width;
+    var x = (w - total) / 2;
+    line.paint(canvas, Offset(x, y));
+    x += line.width + 12;
+    paintWeatherIcon(
+      canvas,
+      Rect.fromLTWH(x, y + (line.height - 19) / 2, 19, 19),
+      weatherKindFor(s.code, day: s.day),
+      color: const Color(0xFFFFFFFF),
+    );
+    reading.paint(canvas, Offset(x + 19 + 6, y));
   }
 
   @override
@@ -936,19 +982,54 @@ class _BigClockPainter extends CustomPainter {
       o.now.hour != now.hour ||
       o.now.day != now.day ||
       o.use24h != use24h ||
+      o.weather != weather ||
       o.scale != scale;
+}
+
+/// The room the launcher's top bar keeps (ClockRoom.keepOut), which the big clock stays out of: a faint wash with a
+/// dashed edge along its left and bottom sides (the screen's own edges are the others).
+class _ClockLimitPainter extends CustomPainter {
+  _ClockLimitPainter(this.keepOut, this.scale);
+  final Rect keepOut;
+  final double scale;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('clock limit');
+    canvas.scale(scale);
+    canvas.drawRect(keepOut, Paint()..color = const Color(0x1AFFFFFF));
+    final line = Paint()
+      ..color = const Color(0xCCFFFFFF)
+      ..strokeWidth = 1.5 / scale.clamp(0.25, 4);
+    void dashed(Offset a, Offset b) {
+      final d = b - a, length = d.distance, dir = d / length;
+      for (var t = 0.0; t < length; t += 9) {
+        canvas.drawLine(a + dir * t, a + dir * math.min(t + 5, length), line);
+      }
+    }
+
+    dashed(keepOut.topLeft, keepOut.bottomLeft);
+    dashed(keepOut.bottomLeft, keepOut.bottomRight);
+  }
+
+  @override
+  bool shouldRepaint(_ClockLimitPainter o) => o.keepOut != keepOut || o.scale != scale;
 }
 
 /// The screensaver's layer (MainActivity.buildSaver): the slideshow's picture, centre-cropped; black at
 /// screensaver_dim; and for the clock, the time at 150 sp in the middle, in fonts.clock or Outfit Light.
 class _SaverPainter extends CustomPainter {
-  _SaverPainter(this.saver, this.clock, this.photo, this.now, this.use24h, this.scale);
+  _SaverPainter(this.saver, this.clock, this.photo, this.now, this.use24h, this.scale, {required this.weather});
   final SaverLook saver;
   final ClockLook clock;
   final MiniTvPhoto? photo;
   final DateTime now;
   final bool use24h;
   final double scale;
+
+  /// clock_weather with a place: a row under the clock, 8 dp down, of the icon (40 dp) and "24°C" at 36 sp in the
+  /// clock's font, 12 dp apart, the clock and the row centred together.
+  final bool weather;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -962,7 +1043,25 @@ class _SaverPainter extends CustomPainter {
     if (!saver.showsClock) return;
     canvas.scale(scale);
     final t = _text(clockText(now, use24h), clockStyle(clock.saverFont, 150, const Color(0xF2FFFFFF), em: -0.04));
-    t.paint(canvas, Offset((960 - t.width) / 2, (540 - t.height) / 2));
+    if (!weather) {
+      t.paint(canvas, Offset((960 - t.width) / 2, (540 - t.height) / 2));
+      return;
+    }
+    final s = sampleWeather;
+    final reading = _text(celsiusText(s.celsius), clockStyle(clock.saverFont, 36, const Color(0xE6FFFFFF)));
+    final rowH = math.max(40.0, reading.height);
+    final top = (540 - (t.height + 8 + rowH)) / 2;
+    t.paint(canvas, Offset((960 - t.width) / 2, top));
+    final rowTop = top + t.height + 8;
+    var x = (960 - (40 + 12 + reading.width)) / 2;
+    paintWeatherIcon(
+      canvas,
+      Rect.fromLTWH(x, rowTop + (rowH - 40) / 2, 40, 40),
+      weatherKindFor(s.code, day: s.day),
+      color: const Color(0xFFFFFFFF),
+    );
+    x += 40 + 12;
+    reading.paint(canvas, Offset(x, rowTop + (rowH - reading.height) / 2));
   }
 
   @override
@@ -975,6 +1074,7 @@ class _SaverPainter extends CustomPainter {
       o.now.minute != now.minute ||
       o.now.hour != now.hour ||
       o.use24h != use24h ||
+      o.weather != weather ||
       o.scale != scale;
 }
 
@@ -999,12 +1099,16 @@ const _months = [
 /// worth re-deriving: the clock at 93 dp and the date half a dp lower, AM/PM 6.25 dp above the clock, the greeting
 /// at 37.5 dp. Every text edge then lands within a pixel of the launcher's.
 class _HeaderPainter extends CustomPainter {
-  _HeaderPainter(this.look, this.clock, this.now, this.use24h, this.scale);
+  _HeaderPainter(this.look, this.clock, this.now, this.use24h, this.scale, {required this.weather});
   final HomeLook look;
   final ClockLook clock;
   final DateTime now;
   final bool use24h;
   final double scale;
+
+  /// MainActivity.addWeather: after the time and AM/PM, 22 dp on, a block of the icon (26 dp) and "24°C" (Outfit
+  /// Light 24 sp, 8 dp after it), its bottom 6 dp above the clock row's; the divider and date follow it.
+  final bool weather;
 
   /// MainActivity.updateGreeting, English hours.
   static String greeting(int hour) => hour < 5
@@ -1022,13 +1126,13 @@ class _HeaderPainter extends CustomPainter {
     _counted('header');
     canvas.scale(scale);
     // The big clock takes the small one's place, its greeting and date too (updateClockVisibility).
-    if (!clock.big) _paintClock(canvas);
-    _paintPills(canvas);
+    final barLeft = _paintPills(canvas);
+    if (!clock.big) _paintClock(canvas, barLeft);
   }
 
   /// The greeting, the clock and AM/PM, the divider and the date; with clock_only the time alone. The clock and AM/PM
   /// take fonts.clock when it's set (useThemeFonts).
-  void _paintClock(Canvas canvas) {
+  void _paintClock(Canvas canvas, double barLeft) {
     if (!clock.clockOnly) {
       final g = greeting(now.hour) + (look.greetingName.isEmpty ? '' : ', ${look.greetingName}');
       _atBaseline(canvas, _text(g.toUpperCase(), outfit(12, 500, const Color(0x8CFFFFFF), em: 0.22)), 60, 37.5);
@@ -1049,16 +1153,42 @@ class _HeaderPainter extends CustomPainter {
       _atBaseline(canvas, ampm, x, base - 6.25);
       x += ampm.width;
     }
+    if (weather) {
+      // The row's bottom is the header's (HomeLayout.headerBottomPx); the block's is 6 dp above it, and Outfit's line
+      // is 1.26 em with its baseline 1 em down.
+      const blockBottom = HomeLayout.headerBottomPx / HomeLayout.density - 6, blockH = 24 * 1.26;
+      const blockTop = blockBottom - blockH;
+      final s = sampleWeather;
+      x += 22;
+      paintWeatherIcon(
+        canvas,
+        Rect.fromLTWH(x, blockTop + (blockH - 26) / 2, 26, 26),
+        weatherKindFor(s.code, day: s.day),
+        color: const Color(0xFFFFFFFF),
+      );
+      x += 26 + 8;
+      final reading = _text(celsiusText(s.celsius), outfit(24, 300, const Color(0xE6FFFFFF)));
+      _atBaseline(canvas, reading, x, blockTop + 24);
+      x += reading.width;
+    }
     if (clock.clockOnly) return;
     x += 16;
     canvas.drawRect(Rect.fromLTWH(x, 72.5, 1, 26), Paint()..color = const Color(0x33FFFFFF));
     x += 1 + 16;
     // date_format "EEEE  d MMMM": Android's resource compiler folds the two spaces into one.
     final date = '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]}'.toUpperCase();
-    _atBaseline(canvas, _text(date, outfit(14, 400, const Color(0xA6FFFFFF), em: 0.14)), x, base + 0.5);
+    // The left block ends 16 dp before the top bar (toStartOf topButtons): a date that doesn't fit ends in "…".
+    final dateMax = math.max(0.0, barLeft - 16 - x);
+    _atBaseline(
+      canvas,
+      _text(date, outfit(14, 400, const Color(0xA6FFFFFF), em: 0.14), maxWidth: dateMax),
+      x,
+      base + 0.5,
+    );
   }
 
-  void _paintPills(Canvas canvas) {
+  /// Draws the top bar and gives its left edge.
+  double _paintPills(Canvas canvas) {
     // The pills, right to left from the right padding: Settings, [reorder], Wi-Fi, Inputs.
     final pills = <(String?, String)>[
       if (look.showInputsPill) (look.iconOnlyButtons ? null : 'Inputs', LauncherIcons.input),
@@ -1078,6 +1208,7 @@ class _HeaderPainter extends CustomPainter {
       if (t != null) t.paint(canvas, Offset(iconLeft + 22 + 9, r.top + (42 - t.height) / 2 - 0.5));
       right = r.left - 10;
     }
+    return right + 10;
   }
 
   /// pill_bg.xml, unfocused: white 18 % fading to 8 % downwards, a 1 dp edge, 21 dp corners.
@@ -1108,7 +1239,8 @@ class _HeaderPainter extends CustomPainter {
       o.look.showInputsPill != look.showInputsPill ||
       o.look.showNetworkPill != look.showNetworkPill ||
       o.look.reorderButton != look.reorderButton ||
-      o.look.iconOnlyButtons != look.iconOnlyButtons;
+      o.look.iconOnlyButtons != look.iconOnlyButtons ||
+      o.weather != weather;
 }
 
 /// The line above the dock (showHero): the focused dock app's name in 48 sp light (dock_title), or its tagline in

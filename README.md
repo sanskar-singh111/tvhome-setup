@@ -173,6 +173,16 @@ TV at once. The keys are launcher 2.9's own, with its defaults and ranges (`lib/
   screen's height, default 34), Position (`big_clock_top`, 5 to 40 %, default 16) and Opacity (`big_clock_opacity`,
   30 to 100 %, default 80). The small clock has none of these in the launcher, so the page says they are for the big
   clock. The launcher keeps its top bar with the big clock; so does the mini TV.
+- **Kept clear of the top bar:** the big clock's date line sits 6.3 % of the screen above the digits
+  (`BigClock.java`), so at the launcher's default (16 %) a long date runs into Inputs, Wi-Fi and Settings.
+  `lib/editor/clock_room.dart` works out, with the launcher's own layout numbers, where the top bar is (pill sizes,
+  the Wi-Fi pill at its widest, 180 dp, since it shows the network's name; `top_menu`, `library_button` and
+  icon-only buttons), how wide the date line can get (the widest weekday and month, and the weather when it is on),
+  and how big the digits are in each font. The Size and Position sliders stop there: the part beyond is drawn faint,
+  with a mark at the limit, and the mini TV shades the area to keep clear. With the shipped themes the line reaches
+  the bar's side at any size, so Position starts at 27 %; with icon-only buttons the limit is on Size instead.
+  Choosing Big moves the clock clear if it has to; a theme whose own values reach the bar shows "The clock reaches
+  the top bar" with a button to move it.
 - **Greeting and date:** beside the small clock, on or off (`clock_only`). The big clock always has its date line.
 - **24-hour time:** the launcher has no key for it: its clocks are Android TextClocks, which follow the TV's own
   setting (`time_12_24`). So the page changes that setting with Put on TV, reads it back, and records how the TV had it
@@ -219,6 +229,40 @@ preview's commands; the screenshots are `16-editor-clock`, `16b-editor-clock-big
 checks each on the emulator, previews the screensaver with screenshots, then checks Undo everything brings every
 theme file and the time setting back.
 
+## The Weather page
+
+The sixth page. Launcher 2.9's weather (`Weather.java`) asks Open-Meteo, which is free and needs no key: its
+geocoding API turns the place's name into a latitude and longitude, then its forecast API gives the temperature and
+the weather code, every 30 minutes. So this app has no key to ask for, keep or send. The launcher has one key for it,
+`weather_city` (empty means off); it always shows degrees Celsius and has no setting for Fahrenheit or for where the
+weather goes, so the page offers neither and says why:
+
+- **Weather** on or off. Off writes `weather_city: ""` (or leaves the key out where the theme had none); on puts back
+  the last place, and without one asks for a place first.
+- **Place:** a city search box (no GPS, no location from the phone). After a short pause it asks Open-Meteo's
+  geocoding with only the typed text, as the launcher will, and lists the answers with region and country
+  (`lib/core/weather_places.dart`). Choosing one writes the shortest name the launcher will turn back into that very
+  place: `Weather.place` takes the first answer whose region and country contain the words after the first comma,
+  so the page writes "Springfield, Oregon, United States", checks it with one more search, and adds the county or
+  country code when needed. The log only says a place was chosen, never which.
+- **Where it shows** follows the clock: beside the small clock (icon and "24°C"), on the big clock's date line
+  ("24° Partly cloudy"), and **On the screensaver** (`screensaver: "clock_weather"`) under the screensaver's clock.
+  The mini TV draws a sample (24 °C, partly cloudy) in the launcher's own sizes and icons (`WeatherIcon.java`,
+  ported in `lib/editor/weather_look.dart`), with no network call. When the weather lengthens the big clock's line
+  enough to reach the top bar, the Clock page's limit moves too and the page offers to move the clock.
+
+Put on TV, the playback check, the backup and Undo everything are the same as on the other pages: `weather_city` is
+a config.json key. `test/weather_test.dart` covers the keys, the search and the launcher's pick on recorded
+Open-Meteo answers (`test/weather/`), and that nothing but `weather_city` and `screensaver` changes;
+`test/clock_room_test.dart` the top bar and the limits. The screenshots are `18-editor-weather`,
+`18b-editor-weather-on`, `18c-editor-screensaver-weather`, `18d-editor-weather-big-clock`,
+`18e-mini-tv-weather-long-date`, `16c-editor-clock-reaches-bar` and `p19-editor-weather`.
+`tool/emulator_weather_test.dart` (tv-preview only) finds a place through Open-Meteo, puts the weather on beside the
+small clock, on the big clock and on the screensaver, takes screenshots of each, then checks Undo everything.
+
+One thing in the launcher itself: with the big clock on, a clock screensaver draws its own clock over the big one,
+which doesn't fade (`fadingViews`). The mini TV shows it as the TV does.
+
 ## The Android app
 
 The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup`, `android/`).
@@ -227,7 +271,8 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
   step bar (`lib/setup/step_bar.dart`), and buttons sit side by side when they fit, else stacked full width with the
   main one at the bottom (`lib/ui/row_or_stack.dart`). The editor (`lib/editor/editor_phone.dart`) has the TV's name and
   a More button on top, then the mini TV, theme picks and Put on TV, and Adjust as a glass sheet that rises to just
-  under the mini TV. Closed, the sheet shows its header above Android's navigation bar (three buttons or the gesture
+  under the mini TV. The sheet's header shows the theme's name (", changed" once edited) above the scrolling tabs, so
+  it stays in view on the narrowest phones. Closed, the sheet shows its header above Android's navigation bar (three buttons or the gesture
   handle) and its glass runs on underneath; its controls are painted only once it moves. Phones stay upright. Tablets
   get the desktop layout.
 - **Back in the editor** never closes the app (`lib/editor/editor_back.dart`): it closes the sheet if it is open, then
@@ -310,10 +355,11 @@ Wi-Fi locks it lost packets until a cold boot.
 ```
 lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
-             the unfinished-setup note, and the interfaces the Android app fills in: host_services.dart)
+             the place search for the weather, the unfinished-setup note, and the interfaces the Android app fills
+             in: host_services.dart)
   setup/     the six setup steps and their controller
-  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock and Screensaver pages, the photo preparation,
-             and the mini TV
+  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Screensaver and Weather pages, the photo
+             preparation, the room the big clock has under the top bar, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
   platform/  the OS around the app: power, frame times, Save dialog, photo picker, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox

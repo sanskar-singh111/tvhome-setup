@@ -36,4 +36,6 @@ abstract final class AppIcons {
   static const IconData drag = Icons.drag_indicator_rounded;
   static const IconData screensaver = Icons.nightlight_outlined;
   static const IconData preview = Icons.visibility_outlined;
+  static const IconData weather = Icons.wb_cloudy_outlined;
+  static const IconData place = Icons.place_outlined;
 }

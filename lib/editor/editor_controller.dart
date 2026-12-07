@@ -19,8 +19,17 @@
 // The Screensaver page edits the idle fade's keys (idle_fade_minutes, screensaver, screensaver_dim, wake_animation,
 // idle_key). Its photo goes through the Wallpaper page's pipeline (1920 x 1080, no EXIF) into screensaver/photo.jpg,
 // sent only while the screensaver shows it.
+//
+// The big clock's size and place are kept clear of the launcher's top bar (clock_room.dart): the sliders stop where
+// the clock or its date line would reach it, choosing the big clock puts it where it clears the bar, and a theme's own
+// place that doesn't is shown with a way to move it.
+//
+// The Weather page edits weather_city (weather_look.dart): a place found by name with Open-Meteo's geocoding, as the
+// launcher finds it (weather_places.dart), written only as the name the launcher needs. With the screensaver's big
+// clock, the weather can show under it too (screensaver "clock_weather").
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui show Image, Rect, instantiateImageCodec;
 import 'dart:ui' show Color;
 
@@ -30,13 +39,16 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 
 import '../core/theme_pack.dart';
+import '../core/weather_places.dart';
 import '../setup/setup_controller.dart';
 import 'app_art_images.dart';
 import 'app_colour.dart';
 import 'clock_look.dart';
+import 'clock_room.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
 import 'wallpaper_photo.dart';
+import 'weather_look.dart';
 
 enum AdjustKind { toggle, slider, stepper }
 
@@ -109,7 +121,7 @@ const adjustments = [
 enum SendState { idle, sending, sent, failed }
 
 /// The editor's pages: the theme and its Adjust controls, the dock's apps, the wallpaper, the clock and the screensaver.
-enum EditorPage { theme, dock, wallpaper, clock, screensaver }
+enum EditorPage { theme, dock, wallpaper, clock, screensaver, weather }
 
 /// Where a photo of the person's own goes: in place of the wallpaper, or on the screensaver.
 enum PhotoSlot { wallpaper, screensaver }
@@ -204,6 +216,7 @@ class EditorController extends ChangeNotifier {
     setup.removeListener(_syncArt);
     art.dispose();
     _prepareTimer?.cancel();
+    _searchTimer?.cancel();
     // The editor fades out with its last frame still showing the photo: let go of it once that's over.
     for (final p in _photos.values) {
       _releaseLater(p.source);
@@ -858,8 +871,43 @@ class EditorController extends ChangeNotifier {
     _setValue<int>(key, value, base, same: (a, b) => a == b);
   }
 
-  void setClockSize(int v) => _setInt(ClockKeys.size, v, _baseClock.size, 'size');
-  void setClockTop(int v) => _setInt(ClockKeys.top, v, _baseClock.top, 'top');
+  /// Where the big clock may go, for the clock and the theme as edited: worked out again only when something changes.
+  ClockRoom get clockRoom {
+    final r = _room;
+    if (r != null && r.rev == _rev && identical(r.theme, theme)) return r.room;
+    return (_room = (rev: _rev, theme: theme, room: ClockRoom.of(config))).room;
+  }
+
+  ({int rev, ThemePack theme, ClockRoom room})? _room;
+
+  /// The biggest size the Size slider may reach where the clock is now, or null when nothing would be clear there.
+  int? get clockSizeLimit => clockRoom.largestSize(clockLook.top);
+
+  /// The highest place the Position slider may reach at the clock's size.
+  int get clockTopLimit => clockRoom.clearTop(clockLook.size);
+
+  /// The big clock (or its date line) reaches the top bar: only ever a theme's own place, or the weather made the
+  /// line longer.
+  bool get clockReachesTopBar => clockLook.big && !clockRoom.clear(clockLook.size, clockLook.top);
+
+  void setClockSize(int v) {
+    final limit = clockSizeLimit;
+    _setInt(ClockKeys.size, limit == null ? v : math.min(v, limit), _baseClock.size, 'size');
+  }
+
+  void setClockTop(int v) => _setInt(ClockKeys.top, math.max(v, clockTopLimit), _baseClock.top, 'top');
+
+  /// Whether the mini TV marks the top bar's room: on the Clock page with the big clock, and on the Weather page when
+  /// the weather's longer line reaches the bar.
+  bool get miniTvClockLimit =>
+      clockLook.big && (page == EditorPage.clock || (page == EditorPage.weather && clockReachesTopBar));
+
+  /// Moves the big clock down just far enough to clear the top bar, keeping its size.
+  void moveClockClear() {
+    if (!clockReachesTopBar) return;
+    _setInt(ClockKeys.top, clockTopLimit, _baseClock.top, 'top, clear of the top bar');
+  }
+
   void setClockOpacity(int v) => _setInt(ClockKeys.opacity, v, _baseClock.opacity, 'opacity');
 
   /// The big clock in the middle, or the small one at the top left. The font stays the one shown: where the two
@@ -870,6 +918,8 @@ class EditorController extends ChangeNotifier {
     _put(ClockKeys.big, big, _baseClock.big);
     _putFont(font, big: big);
     _changedLocally();
+    // The launcher's own place (16 %) puts the date line level with the top bar: start where it's clear.
+    if (big && clockReachesTopBar) moveClockClear();
   }
 
   /// The greeting and the date beside the small clock (clock_only off).
@@ -1035,5 +1085,120 @@ class EditorController extends ChangeNotifier {
     final p = photoIn(PhotoSlot.screensaver);
     if (p == null) return null;
     return (image: p.source.image, src: p.crop.rectIn(p.source.size), live: p.moving);
+  }
+
+  // ---- Weather ----
+
+  /// The weather as edited.
+  WeatherLook get weatherLook => WeatherLook.fromConfig(config);
+
+  WeatherLook get _themeWeather => WeatherLook.fromConfig(theme.config);
+
+  /// Where places are looked up: Open-Meteo, as the launcher does. Tests put their own here.
+  static PlaceSearch placeSearch = OpenMeteoPlaces().search;
+
+  /// The last place chosen here, per theme, so turning the weather off and on again keeps it.
+  final Map<String, String> _lastCity = {};
+
+  /// The weather on Home: on uses the place chosen before (here, or the theme's own); false when there is none yet,
+  /// and the page asks for one.
+  bool setWeatherOn(bool on) {
+    if (!on) {
+      setup.log.add('weather: off');
+      _setValue<String>(WeatherKeys.city, '', _themeWeather.city, same: (a, b) => a == b);
+      return true;
+    }
+    final city = _lastCity[theme.manifest.id] ?? _themeWeather.city;
+    if (city.isEmpty) return false;
+    setup.log.add('weather: on');
+    _setValue<String>(WeatherKeys.city, city, _themeWeather.city, same: (a, b) => a == b);
+    return true;
+  }
+
+  /// What the place search shows: what was typed, what was found, and whether it's still looking.
+  String placeQuery = '';
+  List<WeatherPlace> places = const [];
+  bool searching = false;
+
+  /// A place being checked against the launcher's lookup.
+  WeatherPlace? checking;
+
+  /// Why the search or the check didn't work, in words.
+  String? placeProblem;
+  Timer? _searchTimer;
+  int _searchId = 0;
+
+  /// Looks [query] up a moment after typing stops. Two letters at least.
+  void searchPlaces(String query) {
+    placeQuery = query;
+    placeProblem = null;
+    _searchTimer?.cancel();
+    final q = query.trim();
+    final id = ++_searchId;
+    if (q.length < 2) {
+      places = const [];
+      searching = false;
+      notifyListeners();
+      return;
+    }
+    searching = true;
+    notifyListeners();
+    _searchTimer = Timer(const Duration(milliseconds: 400), () async {
+      List<WeatherPlace> found = const [];
+      String? problem;
+      try {
+        found = await placeSearch(q);
+        if (found.isEmpty) problem = 'No place called "$q" was found. Try the city\'s name in English.';
+      } on PlaceSearchFailed catch (e) {
+        problem = e.message;
+      } catch (e) {
+        problem = 'The search didn\'t work. Try again in a moment.';
+      }
+      if (_disposed || id != _searchId) return;
+      // Neither what was typed nor what was found goes to the log: a place says where someone lives.
+      setup.log.add('weather: search ${problem == null ? 'found ${found.length}' : 'found nothing usable'}');
+      places = found;
+      searching = false;
+      placeProblem = problem;
+      notifyListeners();
+    });
+  }
+
+  /// Uses [place]: written as the name that leads the launcher to it, checked with the launcher's own lookup.
+  Future<void> choosePlace(WeatherPlace place) async {
+    checking = place;
+    placeProblem = null;
+    notifyListeners();
+    String? city;
+    String? problem;
+    try {
+      city = await cityFor(place, placeSearch);
+      if (city == null) {
+        problem =
+            'The TV would find another ${place.name} first, so this one can\'t be used. Choose a bigger place nearby.';
+      }
+    } on PlaceSearchFailed catch (e) {
+      problem = e.message;
+    } catch (_) {
+      problem = 'The place couldn\'t be checked. Try again in a moment.';
+    }
+    if (_disposed) return;
+    checking = null;
+    placeProblem = problem;
+    if (city != null) {
+      setup.log.add('weather: a place chosen (${city.split(',').length} parts)');
+      _lastCity[theme.manifest.id] = city;
+      placeQuery = '';
+      places = const [];
+      _setValue<String>(WeatherKeys.city, city, _themeWeather.city, same: (a, b) => a == b);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// The weather under the screensaver's clock too (screensaver "clock_weather"), while it shows the clock.
+  void setSaverWeather(bool on) {
+    if (!saverLook.showsClock) return;
+    _setSaverMode(on ? WeatherKeys.saverMode : 'clock');
   }
 }

@@ -3,6 +3,7 @@ library;
 
 // Renders every setup step, the Undo everything dialog and the reduced-transparency look to test/goldens/, at
 // 1440 x 900. Run with --update-goldens after a deliberate design change and look at the pictures.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -20,8 +21,11 @@ import 'package:tvsetup/core/secrets/secret_store.dart';
 import 'package:tvsetup/core/setup_journal.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/core/weather_places.dart';
+import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/editor/clock_look.dart';
 import 'package:tvsetup/editor/dock_page.dart';
+import 'package:tvsetup/editor/editor_controller.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/editor/wallpaper_page.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
@@ -747,6 +751,14 @@ void main() {
     await settle(t);
     expect(t.takeException(), isNull);
     expect(find.text('Dusk Peaks, changed'), findsOneWidget);
+    // Above the tabs, whole and on screen, however far the tabs are scrolled.
+    final name = t.getRect(find.text('Dusk Peaks, changed'));
+    expect(name.left, greaterThanOrEqualTo(0));
+    expect(name.right, lessThanOrEqualTo(360));
+    expect(name.bottom, lessThanOrEqualTo(t.getRect(find.text('Wallpaper').first).top));
+    await t.drag(find.text('Adjust'), const Offset(-400, 0));
+    await settle(t);
+    expect(t.getRect(find.text('Dusk Peaks, changed')), name);
   });
   // ---- The Clock and Screensaver pages ----
 
@@ -876,6 +888,156 @@ void main() {
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p18-editor-screensaver.png'));
   });
+  // ---- The Weather page ----
+
+  /// Places come from the recorded Open-Meteo answers in test/weather/; screenshots never ask the network.
+  void fakePlaces() {
+    EditorController.placeSearch = (name) async {
+      final f = File('test/weather/${name.toLowerCase()}.json');
+      return f.existsSync() ? parsePlaces(f.readAsStringSync()) : const [];
+    };
+  }
+
+  Future<void> findPlace(WidgetTester t, String name) async {
+    await t.ensureVisible(find.byType(EditableText));
+    await t.enterText(find.byType(EditableText), name);
+    await t.pump(const Duration(milliseconds: 450));
+    await settle(t);
+  }
+
+  testWidgets('18 the Weather page: a place found by name, the weather on the mini TV, the big clock\'s line', (
+    t,
+  ) async {
+    fakePlaces();
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Weather page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Weather').first);
+    await settle(t);
+    expect(
+      find.text('In degrees Celsius: the TV has no Fahrenheit setting. It moves with the clock (Clock page).'),
+      findsOneWidget,
+    );
+    // On with no place yet asks for one.
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Weather'));
+    await settle(t);
+    expect(find.text('Find its place below to turn it on.'), findsOneWidget);
+    expect(tvConfig(t).containsKey('weather_city'), isFalse);
+    await findPlace(t, 'Springfield');
+    expect(find.text('Springfield'), findsNWidgets(11), reason: 'ten places and what was typed');
+    expect(find.text('Oregon, United States'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/18-editor-weather.png'));
+
+    await tapCard(t, 'Oregon, United States');
+    expect(tvConfig(t)['weather_city'], 'Springfield, Oregon, United States');
+    expect(find.text('Find its place below to turn it on.'), findsNothing);
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/18b-editor-weather-on.png'));
+
+    // Under the screensaver's clock too.
+    await t.tap(find.text('Screensaver').first);
+    await settle(t);
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Screensaver'));
+    await settle(t);
+    await tapCard(t, 'Big clock');
+    await t.tap(find.text('Weather').first);
+    await settle(t);
+    await t.ensureVisible(find.text('On the screensaver'));
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'On the screensaver'));
+    await settle(t);
+    expect(tvConfig(t)['screensaver'], 'clock_weather');
+    await t.tap(find.text('Screensaver').first);
+    await settle(t);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).idle, isTrue);
+    expect(find.text('Big clock'), findsOneWidget, reason: 'clock_weather is still the big clock here');
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/18c-editor-screensaver-weather.png'));
+    // With the big clock the weather goes on its line, and the clock starts where the longer line clears the bar.
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    await tapCard(t, 'Big');
+    expect(tvConfig(t)['big_clock_top'], 27);
+    await t.tap(find.text('Weather').last);
+    await settle(t);
+    expect(find.text('On the big clock\'s line, after the date: 24° Partly cloudy.'), findsOneWidget);
+    expect(find.text('The clock reaches the top bar'), findsNothing);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/18d-editor-weather-big-clock.png'));
+  });
+
+  testWidgets('16c a theme\'s own big clock that reaches the top bar: the limit on the mini TV and the way out', (
+    t,
+  ) async {
+    final c = await dockTv(t);
+    c.selectedTheme = ThemePack(c.selectedTheme.manifest, {
+      ...c.selectedTheme.files,
+      'config.json': Uint8List.fromList(
+        utf8.encode(jsonEncode({...c.selectedTheme.config, 'big_clock': true, 'big_clock_size': 40})),
+      ),
+    });
+    await shoot(t, c, 'editor with a theme\'s big clock', compare: false);
+    await settle(t);
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).clockLimit, isTrue);
+    expect(find.text('The clock reaches the top bar'), findsOneWidget);
+    expect(find.text('Move it to 27%'), findsOneWidget);
+    expect(
+      t.widget<GlassSlider>(find.byWidgetPredicate((w) => w is GlassSlider && w.label == 'Position')).allowedMin,
+      27,
+    );
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16c-editor-clock-reaches-bar.png'));
+    await t.ensureVisible(find.text('Move it to 27%'));
+    await t.tap(find.text('Move it to 27%'));
+    await settle(t);
+    expect(tvConfig(t)['big_clock_top'], 27);
+    expect(find.text('The clock reaches the top bar'), findsNothing);
+  });
+
+  testWidgets('18e a long date with the weather on ends in "…" before the top bar, as on the TV', (t) async {
+    // Wednesday 18 November with the weather beside the clock: the launcher's left block stops 16 dp before the top
+    // bar, so the date is cut (seen on tv-preview with Ruska).
+    final ruska = env.themes.firstWhere((x) => x.manifest.id == 'ruska');
+    await t.binding.setSurfaceSize(const Size(960, 540));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MiniTv(
+          config: {...ruska.config, 'weather_city': 'Springfield, Oregon, United States'},
+          wallpaper: wallpaperOf(ruska),
+          apps: MiniApps.forTv(null),
+          now: DateTime(2026, 11, 18, 18, 40),
+          use24h: false,
+          frame: false,
+        ),
+      ),
+    );
+    await t.runAsync(() => precacheImage(wallpaperOf(ruska), t.element(find.byType(MiniTv))));
+    await t.pump(const Duration(milliseconds: 500));
+    await expectLater(find.byType(MiniTv), matchesGoldenFile('goldens/18e-mini-tv-weather-long-date.png'));
+  });
+  testWidgets('p19 the Weather page on a phone, a place chosen', (t) async {
+    fakePlaces();
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Weather page', compare: false);
+    await settle(t);
+    await t.drag(find.text('Adjust'), const Offset(-400, 0));
+    await settle(t);
+    await t.tap(find.text('Weather').first);
+    await settle(t);
+    await findPlace(t, 'Delhi');
+    await tapCard(t, 'National Capital Territory of Delhi, India');
+    expect(tvConfig(t)['weather_city'], 'Delhi, National Capital Territory of Delhi, India');
+    await t.drag(find.text('Place'), const Offset(0, 120));
+    await settle(t);
+    expect(find.text('Dusk Peaks, changed'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p19-editor-weather.png'));
+  });
   testWidgets('p16 Back on the editor\'s top level asks first', (t) async {
     final c = controllerAt(SetupStep.done)..editing = true;
     await shootPhone(t, c, 'phone editor before Back', compare: false);
@@ -896,7 +1058,7 @@ void main() {
       expect(t.getRect(find.text('Adjust')).bottom, lessThanOrEqualTo(bottom - Space.s));
       await t.scrollUntilVisible(find.text('Put on TV'), 100, scrollable: find.byType(Scrollable).first);
       await t.pump();
-      expect(t.getRect(find.widgetWithText(AppButton, 'Put on TV')).bottom, lessThanOrEqualTo(bottom - 76));
+      expect(t.getRect(find.widgetWithText(AppButton, 'Put on TV')).bottom, lessThanOrEqualTo(bottom - 92));
     });
   }
   for (final size in const [phone, Size(360, 640)]) {

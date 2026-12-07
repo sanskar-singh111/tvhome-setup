@@ -1,5 +1,7 @@
 // Controls for the Adjust panel: a switch, a slider and a stepper. White on glass, at least 44 px tall, usable from the
 // keyboard, and only transform and opacity ever animate. The switch is a rounded rectangle, not a pill.
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -162,11 +164,17 @@ class GlassSlider extends StatefulWidget {
     this.step = 5,
     this.format,
     this.width = 132,
+    this.allowedMin,
+    this.allowedMax,
   });
   final int value, min, max, step;
   final ValueChanged<int>? onChanged;
   final String label;
   final String Function(int)? format;
+
+  /// Where the thumb may go, when that is less than [min] to [max]: the track past it is drawn faint, with a mark at
+  /// the limit, and the thumb stops there.
+  final int? allowedMin, allowedMax;
 
   /// The track's width; the value is shown to its right.
   final double width;
@@ -179,7 +187,10 @@ class _GlassSliderState extends State<GlassSlider> {
   bool _focus = false;
   double get width => widget.width;
 
-  void _set(int v) => widget.onChanged?.call(v.clamp(widget.min, widget.max));
+  int get _lo => math.max(widget.min, widget.allowedMin ?? widget.min);
+  int get _hi => math.max(_lo, math.min(widget.max, widget.allowedMax ?? widget.max));
+
+  void _set(int v) => widget.onChanged?.call(v.clamp(_lo, _hi));
 
   void _fromDx(double dx) {
     final t = (dx / width).clamp(0.0, 1.0);
@@ -191,12 +202,14 @@ class _GlassSliderState extends State<GlassSlider> {
   Widget build(BuildContext context) {
     final t = (widget.value - widget.min) / (widget.max - widget.min);
     final text = widget.format?.call(widget.value) ?? '${widget.value}';
+    // Where a value sits along the track, at the thumb's centre.
+    double at(int v) => 10 + (v - widget.min) / (widget.max - widget.min) * (width - 20);
     return Semantics(
       slider: true,
       label: widget.label,
       value: text,
-      increasedValue: widget.format?.call((widget.value + widget.step).clamp(widget.min, widget.max)),
-      decreasedValue: widget.format?.call((widget.value - widget.step).clamp(widget.min, widget.max)),
+      increasedValue: widget.format?.call((widget.value + widget.step).clamp(_lo, _hi)),
+      decreasedValue: widget.format?.call((widget.value - widget.step).clamp(_lo, _hi)),
       onIncrease: () => _set(widget.value + widget.step),
       onDecrease: () => _set(widget.value - widget.step),
       excludeSemantics: true,
@@ -223,10 +236,29 @@ class _GlassSliderState extends State<GlassSlider> {
                 child: Stack(
                   alignment: Alignment.centerLeft,
                   children: [
-                    Container(
-                      height: 4,
-                      decoration: BoxDecoration(color: Palette.outline, borderRadius: BorderRadius.circular(2)),
-                    ),
+                    if (_lo == widget.min && _hi == widget.max)
+                      Container(
+                        height: 4,
+                        decoration: BoxDecoration(color: Palette.outline, borderRadius: BorderRadius.circular(2)),
+                      )
+                    else ...[
+                      // The whole range, faint; the part the thumb may use as usual, a mark at each limit.
+                      Container(height: 2, color: const Color(0x29FFFFFF)),
+                      Positioned(
+                        left: at(_lo),
+                        width: at(_hi) - at(_lo),
+                        child: Container(
+                          height: 4,
+                          decoration: BoxDecoration(color: Palette.outline, borderRadius: BorderRadius.circular(2)),
+                        ),
+                      ),
+                      for (final (limit, edge) in [(_lo, widget.min), (_hi, widget.max)])
+                        if (limit != edge)
+                          Positioned(
+                            left: at(limit) - 1,
+                            child: const SizedBox(width: 2, height: 14, child: ColoredBox(color: Palette.white)),
+                          ),
+                    ],
                     FractionallySizedBox(
                       widthFactor: t,
                       child: Container(

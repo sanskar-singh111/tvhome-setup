@@ -12,6 +12,7 @@ class GlassField extends StatefulWidget {
     required this.controller,
     required this.hint,
     this.onSubmitted,
+    this.onChanged,
     this.keyboardType,
     this.inputFormatters,
     this.width,
@@ -25,6 +26,7 @@ class GlassField extends StatefulWidget {
   /// as something already typed. It goes as soon as anything is typed.
   final String hint;
   final ValueChanged<String>? onSubmitted;
+  final ValueChanged<String>? onChanged;
   final TextInputType? keyboardType;
   final List<TextInputFormatter>? inputFormatters;
   final double? width;
@@ -71,6 +73,7 @@ class _GlassFieldState extends State<GlassField> {
             focusNode: _focus,
             autofocus: widget.autofocus,
             onSubmitted: widget.onSubmitted,
+            onChanged: widget.onChanged,
             keyboardType: widget.keyboardType,
             inputFormatters: widget.inputFormatters,
             style: Type.body,

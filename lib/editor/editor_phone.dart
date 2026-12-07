@@ -29,6 +29,7 @@ import 'editor_screen.dart';
 import 'mini_tv.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
+import 'weather_page.dart';
 import '../platform/android.dart';
 import '../ui/profile_knobs.dart';
 
@@ -60,8 +61,8 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
   /// offscreen pass on every frame of the drag).
   late final Animation<double> _controls = _sheet.drive(CurveTween(curve: const Threshold(0.001)));
 
-  /// The sheet's header: the handle, "Adjust" and the theme's name.
-  static const _peek = 76.0;
+  /// The sheet's header: the handle, the theme's name (and whether it's changed), then the pages' names.
+  static const _peek = 92.0;
 
   /// The sheet reaches this far below the screen, so its rounded bottom corners never show.
   static const _tail = 40.0;
@@ -340,6 +341,7 @@ class _Content extends StatelessWidget {
             saverPhoto: e.miniTvSaverPhoto,
             wakeShown: e.wakeShown,
             use24h: e.use24h,
+            clockLimit: e.miniTvClockLimit,
             preload: [
               for (final t in c.env.themes)
                 if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
@@ -408,9 +410,19 @@ class _Sheet extends StatelessWidget {
                     const Center(
                       child: SizedBox(width: 36, height: 3, child: ColoredBox(color: Palette.outline)),
                     ),
-                    const SizedBox(height: Space.s),
-                    // Five pages don't fit a phone's width: the row scrolls sideways, fading at the right edge
-                    // while there's more, and the theme's name (and whether it's changed) follows the last tab.
+                    const SizedBox(height: Space.xs),
+                    // The theme's name, always in view above the pages' names, which may scroll.
+                    SizedBox(
+                      height: 21,
+                      child: Text(
+                        e.hasOverrides ? '${e.theme.manifest.name}, changed' : e.theme.manifest.name,
+                        style: Type.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    // Six pages don't fit a phone's width: the row scrolls sideways, fading at the right edge while
+                    // there's more.
                     ShaderMask(
                       blendMode: BlendMode.dstIn,
                       shaderCallback: (r) => const LinearGradient(
@@ -429,18 +441,11 @@ class _Sheet extends StatelessWidget {
                               ('Wallpaper', EditorPage.wallpaper),
                               ('Clock', EditorPage.clock),
                               ('Screensaver', EditorPage.screensaver),
+                              ('Weather', EditorPage.weather),
                             ]) ...[
                               _Tab(label: label, selected: e.page == page, onTap: () => onTab(page)),
                               const SizedBox(width: Space.l),
                             ],
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Text(
-                                e.hasOverrides ? '${e.theme.manifest.name}, changed' : e.theme.manifest.name,
-                                style: Type.bodySmall,
-                                maxLines: 1,
-                              ),
-                            ),
                           ],
                         ),
                       ),
@@ -494,6 +499,16 @@ class _Sheet extends StatelessWidget {
                     bottom: tail + MediaQuery.paddingOf(context).bottom,
                   ),
                   EditorPage.screensaver => ScreensaverPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    trailing: [
+                      const SizedBox(height: Space.xl),
+                      reset,
+                    ],
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.weather => WeatherPage(
                     e: e,
                     width: width - 2 * Space.xl,
                     padding: pad,

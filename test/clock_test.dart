@@ -145,7 +145,7 @@ void main() {
       final e = editor()
         ..setBigClock(true)
         ..setClockSize(40)
-        ..setClockTop(20)
+        ..setClockTop(30)
         ..setClockOpacity(60)
         ..setClockFont(ClockFont.inter)
         ..setSaverOn(true)
@@ -157,7 +157,7 @@ void main() {
       final sent = config(e);
       expect(sent, containsPair('big_clock', true));
       expect(sent, containsPair('big_clock_size', 40));
-      expect(sent, containsPair('big_clock_top', 20));
+      expect(sent, containsPair('big_clock_top', 30));
       expect(sent, containsPair('big_clock_opacity', 60));
       expect(sent['fonts'], {
         'clock': {'bundled': 'inter'},

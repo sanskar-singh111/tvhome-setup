@@ -179,5 +179,7 @@ class ThemePack {
     'idle_key',
     'idle_key_scancodes',
     'idle_key_presses',
+    // The Weather page.
+    'weather_city',
   };
 }

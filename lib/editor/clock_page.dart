@@ -4,6 +4,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../setup/step_card.dart';
+import '../ui/buttons.dart';
 import '../ui/controls.dart';
 import '../ui/tokens.dart';
 import 'clock_look.dart';
@@ -68,6 +69,7 @@ class ClockPage extends StatelessWidget {
                 label: 'Size',
                 format: (v) => '$v%',
                 width: sliderWidth,
+                allowedMax: e.clockSizeLimit,
                 onChanged: e.setClockSize,
               ),
             ),
@@ -83,9 +85,11 @@ class ClockPage extends StatelessWidget {
                 label: 'Position',
                 format: (v) => '$v%',
                 width: sliderWidth,
+                allowedMin: e.clockTopLimit,
                 onChanged: e.setClockTop,
               ),
             ),
+            if (e.clockReachesTopBar) ClockClearLine(e: e),
             ControlRow(
               label: 'Opacity',
               detail: 'Lower lets the wallpaper show through the digits',
@@ -101,7 +105,11 @@ class ClockPage extends StatelessWidget {
                 onChanged: e.setClockOpacity,
               ),
             ),
-            Text('The big clock always has the date above it.', style: Type.bodySmall),
+            Text(
+              'The big clock always has the date above it. Size and position stop where the clock or the date would '
+              'reach the top bar, marked on the TV.',
+              style: Type.bodySmall,
+            ),
           ] else ...[
             ControlRow(
               label: 'Greeting and date',
@@ -131,6 +139,35 @@ class ClockPage extends StatelessWidget {
               ),
           ...trailing,
           SizedBox(height: bottom),
+        ],
+      ),
+    );
+  }
+}
+
+/// The big clock or its date line reaches the top bar (a theme's own place, or the weather made the line longer), with
+/// the place that clears it.
+class ClockClearLine extends StatelessWidget {
+  const ClockClearLine({super.key, required this.e});
+  final EditorController e;
+
+  @override
+  Widget build(BuildContext context) {
+    final to = e.clockTopLimit;
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.s, bottom: Space.s),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MarkLine(
+            mark: const Mark.problem(),
+            title: 'The clock reaches the top bar',
+            detail:
+                'Inputs, Wi-Fi and Settings would sit over the ${e.clockRoom.lineClear(e.clockLook.top) ? 'digits' : 'date'}. '
+                'At $to% it clears them.',
+          ),
+          const SizedBox(height: Space.s),
+          AppButton.secondary(label: 'Move it to $to%', expand: true, onPressed: e.moveClockClear),
         ],
       ),
     );

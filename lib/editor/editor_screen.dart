@@ -26,6 +26,7 @@ import 'editor_phone.dart';
 import 'mini_tv.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
+import 'weather_page.dart';
 import '../ui/profile_knobs.dart';
 
 class EditorScreen extends StatelessWidget {
@@ -75,6 +76,7 @@ class EditorScreen extends StatelessWidget {
                   EditorPage.wallpaper => _PagePanel(e: e, title: 'Wallpaper', page: WallpaperPage.new),
                   EditorPage.clock => _PagePanel(e: e, title: 'Clock', page: ClockPage.new),
                   EditorPage.screensaver => _PagePanel(e: e, title: 'Screensaver', page: ScreensaverPage.new),
+                  EditorPage.weather => _PagePanel(e: e, title: 'Weather', page: WeatherPage.new),
                   EditorPage.theme => _AdjustPanel(e: e),
                 },
               ),
@@ -136,37 +138,52 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
           const SizedBox(height: Space.xl),
-          _NavItem(
-            icon: AppIcons.palette,
-            label: 'Theme',
-            selected: e.page == EditorPage.theme,
-            onTap: () => e.showPage(EditorPage.theme),
+          // The pages; on a short window they scroll, so the buttons below always have their room.
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _NavItem(
+                    icon: AppIcons.palette,
+                    label: 'Theme',
+                    selected: e.page == EditorPage.theme,
+                    onTap: () => e.showPage(EditorPage.theme),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.apps,
+                    label: 'Dock',
+                    selected: e.page == EditorPage.dock,
+                    onTap: () => e.showPage(EditorPage.dock),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.image,
+                    label: 'Wallpaper',
+                    selected: e.page == EditorPage.wallpaper,
+                    onTap: () => e.showPage(EditorPage.wallpaper),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.clock,
+                    label: 'Clock',
+                    selected: e.page == EditorPage.clock,
+                    onTap: () => e.showPage(EditorPage.clock),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.screensaver,
+                    label: 'Screensaver',
+                    selected: e.page == EditorPage.screensaver,
+                    onTap: () => e.showPage(EditorPage.screensaver),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.weather,
+                    label: 'Weather',
+                    selected: e.page == EditorPage.weather,
+                    onTap: () => e.showPage(EditorPage.weather),
+                  ),
+                ],
+              ),
+            ),
           ),
-          _NavItem(
-            icon: AppIcons.apps,
-            label: 'Dock',
-            selected: e.page == EditorPage.dock,
-            onTap: () => e.showPage(EditorPage.dock),
-          ),
-          _NavItem(
-            icon: AppIcons.image,
-            label: 'Wallpaper',
-            selected: e.page == EditorPage.wallpaper,
-            onTap: () => e.showPage(EditorPage.wallpaper),
-          ),
-          _NavItem(
-            icon: AppIcons.clock,
-            label: 'Clock',
-            selected: e.page == EditorPage.clock,
-            onTap: () => e.showPage(EditorPage.clock),
-          ),
-          _NavItem(
-            icon: AppIcons.screensaver,
-            label: 'Screensaver',
-            selected: e.page == EditorPage.screensaver,
-            onTap: () => e.showPage(EditorPage.screensaver),
-          ),
-          const Spacer(),
           if (canRevealFolders) ...[
             AppButton.secondary(
               label: 'Backup folder',
@@ -386,6 +403,7 @@ class _Centre extends StatelessWidget {
                     saverPhoto: e.miniTvSaverPhoto,
                     wakeShown: e.wakeShown,
                     use24h: e.use24h,
+                    clockLimit: e.miniTvClockLimit,
                     // The other themes, so switching to one draws it at once.
                     preload: [
                       for (final t in c.env.themes)
