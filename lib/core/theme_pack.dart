@@ -44,11 +44,15 @@ class ThemeManifest {
 }
 
 class ThemePack {
-  ThemePack(this.manifest, this.files);
+  ThemePack(this.manifest, this.files, {this.onTv = const {}});
   final ThemeManifest manifest;
 
   /// Relative path on the TV (config.json, wallpaper.jpg, wallpapers/a.jpg) to its bytes. The manifest isn't sent.
   final Map<String, Uint8List> files;
+
+  /// Fonts of the person's own that config.json names and the TV already has, checked by their MD5 there: kept on the
+  /// TV as they are, neither sent nor deleted (Installer.keepOwnFonts).
+  final Set<String> onTv;
 
   Map<String, dynamic> get config => jsonDecode(utf8.decode(files['config.json']!)) as Map<String, dynamic>;
 
@@ -76,7 +80,12 @@ class ThemePack {
       }
     }
     for (final f in fontFiles) {
-      if (!files.containsKey(f)) problems.add('config.json names $f, which the theme doesn\'t have.');
+      if (!files.containsKey(f) && !onTv.contains(f)) {
+        problems.add('config.json names $f, which the theme doesn\'t have.');
+      }
+    }
+    for (final f in onTv) {
+      if (!FontFile.ownPath.hasMatch(f)) problems.add('$f is not a font that can stay on the TV.');
     }
     for (final e in files.entries) {
       if (!allowedPath.hasMatch(e.key)) problems.add('${e.key} is not a file a theme may carry.');
@@ -192,5 +201,21 @@ class ThemePack {
     'idle_key_presses',
     // The Weather page.
     'weather_city',
+    // The Watchlist and Moods pages (core/watchlist.dart, WatchlistKeys.configKeys).
+    'watchlist',
+    'watchlist_heading',
+    'watchlist_items',
+    'watchlist_remove',
+    'watchlist_remove_hold',
+    'mood_deck',
+    'mood_deck_heading',
+    'mood_deck_titles',
+    'mood_deck_moods',
+    'mood_posters',
+    'mood_posters_heading',
+    'mood_watched',
+    'mood_surprise_reel',
+    'keep_watching',
+    'keep_watching_heading',
   };
 }

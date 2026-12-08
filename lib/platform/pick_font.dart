@@ -11,7 +11,7 @@ import 'package:flutter/services.dart';
 import '../core/font_file.dart';
 import 'pick_photo.dart' show PickProblem;
 
-const _tooBig = PickProblem('This font is bigger than 5 MB. The TV takes fonts up to 5 MB.');
+const _tooBig = PickProblem('This font is bigger than 32 MB. The TV takes fonts up to 32 MB.');
 
 /// The picked file's bytes, or null when the person cancelled.
 Future<Uint8List?> pickFont() async {

@@ -4,7 +4,7 @@
 // sizes. This page owns fonts: the Clock page only shows which font the clock has and links here.
 //
 // "Use my own font" opens the system's picker for one file. What's in it is checked (core/font_file.dart: a single
-// TrueType or OpenType font, 5 MB at most, with every letter and digit the launcher draws), never its name; a file that
+// TrueType or OpenType font, 32 MB at most, with every letter and digit the launcher draws), never its name; a file that
 // fails is refused in words and nothing changes. It's kept in memory and goes only into the theme's fonts/ folder on
 // the TV, with Put on TV.
 import 'package:flutter/services.dart';

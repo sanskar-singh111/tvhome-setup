@@ -18,6 +18,7 @@ class GlassField extends StatefulWidget {
     this.width,
     this.autofocus = false,
     this.semanticLabel,
+    this.obscure = false,
   });
 
   final TextEditingController controller;
@@ -32,6 +33,9 @@ class GlassField extends StatefulWidget {
   final double? width;
   final bool autofocus;
   final String? semanticLabel;
+
+  /// For a secret: shown as dots, never suggested, corrected or remembered by the keyboard.
+  final bool obscure;
 
   @override
   State<GlassField> createState() => _GlassFieldState();
@@ -76,6 +80,10 @@ class _GlassFieldState extends State<GlassField> {
             onChanged: widget.onChanged,
             keyboardType: widget.keyboardType,
             inputFormatters: widget.inputFormatters,
+            obscureText: widget.obscure,
+            autocorrect: !widget.obscure,
+            enableSuggestions: !widget.obscure,
+            enableIMEPersonalizedLearning: !widget.obscure,
             style: Type.body,
             cursorColor: Palette.white,
             // Room for the field's own box below the text, and the sheet's fade, when the keyboard brings it into view.

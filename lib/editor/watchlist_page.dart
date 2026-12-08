@@ -1,0 +1,641 @@
+// The Watchlist page: Keep watching (Android TV's own row, no key needed), the person's TMDB key, and the watchlist
+// itself: TMDB search, add, remove, reorder (drag with a mouse, touch and hold on a phone, or the arrow buttons), and
+// each title's app and moods. Every change shows on the mini TV, which shows the watchlist's page of the launcher
+// while this page is open. TMDB's notice and logo end the page (credits.dart).
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter/widgets.dart';
+
+import '../core/tmdb.dart';
+import '../core/watchlist.dart';
+import '../setup/step_card.dart';
+import '../ui/buttons.dart';
+import '../ui/controls.dart';
+import '../ui/field.dart';
+import '../ui/glass.dart';
+import '../ui/icons.dart';
+import '../ui/tokens.dart';
+import 'credits.dart';
+import 'dock_page.dart' show dockDragNeedsHold;
+import 'editor_controller.dart';
+import 'watchlist_state.dart';
+
+class WatchlistPage extends StatefulWidget {
+  const WatchlistPage({
+    super.key,
+    required this.e,
+    required this.width,
+    this.padding = EdgeInsets.zero,
+    this.trailing = const [],
+    this.bottom = 0,
+  });
+  final EditorController e;
+  final double width;
+  final EdgeInsets padding;
+  final List<Widget> trailing;
+  final double bottom;
+
+  @override
+  State<WatchlistPage> createState() => _WatchlistPageState();
+}
+
+class _WatchlistPageState extends State<WatchlistPage> {
+  late final _query = TextEditingController(text: widget.e.watch.query);
+  final _heading = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _heading.text = widget.e.watch.setting<String>(WatchlistKeys.heading, '');
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    _heading.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.e.watch;
+    final hold = dockDragNeedsHold(context);
+    final on = w.setting<bool>(WatchlistKeys.watchlist, false);
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: widget.padding,
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ControlRow(
+                      label: 'Keep watching',
+                      detail: 'A row above the dock of what your apps list in Android TV\'s Watch Next. No key needed',
+                      control: GlassSwitch(
+                        value: w.setting<bool>(WatchlistKeys.keepWatching, false),
+                        label: 'Keep watching',
+                        onChanged: (v) => w.set(WatchlistKeys.keepWatching, v ? true : null),
+                      ),
+                    ),
+                    const SizedBox(height: Space.xl),
+                    TmdbKeySection(w: w, width: widget.width),
+                    if (w.on) ...[
+                      const SizedBox(height: Space.xl),
+                      ControlRow(
+                        label: 'Watchlist',
+                        detail: 'Your titles as posters, a screen under your apps: Down from the bottom row of apps goes to them',
+                        control: GlassSwitch(
+                          value: on,
+                          label: 'Watchlist',
+                          onChanged: (v) => w.set(WatchlistKeys.watchlist, v ? true : null),
+                        ),
+                      ),
+                      if (on && w.titles.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: Space.xs),
+                          child: Text(
+                            'Add a title below: the TV shows the watchlist once it has one.',
+                            style: Type.bodySmall,
+                          ),
+                        ),
+                      const SizedBox(height: Space.l),
+                      Semantics(header: true, child: Text('Add a title', style: Type.label)),
+                      const SizedBox(height: Space.s),
+                      GlassField(
+                        controller: _query,
+                        hint: 'A film or show, like Dune',
+                        semanticLabel: 'Search TMDB for a title',
+                        width: widget.width,
+                        onChanged: w.search,
+                        onSubmitted: (q) => w.search(q, pause: Duration.zero),
+                      ),
+                      if (w.searching)
+                        const MarkLine(mark: Mark.waiting(), title: 'Looking it up on TMDB')
+                      else if (w.searchProblem case final p?)
+                        MarkLine(mark: const Mark.problem(), title: p),
+                      for (final t in w.results)
+                        Padding(
+                          padding: const EdgeInsets.only(top: Space.s),
+                          child: _Result(t: t, added: w.contains(t.key), onAdd: () => w.add(t)),
+                        ),
+                      const SizedBox(height: Space.xl),
+                      Semantics(header: true, child: Text('Your watchlist', style: Type.label)),
+                      const SizedBox(height: Space.xs),
+                      Text(
+                        w.titles.isEmpty
+                            ? 'Nothing yet.'
+                            : '${w.titles.length} ${w.titles.length == 1 ? 'title' : 'titles'}, ${WatchlistKeys.perPage} '
+                                  'to a page on the TV. ${hold ? 'Touch and hold a title, then drag it' : 'Drag a title'} '
+                                  'to move it.',
+                        style: Type.bodySmall,
+                      ),
+                      const SizedBox(height: Space.s),
+                    ],
+                  ],
+                ),
+              ),
+              if (w.on)
+                SliverReorderableList(
+                  itemCount: w.titles.length,
+                  onReorderItem: w.move,
+                  itemBuilder: (context, i) {
+                    final t = w.titles[i];
+                    final row = _TitleRow(
+                      w: w,
+                      t: t,
+                      index: i,
+                      picked: w.picked == t.key,
+                      handle: !hold,
+                      onTap: () => w.pick(w.picked == t.key ? null : t.key),
+                    );
+                    return Padding(
+                      key: ValueKey(t.key),
+                      padding: const EdgeInsets.only(bottom: Space.xs),
+                      child: hold
+                          ? ReorderableDelayedDragStartListener(index: i, child: row)
+                          : ReorderableDragStartListener(index: i, child: row),
+                    );
+                  },
+                ),
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (w.on) ...[
+                      if (w.failed.isNotEmpty) ...[
+                        const SizedBox(height: Space.s),
+                        MarkLine(
+                          mark: const Mark.problem(),
+                          title: 'Some posters couldn\'t be fetched, so those titles aren\'t sent yet.',
+                        ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: AppButton.secondary(label: 'Try again', onPressed: w.retryPictures),
+                        ),
+                      ],
+                      const SizedBox(height: Space.l),
+                      Semantics(header: true, child: Text('Words above it', style: Type.label)),
+                      const SizedBox(height: Space.s),
+                      GlassField(
+                        controller: _heading,
+                        hint: 'None, or like My list',
+                        semanticLabel: 'The small heading over the watchlist',
+                        width: widget.width,
+                        onChanged: (v) => w.set(WatchlistKeys.heading, v.trim()),
+                      ),
+                      const SizedBox(height: Space.l),
+                      ControlRow(
+                        label: 'Remove on the TV',
+                        detail: 'Hold OK on a title to take it off; the next Put on TV takes it off here too',
+                        control: GlassSwitch(
+                          value: w.setting<bool>(WatchlistKeys.remove, false),
+                          label: 'Remove on the TV',
+                          onChanged: (v) => w.set(WatchlistKeys.remove, v ? true : null),
+                        ),
+                      ),
+                      if (w.setting<bool>(WatchlistKeys.remove, false)) ...[
+                        const SizedBox(height: Space.s),
+                        ControlRow(
+                          label: 'Hold for',
+                          detail: '${w.setting<int>(WatchlistKeys.removeHold, 5)} seconds',
+                          control: GlassStepper(
+                            value: w.setting<int>(WatchlistKeys.removeHold, 5),
+                            min: 1,
+                            max: 30,
+                            label: 'Seconds to hold OK',
+                            onChanged: (v) => w.set(WatchlistKeys.removeHold, v == 5 ? null : v),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: Space.s),
+                      Text(
+                        'OK on the TV opens the title\'s app at a search for it. Searching sends only what you type '
+                        'to TMDB, from this device; your key never goes to the TV.',
+                        style: Type.bodySmall,
+                      ),
+                    ],
+                    const SizedBox(height: Space.xl),
+                    TmdbNotice(justWatch: w.on),
+                    ...widget.trailing,
+                    SizedBox(height: widget.bottom),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// The key: what it is and where to get one when there is none; else masked, with Check key and Remove.
+class TmdbKeySection extends StatefulWidget {
+  const TmdbKeySection({super.key, required this.w, required this.width});
+  final WatchlistState w;
+  final double width;
+
+  @override
+  State<TmdbKeySection> createState() => _TmdbKeySectionState();
+}
+
+class _TmdbKeySectionState extends State<TmdbKeySection> {
+  final _field = TextEditingController();
+  String? _problem;
+  bool _changing = false;
+
+  @override
+  void dispose() {
+    _field.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final problem = await widget.w.saveKey(_field.text);
+    if (!mounted) return;
+    setState(() {
+      _problem = problem;
+      if (problem == null) {
+        _field.clear();
+        _changing = false;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.w;
+    if (w.keyState == KeyState.loading) return const MarkLine(mark: Mark.waiting(), title: 'Reading your TMDB key');
+    final entry = !w.hasKey || _changing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(header: true, child: Text('TMDB key', style: Type.label)),
+        const SizedBox(height: Space.xs),
+        if (!w.hasKey) ...[
+          Text(
+            'The watchlist and the mood cards are off until you add a TMDB key. TMDB (The Movie Database) finds '
+            'titles and their posters; a key is the free code that lets this app ask it.',
+            style: Type.bodySmall,
+          ),
+          const SizedBox(height: Space.s),
+          Text(
+            'To get one: make a free account at themoviedb.org, then open Settings, API, and ask for a key for '
+            'personal use. Copy the API key or the API Read Access Token and paste it here.',
+            style: Type.bodySmall,
+          ),
+          const SizedBox(height: Space.m),
+        ] else
+          _SavedKey(w: w),
+        if (entry) ...[
+          GlassField(
+            controller: _field,
+            hint: 'Paste your key',
+            semanticLabel: 'TMDB key',
+            width: widget.width,
+            obscure: true,
+            onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: Space.s),
+          if (_problem case final p?) ...[
+            MarkLine(mark: const Mark.problem(), title: p),
+            const SizedBox(height: Space.s),
+          ],
+          Row(
+            children: [
+              if (_changing) ...[
+                Expanded(
+                  child: AppButton.secondary(
+                    label: 'Cancel',
+                    expand: true,
+                    onPressed: () => setState(() => _changing = false),
+                  ),
+                ),
+                const SizedBox(width: Space.s),
+              ],
+              Expanded(
+                child: AppButton(label: 'Save key', expand: true, onPressed: _save),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.xs),
+          Text(
+            'Kept in ${w.secrets?.label ?? 'this session only'} on this device, and sent only to TMDB.',
+            style: Type.bodySmall,
+          ),
+        ] else ...[
+          const SizedBox(height: Space.s),
+          AppButton(label: 'Check key', expand: true, onPressed: w.keyState == KeyState.checking ? null : w.checkKey),
+          const SizedBox(height: Space.s),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton.secondary(
+                  label: 'Change',
+                  expand: true,
+                  onPressed: () => setState(() => _changing = true),
+                ),
+              ),
+              const SizedBox(width: Space.s),
+              Expanded(
+                child: AppButton.secondary(label: 'Remove', expand: true, onPressed: w.removeKey),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SavedKey extends StatelessWidget {
+  const _SavedKey({required this.w});
+  final WatchlistState w;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = switch (w.keyState) {
+      KeyState.checking => const MarkLine(mark: Mark.waiting(), title: 'Asking TMDB'),
+      KeyState.works => const MarkLine(mark: Mark.done(), title: 'The key works.'),
+      _ when w.keyProblem != null => MarkLine(mark: const Mark.problem(), title: w.keyProblem!),
+      _ => const SizedBox.shrink(),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GlassCard(
+          padding: const EdgeInsets.all(Space.m),
+          child: Semantics(
+            label: 'Your TMDB ${w.keyKind}, ending ${w.maskedKey!.substring(w.maskedKey!.length - 4)}',
+            child: ExcludeSemantics(
+              child: Row(
+                children: [
+                  const Icon(AppIcons.key, color: Palette.white, size: 20),
+                  const SizedBox(width: Space.m),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(w.maskedKey!, style: Type.label),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Your ${w.keyKind}${w.keyInMemoryOnly ? ', for this session only' : ''}',
+                          style: Type.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        status,
+      ],
+    );
+  }
+}
+
+/// A search result: title, year and kind, and Add (or that it's on the list).
+class _Result extends StatelessWidget {
+  const _Result({required this.t, required this.added, required this.onAdd});
+  final TmdbTitle t;
+  final bool added;
+  final VoidCallback onAdd;
+
+  @override
+  Widget build(BuildContext context) => GlassCard(
+    padding: const EdgeInsets.fromLTRB(Space.m, Space.s, Space.s, Space.s),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(t.title, style: Type.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 2),
+              Text([t.kind == 'tv' ? 'Show' : 'Film', if (t.year.isNotEmpty) t.year].join(', '), style: Type.bodySmall),
+            ],
+          ),
+        ),
+        const SizedBox(width: Space.s),
+        added
+            ? Padding(
+                padding: const EdgeInsets.all(Space.s),
+                child: Text('On your list', style: Type.bodySmall),
+              )
+            : AppButton.secondary(label: 'Add', icon: AppIcons.plus, onPressed: onAdd),
+      ],
+    ),
+  );
+}
+
+/// A title on the list: its poster, name, app and moods; picked, its app and moods can be changed.
+class _TitleRow extends StatelessWidget {
+  const _TitleRow({
+    required this.w,
+    required this.t,
+    required this.index,
+    required this.picked,
+    required this.handle,
+    required this.onTap,
+  });
+  final WatchlistState w;
+  final WatchTitle t;
+  final int index;
+  final bool picked, handle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final app = StreamingApp.of(t.app);
+    final poster = w.pictures[t.key]?.poster;
+    final last = index == w.titles.length - 1;
+    final status = w.fetching.contains(t.key)
+        ? 'Fetching its poster'
+        : w.failed.contains(t.key)
+        ? 'No poster yet'
+        : app == null
+        ? 'No app on the TV to open it'
+        : 'Opens in ${app.name}';
+    return Semantics(
+      label: '${index + 1}. ${t.tmdb.title}${t.tmdb.year.isEmpty ? '' : ', ${t.tmdb.year}'}. $status',
+      selected: picked,
+      button: true,
+      onTap: onTap,
+      customSemanticsActions: {
+        if (index > 0) const CustomSemanticsAction(label: 'Move up'): () => w.move(index, index - 1),
+        if (!last) const CustomSemanticsAction(label: 'Move down'): () => w.move(index, index + 1),
+        const CustomSemanticsAction(label: 'Remove'): () => w.remove(t.key),
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: GlassCard(
+          selected: picked,
+          padding: const EdgeInsets.all(Space.s),
+          child: ExcludeSemantics(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    if (handle) ...[
+                      const Icon(AppIcons.drag, color: Palette.white, size: 18),
+                      const SizedBox(width: Space.xs),
+                    ],
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: SizedBox(
+                        width: 32,
+                        height: 48,
+                        child: poster == null
+                            ? const DecoratedBox(decoration: BoxDecoration(color: Color(0x22FFFFFF)))
+                            : Image.memory(poster, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: 96),
+                      ),
+                    ),
+                    const SizedBox(width: Space.m),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(t.tmdb.title, style: Type.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          const SizedBox(height: 2),
+                          Text(status, style: Type.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (picked) _TitleDetail(w: w, t: t, index: index),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TitleDetail extends StatelessWidget {
+  const _TitleDetail({required this.w, required this.t, required this.index});
+  final WatchlistState w;
+  final WatchTitle t;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    final onTv = w.appsOnTv?.call();
+    final apps = [
+      for (final a in StreamingApp.all)
+        if (onTv == null || onTv.contains(a.package) || a.package == t.app) a,
+    ];
+    final moods = t.moodsShown;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Space.s, Space.m, Space.s, Space.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Opens in', style: Type.label),
+          const SizedBox(height: Space.xs),
+          if (apps.isEmpty)
+            Text('The TV has none of the streaming apps this app knows.', style: Type.bodySmall)
+          else
+            Wrap(
+              spacing: Space.xs,
+              runSpacing: Space.xs,
+              children: [
+                for (final a in apps)
+                  _Chip(label: a.name, on: a.package == t.app, onTap: () => w.setApp(t.key, a.package)),
+              ],
+            ),
+          const SizedBox(height: Space.m),
+          Text('Moods', style: Type.label),
+          const SizedBox(height: Space.xs),
+          Wrap(
+            spacing: Space.xs,
+            runSpacing: Space.xs,
+            children: [
+              for (final m in Moods.pickable)
+                _Chip(label: m, on: moods.contains(m), onTap: () => w.toggleMood(t.key, m)),
+            ],
+          ),
+          const SizedBox(height: Space.xs),
+          Text(
+            t.moods == null ? 'From its genres on TMDB. Every title is also in Anything at all.' : 'Chosen here.',
+            style: Type.bodySmall,
+          ),
+          const SizedBox(height: Space.m),
+          if (t.moods != null) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: AppButton.secondary(label: 'Moods from genres', onPressed: () => w.moodsFromGenres(t.key)),
+            ),
+            const SizedBox(height: Space.s),
+          ],
+          Row(
+            children: [
+              AppButton.secondary(
+                label: 'Move up',
+                icon: AppIcons.chevronUp,
+                iconOnly: true,
+                onPressed: index > 0 ? () => w.move(index, index - 1) : null,
+              ),
+              const SizedBox(width: Space.xs),
+              AppButton.secondary(
+                label: 'Move down',
+                icon: AppIcons.chevronDown,
+                iconOnly: true,
+                onPressed: index < w.titles.length - 1 ? () => w.move(index, index + 1) : null,
+              ),
+              const Spacer(),
+              AppButton.secondary(label: 'Remove', onPressed: () => w.remove(t.key)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A small on/off choice: glass, white edge when on.
+class _Chip extends StatelessWidget {
+  const _Chip({required this.label, required this.on, required this.onTap});
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: on,
+    label: label,
+    excludeSemantics: true,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Sizes.minTap),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: on ? Palette.cardFillSelected : Palette.cardFill,
+            borderRadius: BorderRadius.circular(Radii.button),
+            border: Border.all(color: on ? Palette.cardBorderSelected : Palette.cardBorder),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.m, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (on) ...[const Icon(AppIcons.check, color: Palette.white, size: 16), const SizedBox(width: 6)],
+                Text(label, style: on ? Type.label : Type.body),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}

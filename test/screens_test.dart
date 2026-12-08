@@ -28,7 +28,11 @@ import 'package:tvsetup/editor/dock_page.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
 import 'package:tvsetup/editor/fonts_page.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
+import 'package:tvsetup/editor/mini_tv_shelf.dart';
 import 'package:tvsetup/editor/wallpaper_page.dart';
+import 'package:tvsetup/editor/watchlist_state.dart';
+import 'package:tvsetup/core/watchlist.dart';
+import 'package:tvsetup/ui/field.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/step_card.dart';
 import 'package:tvsetup/setup/theme_question.dart';
@@ -50,6 +54,8 @@ import 'support/app_pictures.dart';
 import 'support/fonts.dart';
 import 'support/night_wave.dart';
 import 'support/photos.dart';
+import 'support/posters.dart';
+import 'watchlist_test.dart' show fakeV3, goodTmdb;
 
 class DemoController extends SetupController {
   DemoController(super.env, {this.launcherWasThere = false});
@@ -1204,6 +1210,140 @@ void main() {
       });
     }
   }
+
+  // ---- The Watchlist and Moods pages: a made-up key and TMDB, placeholder posters only ----
+
+  /// TMDB faked, pictures drawn in code; the list, its pictures and the key are gone again after the test.
+  Future<void> fakeWatchlist(WidgetTester t) async {
+    final made = (await t.runAsync(() async => [for (var i = 0; i < 8; i++) placeholderPictures(i)]))!;
+    WatchlistState.client = goodTmdb().client();
+    var n = 0;
+    WatchlistState.makePictures = (client, title) async => made[n++ % made.length];
+    WatchlistState.region = 'IN';
+    void clean() {
+      for (final f in [
+        File('${env.supportFolder.path}/watchlist.json'),
+        Directory('${env.supportFolder.path}/watchlist-pictures'),
+      ]) {
+        if (f.existsSync()) f.deleteSync(recursive: true);
+      }
+    }
+
+    clean();
+    addTearDown(() async {
+      await env.secrets!.delete(WatchlistState.secretName);
+      clean();
+    });
+  }
+
+  Finder field(String label) => find.byWidgetPredicate((w) => w is GlassField && w.semanticLabel == label);
+  Finder toggle(String label) => find.byWidgetPredicate((w) => w is GlassSwitch && w.label == label);
+
+  Future<void> saveKey(WidgetTester t) async {
+    await t.enterText(field('TMDB key'), fakeV3);
+    await t.tap(find.text('Save key'));
+    await settle(t);
+  }
+
+  Future<void> addTitles(WidgetTester t, List<String> words) async {
+    for (final w in words) {
+      await t.ensureVisible(field('Search TMDB for a title'));
+      await t.enterText(field('Search TMDB for a title'), w);
+      await settle(t);
+      while (find.text('Add').evaluate().isNotEmpty) {
+        await t.ensureVisible(find.text('Add').first);
+        await t.tap(find.text('Add').first);
+        await settle(t);
+      }
+    }
+    await t.enterText(field('Search TMDB for a title'), '');
+    await settle(t);
+  }
+
+  testWidgets('20 the Watchlist page: no key, then a key, titles added, live on the mini TV', (t) async {
+    await fakeWatchlist(t);
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Watchlist page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Watchlist').first);
+    await settle(t);
+    expect(find.textContaining('make a free account at themoviedb.org'), findsOneWidget);
+    expect(
+      find.textContaining('This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+      findsOneWidget,
+    );
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/20-editor-watchlist-no-key.png'));
+
+    await saveKey(t);
+    expect(find.text('The key works.'), findsOneWidget);
+    expect(find.textContaining(fakeV3), findsNothing, reason: 'shown masked only');
+    expect(find.text('•••••••• cdef'), findsOneWidget);
+    await t.tap(toggle('Watchlist'));
+    await settle(t);
+    await addTitles(t, ['the', 'orbit', 'laugh', 'harbour']);
+    final tv = t.widget<MiniTvShelf>(find.byType(MiniTvShelf));
+    expect(tv.shows, ShelfShows.watchlist);
+    expect((tv.config[WatchlistKeys.items] as List).map((i) => (i as Map)['title']), [
+      'The Night Garden',
+      'The Long Case',
+      'Orbit Nine',
+      'Laugh Lines',
+      'Harbour Lights',
+    ]);
+    await t.ensureVisible(find.text('Orbit Nine'));
+    await t.tap(find.text('Orbit Nine'));
+    await settle(t);
+    expect(t.widget<MiniTvShelf>(find.byType(MiniTvShelf)).picked, 'movie-900002');
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/20b-editor-watchlist.png'));
+
+    // The mood cards, from the same titles.
+    await t.tap(find.text('Moods').first);
+    await settle(t);
+    await t.tap(toggle('Mood cards'));
+    await settle(t);
+    final deck = t.widget<MiniTvShelf>(find.byType(MiniTvShelf));
+    expect(deck.shows, ShelfShows.deck);
+    expect(deck.config[WatchlistKeys.deckHeading], Moods.heading);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/21-editor-moods.png'));
+
+    // Credits: the app's name first, TMDB's notice and logo last and small.
+    await t.tap(find.text('Credits'));
+    await settle(t);
+    expect(find.text('This product uses the TMDB API but is not endorsed or certified by TMDB.'), findsWidgets);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/22-credits.png'));
+  });
+
+  testWidgets('p21 the Watchlist and Moods pages on a phone', (t) async {
+    await fakeWatchlist(t);
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Watchlist page', compare: false);
+    await settle(t);
+    await t.drag(find.text('Adjust'), const Offset(-600, 0));
+    await settle(t);
+    await t.tap(find.text('Watchlist').first);
+    await settle(t);
+    await saveKey(t);
+    await t.ensureVisible(toggle('Watchlist'));
+    await t.tap(toggle('Watchlist'));
+    await settle(t);
+    await addTitles(t, ['the', 'orbit', 'static']);
+    await t.ensureVisible(find.text('Your watchlist'));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p21-editor-watchlist.png'));
+    await t.tap(find.text('Moods').first);
+    await settle(t);
+    await t.tap(toggle('Mood cards'));
+    await settle(t);
+    expect(t.widget<MiniTvShelf>(find.byType(MiniTvShelf)).shows, ShelfShows.deck);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p22-editor-moods.png'));
+  });
 }
 
 /// Screenshots never talk to a TV.

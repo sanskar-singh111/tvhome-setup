@@ -39,4 +39,6 @@ abstract final class AppIcons {
   static const IconData weather = Icons.wb_cloudy_outlined;
   static const IconData place = Icons.place_outlined;
   static const IconData font = Icons.text_fields_rounded;
+  static const IconData watchlist = Icons.movie_outlined;
+  static const IconData moods = Icons.style_outlined;
 }

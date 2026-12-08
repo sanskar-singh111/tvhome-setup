@@ -378,6 +378,115 @@ void main() {
       expect(tv.commands.where((c) => c.contains('am force-stop')), isEmpty, reason: 'the launcher is not restarted');
     });
 
+    test('Put on TV writes every other file first and config.json last, and deletes only after it', () async {
+      // A theme with a font, a wallpaper and a screensaver photo besides config.json, as the editor's pages send.
+      final base = ruska();
+      final font = File('assets/fonts/Outfit.ttf').readAsBytesSync();
+      final config = Map<String, dynamic>.from(base.config)
+        ..['fonts'] = {
+          'clock': {'file': 'fonts/outfit.ttf'},
+        }
+        ..['screensaver'] = 'slideshow';
+      final t = ThemePack(base.manifest, {
+        'config.json': Uint8List.fromList(utf8.encode(jsonEncode(config))),
+        'fonts/outfit.ttf': font,
+        'wallpaper.jpg': base.files['wallpaper.jpg']!,
+        'screensaver/photo.jpg': base.files['wallpaper.jpg']!,
+      });
+      // config.json first in the map, so the order can't come from the map by chance.
+      expect(t.files.keys.first, 'config.json');
+      final tv = _WritingTv(listing: {'config.json': '0' * 32, 'screensaver/old.jpg': '1' * 32});
+      await make(tv).applyTheme(t);
+
+      // What goes up to the stage: config.json last.
+      final pushed = tv.pushOrder.map((r) => r.substring(Installer.sendStage.length + 1)).toList();
+      expect(pushed.last, 'theme_revision');
+      expect(pushed.where((n) => n != 'theme_revision').last, 'config.json');
+
+      // What takes its place in the launcher's folder: one write script per batch, config.json the last file of all.
+      final written = [
+        for (final c in tv.commands.where((c) => c.contains('w() {')))
+          ...RegExp(r'echo "@ok ([^"]+)"').allMatches(c).map((m) => m[1]!),
+      ];
+      // The first file is written once alone to learn how this TV takes files: never config.json.
+      expect(written.first, isNot('config.json'));
+      expect(written.where((n) => n == 'config.json'), hasLength(1));
+      expect(written.last, 'config.json');
+      final once = written.toSet().toList();
+      expect(once, hasLength(5));
+      expect(once.sublist(0, 3), unorderedEquals(['fonts/outfit.ttf', 'wallpaper.jpg', 'screensaver/photo.jpg']));
+      expect(once[3], 'theme_revision');
+
+      // A file the new config no longer names is removed only after config.json is in place.
+      final configWrite = tv.commands.lastIndexWhere((c) => c.contains('echo "@ok config.json"'));
+      final delete = tv.commands.indexWhere((c) => c.contains("rm -f 'screensaver/old.jpg'"));
+      expect(delete, greaterThan(configWrite));
+    });
+
+    test('config.json is last even in batches and on TVs that write through the provider', () {
+      final names = [
+        'config.json',
+        for (var i = 0; i < 230; i++) 'wallpapers/w$i.jpg',
+        'theme_revision',
+        'fonts/own-0123456789ab.ttf',
+      ];
+      final order = Installer.writeOrder(names);
+      expect(order, hasLength(names.length));
+      expect(order.last, 'config.json');
+      expect(order[order.length - 2], 'theme_revision');
+      expect(order.first, 'wallpapers/w0.jpg');
+      expect(Installer.writeOrder(['config.json']), ['config.json']);
+      expect(Installer.writeOrder(['wallpaper.jpg']), ['wallpaper.jpg']);
+    });
+
+    test('Undo puts the saved files back before the saved config.json', () async {
+      final tv = _WritingTv(listing: {'config.json': '0' * 32, 'wallpaper.jpg': '1' * 32});
+      final saved = {'config.json': '2' * 32, 'wallpaper.jpg': '3' * 32, 'fonts/outfit.ttf': '4' * 32};
+      tv.keptListing = saved;
+      await expectLater(make(tv).restoreTheme(saved), throwsA(isA<StepFailed>()));
+      final written = [
+        for (final c in tv.commands.where((c) => c.contains('w() {')))
+          ...RegExp(r'echo "@ok ([^"]+)"').allMatches(c).map((m) => m[1]!),
+      ];
+      expect(written.last, 'config.json');
+      expect(written.toSet(), hasLength(3));
+    });
+
+    test('an own font the TV\'s theme uses stays when Put on TV didn\'t choose that place', () async {
+      final font = File('assets/fonts/Outfit.ttf').readAsBytesSync();
+      final sum = md5.convert(font).toString();
+      final path = 'fonts/own-${sum.substring(0, 12)}.ttf';
+      final entry = {
+        'file': path,
+        'axes': {'wght': 600},
+      };
+      final tvConfig = jsonEncode({
+        ...ruska().config,
+        'fonts': {'clock': entry},
+      });
+      Future<(_WritingTv, Map<String, Object?>)> put(Set<String> keep) async {
+        final tv = _WritingTv(
+          listing: {'config.json': md5.convert(utf8.encode(tvConfig)).toString(), path: sum},
+          config: tvConfig,
+        );
+        final kept = await make(tv).applyTheme(ruska(), keepOwnFontsIn: keep);
+        return (tv, kept);
+      }
+
+      final (tv, kept) = await put({'clock', 'line', 'labels', 'taglines'});
+      expect(kept, {'clock': entry});
+      final sent = jsonDecode(utf8.decode(tv.pushed['${Installer.sendStage}/config.json']!)) as Map<String, dynamic>;
+      expect(sent['fonts'], {'clock': entry}, reason: 'the place as the TV has it');
+      expect(tv.pushed.keys.where((k) => k.contains('fonts/')), isEmpty, reason: 'the font isn\'t sent');
+      expect(tv.commands.where((c) => c.contains("rm -f '") && c.contains(path)), isEmpty, reason: 'nor deleted');
+      expect(tv.listing[path], sum);
+
+      // A place the person chose a font for: the font no config names is removed, as before.
+      final (tv2, kept2) = await put(const {});
+      expect(kept2, isEmpty);
+      expect(tv2.listing.containsKey(path), isFalse);
+    });
+
     test('the first backup wins', () async {
       final tv = FakeTv({'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n'});
       final i = make(tv);
@@ -614,13 +723,43 @@ class _HomeTv extends FakeTv {
 
 /// Answers the writes of lib/core/safe_write.dart as a TV would: each file written, except [fail].
 class _WritingTv extends FakeTv {
-  _WritingTv({this.fail}) : super({});
+  _WritingTv({this.fail, Map<String, String> listing = const {}, this.config}) : listing = {...listing}, super({});
   final String? fail;
+
+  /// The TV's config.json, as `cat` gives it.
+  final String? config;
+
+  /// What the launcher's folder holds, by name and MD5: written files land in it and deleted ones leave it.
+  final Map<String, String> listing;
+
+  /// What the Undo copy on the TV holds.
+  Map<String, String> keptListing = const {};
+
+  final pushOrder = <String>[];
+
+  @override
+  Future<void> push(Uint8List data, String remote) async {
+    pushOrder.add(remote);
+    await super.push(data, remote);
+  }
+
   @override
   Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
     commands.add(command);
-    if (command.contains('echo LISTED')) return 'LISTED\n@end 0\n';
+    if (command.contains('echo LISTED')) {
+      final l = command.contains(Backup.themeRemoteDir) ? keptListing : listing;
+      return 'LISTED\n${[for (final e in l.entries) '${e.value}  ./${e.key}'].join('\n')}\n@end ${l.length}\n';
+    }
+    if (command.startsWith('cat ') && command.contains('config.json')) return config ?? '';
+    if (command.contains("rm -f '")) {
+      for (final m in RegExp(r"'([^']+)'").allMatches(command)) {
+        listing.remove(m[1]);
+      }
+    }
     if (!command.contains('w() {')) return '';
+    for (final m in RegExp(r"if [wp] '[^']+' '([^']+)' ([0-9a-f]{32});").allMatches(command)) {
+      if (m[1] != fail) listing[m[1]!] = m[2]!;
+    }
     final names = RegExp(r'echo "@ok ([^"]+)"').allMatches(command).map((m) => m[1]!);
     return [for (final n in names) n == fail ? '@bad $n' : '@ok $n', '@synced'].join('\n');
   }

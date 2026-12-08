@@ -6,7 +6,7 @@
 // Android's own font code reads it, and a place whose font doesn't load keeps the launcher's own. This app is stricter,
 // so what reaches the TV draws:
 //
-// - 5 MB at most (fonts go to the TV whole, and Home reads them at every start);
+// - 32 MB at most, the launcher's own limit (ThemeFonts.MAX_BYTES), so nothing it would take is refused here;
 // - a single TrueType ('1.0' or 'true') or OpenType ('OTTO') font: not a web font (WOFF, WOFF2), not a collection
 //   (.ttc), not anything else renamed;
 // - the launcher's own check of the table directory, then the tables this app reads (head, maxp, cmap) whole and
@@ -73,7 +73,7 @@ class FontFileInfo {
 
 abstract final class FontFile {
   /// The largest font this app sends to the TV.
-  static const maxBytes = 5 * 1024 * 1024;
+  static const maxBytes = 32 * 1024 * 1024;
 
   /// What the launcher draws with a theme's font, in every place: the time, dates, app names, lines above the dock.
   static const needed = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:';
@@ -102,7 +102,7 @@ abstract final class FontFile {
   static FontFileInfo inspect(Uint8List b) {
     if (b.length > maxBytes) {
       throw FontProblem(
-        'This font is ${(b.length / (1024 * 1024)).toStringAsFixed(1)} MB. The TV takes fonts up to 5 MB.',
+        'This font is ${(b.length / (1024 * 1024)).toStringAsFixed(1)} MB. The TV takes fonts up to 32 MB.',
       );
     }
     if (b.length >= 4) {

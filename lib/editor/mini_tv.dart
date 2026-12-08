@@ -542,21 +542,23 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
       ),
     );
     if (!widget.frame || (profiling && Knobs.miniNoFrame)) return labelled;
-    return DecoratedBox(
-      // The frame: near black, like the TV's bezel, with the same 1 px edge as glass.
-      decoration: BoxDecoration(
-        color: const Color(0xFF05070D),
-        borderRadius: BorderRadius.circular(Radii.card + 2),
-        border: Border.all(color: Palette.glassBorder),
-        boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(7),
-        child: ClipRRect(borderRadius: BorderRadius.circular(Radii.card - 4), child: labelled),
-      ),
-    );
+    return miniTvFramed(labelled);
   }
 }
+
+/// The mini TV's frame: near black, like the TV's bezel, with the same 1 px edge as glass.
+Widget miniTvFramed(Widget screen) => DecoratedBox(
+  decoration: BoxDecoration(
+    color: const Color(0xFF05070D),
+    borderRadius: BorderRadius.circular(Radii.card + 2),
+    border: Border.all(color: Palette.glassBorder),
+    boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
+  ),
+  child: Padding(
+    padding: const EdgeInsets.all(7),
+    child: ClipRRect(borderRadius: BorderRadius.circular(Radii.card - 4), child: screen),
+  ),
+);
 
 // ---- baked layers ------------------------------------------------------------------------------------------------
 

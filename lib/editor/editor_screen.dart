@@ -19,14 +19,18 @@ import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import 'clock_page.dart';
+import 'credits.dart';
 import 'dock_page.dart';
 import 'fonts_page.dart';
 import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_phone.dart';
 import 'mini_tv.dart';
+import 'mini_tv_shelf.dart';
+import 'moods_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
+import 'watchlist_page.dart';
 import 'weather_page.dart';
 import '../ui/profile_knobs.dart';
 
@@ -79,6 +83,13 @@ class EditorScreen extends StatelessWidget {
                   EditorPage.fonts => _PagePanel(e: e, title: 'Fonts', page: FontsPage.new),
                   EditorPage.screensaver => _PagePanel(e: e, title: 'Screensaver', page: ScreensaverPage.new),
                   EditorPage.weather => _PagePanel(e: e, title: 'Weather', page: WeatherPage.new),
+                  EditorPage.watchlist => _PagePanel(
+                    e: e,
+                    title: 'Watchlist',
+                    page: WatchlistPage.new,
+                    everyTheme: true,
+                  ),
+                  EditorPage.moods => _PagePanel(e: e, title: 'Moods', page: MoodsPage.new, everyTheme: true),
                   EditorPage.theme => _AdjustPanel(e: e),
                 },
               ),
@@ -188,6 +199,18 @@ class _Sidebar extends StatelessWidget {
                     selected: e.page == EditorPage.weather,
                     onTap: () => e.showPage(EditorPage.weather),
                   ),
+                  _NavItem(
+                    icon: AppIcons.watchlist,
+                    label: 'Watchlist',
+                    selected: e.page == EditorPage.watchlist,
+                    onTap: () => e.showPage(EditorPage.watchlist),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.moods,
+                    label: 'Moods',
+                    selected: e.page == EditorPage.moods,
+                    onTap: () => e.showPage(EditorPage.moods),
+                  ),
                 ],
               ),
             ),
@@ -213,6 +236,10 @@ class _Sidebar extends StatelessWidget {
             label: c.demo ? 'Find a TV' : 'Set up another TV',
             onPressed: onSetUpAnother,
             expand: true,
+          ),
+          const SizedBox(height: Space.s),
+          Center(
+            child: TextLink(label: 'Credits', onPressed: () => showCredits(context)),
           ),
         ],
       ),
@@ -315,7 +342,7 @@ class SendStatus extends StatelessWidget {
     final c = e.setup;
     final status = switch (e.send) {
       SendState.sending => 'Putting it on the TV',
-      SendState.sent => 'On your TV now.',
+      SendState.sent => e.sendMessage ?? 'On your TV now.',
       SendState.failed => e.sendMessage ?? 'It didn\'t reach the TV.',
       SendState.idle when c.demo => 'Connect a TV to apply this',
       SendState.idle when c.keepingTheme => 'Your TV keeps its own theme until you replace it.',
@@ -399,24 +426,27 @@ class _Centre extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: Space.xl),
-                  MiniTv(
-                    config: e.config,
-                    wallpaper: wallpaperOf(c.selectedTheme),
-                    apps: e.apps,
-                    art: e.art.images,
-                    focus: e.tvFocus,
-                    now: c.env.fixedTime,
-                    photo: e.miniTvPhoto,
-                    idle: e.miniTvIdle,
-                    saverPhoto: e.miniTvSaverPhoto,
-                    wakeShown: e.wakeShown,
-                    use24h: e.use24h,
-                    clockLimit: e.miniTvClockLimit,
-                    // The other themes, so switching to one draws it at once.
-                    preload: [
-                      for (final t in c.env.themes)
-                        if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
-                    ],
+                  MiniTvWithShelf(
+                    e: e,
+                    tv: MiniTv(
+                      config: e.config,
+                      wallpaper: wallpaperOf(c.selectedTheme),
+                      apps: e.apps,
+                      art: e.art.images,
+                      focus: e.tvFocus,
+                      now: c.env.fixedTime,
+                      photo: e.miniTvPhoto,
+                      idle: e.miniTvIdle,
+                      saverPhoto: e.miniTvSaverPhoto,
+                      wakeShown: e.wakeShown,
+                      use24h: e.use24h,
+                      clockLimit: e.miniTvClockLimit,
+                      // The other themes, so switching to one draws it at once.
+                      preload: [
+                        for (final t in c.env.themes)
+                          if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: Space.xl),
                   Row(
@@ -524,10 +554,13 @@ typedef _Page = Widget Function({
 
 /// A page in the right-hand panel, under its [title] and the theme's name, with Reset to the theme at the bottom.
 class _PagePanel extends StatelessWidget {
-  const _PagePanel({required this.e, required this.title, required this.page});
+  const _PagePanel({required this.e, required this.title, required this.page, this.everyTheme = false});
   final EditorController e;
   final String title;
   final _Page page;
+
+  /// The page is the same on every theme (the watchlist and moods): no theme to reset to.
+  final bool everyTheme;
 
   @override
   Widget build(BuildContext context) {
@@ -539,7 +572,7 @@ class _PagePanel extends StatelessWidget {
         children: [
           Semantics(header: true, child: Text(title, style: Type.heading)),
           const SizedBox(height: Space.xs),
-          Text(e.theme.manifest.name, style: Type.bodySmall),
+          Text(everyTheme ? 'The same on every theme' : e.theme.manifest.name, style: Type.bodySmall),
           const SizedBox(height: Space.l),
           Expanded(
             child: ShaderMask(
@@ -553,8 +586,10 @@ class _PagePanel extends StatelessWidget {
               child: page(e: e, width: inner, bottom: Space.xl),
             ),
           ),
-          const SizedBox(height: Space.m),
-          AppButton.secondary(label: 'Reset to the theme', onPressed: e.hasOverrides ? e.reset : null, expand: true),
+          if (!everyTheme) ...[
+            const SizedBox(height: Space.m),
+            AppButton.secondary(label: 'Reset to the theme', onPressed: e.hasOverrides ? e.reset : null, expand: true),
+          ],
         ],
       ),
     );

@@ -15,6 +15,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 
 import 'device_profile.dart';
+import 'font_file.dart';
 import 'launcher_info.dart';
 import 'playback_guard.dart';
 import 'safe_write.dart';
@@ -22,6 +23,7 @@ import 'setup_log.dart';
 import 'theme_choice.dart';
 import 'theme_pack.dart';
 import 'tv_shell.dart';
+import 'watchlist.dart';
 
 /// A step that stopped. [message] is shown to the person: plain words, never file names, packages or commands.
 /// [detail] carries those, and goes only into the log they can export.
@@ -484,8 +486,12 @@ class Installer {
   /// Writes [names] from [fromDir] on the TV into the launcher's theme folder, so the launcher can open them. [sums]
   /// gives each file's MD5. Every file is checked before it takes the place of the old one (lib/core/safe_write.dart),
   /// so a write that's cut off never leaves an empty or half-written file, and everything is synced to storage.
-  Future<void> _writeThemeFiles(String fromDir, List<String> names, Map<String, String> sums, String why) async {
-    if (names.isEmpty) return;
+  ///
+  /// The files take their places in [writeOrder]: config.json always last, so the launcher never reads a config that
+  /// names a font, wallpaper or photo that isn't there yet.
+  Future<void> _writeThemeFiles(String fromDir, List<String> given, Map<String, String> sums, String why) async {
+    if (given.isEmpty) return;
+    final names = writeOrder(given);
     final dir = launcher.themeDir, uri = launcher.themeUri;
     SafeItem item(String n) => (src: '$fromDir/$n', name: n, sum: sums[n]!);
     final done = <String>{};
@@ -573,7 +579,8 @@ class Installer {
         if (managed(n) && !files.containsKey(n)) n,
     ];
     log.add('copy theme from $other: ${files.length} files, ${write.length} to write, ${extra.length} to remove');
-    await _writeThemeFiles(stage, write, files, 'copy theme');
+    final rev = await _stageRevision(stage);
+    await _writeThemeFiles(stage, [...write, 'theme_revision'], {...files, 'theme_revision': rev}, 'copy theme');
     if (extra.isNotEmpty) await _deleteAll(extra);
     final after = await remoteSums() ?? const {};
     final wrong = [
@@ -587,7 +594,6 @@ class Installer {
         detail: 'checksum differs: $wrong',
       );
     }
-    await _writeRevision();
     await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
     log.add('copy theme: ${files.length} files match, and the launcher was restarted');
     return files.length;
@@ -809,21 +815,26 @@ class Installer {
   /// Theme files are sent here first, then written into the launcher's folder from it.
   static const sendStage = '/data/local/tmp/tvsetup-theme-send';
 
-  /// A new revision tells the launcher to drop on-TV layout choices, even when config.json didn't change.
-  Future<void> _writeRevision() async {
+  /// A new revision tells the launcher to drop on-TV layout choices, even when config.json didn't change. It is put in
+  /// [stage] as `theme_revision` and written with the theme's other files, before config.json; returns its MD5.
+  Future<String> _stageRevision(String stage) async {
     final rev = Uint8List.fromList(
       utf8.encode(List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join()),
     );
-    await tv.run('mkdir -p $sendStage');
-    await tv.push(rev, '$sendStage/theme_revision');
-    await _writeThemeFiles(
-      sendStage,
-      const ['theme_revision'],
-      {'theme_revision': md5.convert(rev).toString()},
-      'theme',
-    );
-    await tv.run('rm -rf $sendStage');
+    await tv.push(rev, '$stage/theme_revision');
+    return md5.convert(rev).toString();
   }
+
+  /// The order theme files take their places on the TV: every other file first (fonts, wallpaper, screensaver photo,
+  /// anything else), then `theme_revision`, and `config.json` last. A write cut off part way then leaves the old
+  /// config.json, which names only files that are still there (deletions come after it), never a new config.json
+  /// that names a file not yet written.
+  static List<String> writeOrder(Iterable<String> names) => [
+    for (final n in names)
+      if (n != 'config.json' && n != 'theme_revision') n,
+    if (names.contains('theme_revision')) 'theme_revision',
+    if (names.contains('config.json')) 'config.json',
+  ];
 
   /// One rm for everything (fast), then the launcher's provider only for what the shell wasn't allowed to remove:
   /// each `content delete` starts a process, so hundreds of them take minutes.
@@ -890,7 +901,7 @@ class Installer {
     final delete = [
       if (remote != null)
         for (final name in remote.keys)
-          if (managed(name) && !local.containsKey(name)) name,
+          if (managed(name) && !local.containsKey(name) && !t.onTv.contains(name)) name,
     ];
     return (send: send, delete: delete, sendBytes: send.fold(0, (a, n) => a + t.files[n]!.length));
   }
@@ -904,10 +915,100 @@ class Installer {
       "secure enabled_accessibility_services ''; settings put secure accessibility_enabled 0; sleep 1; settings put "
       'secure enabled_accessibility_services "\$a"; settings put secure accessibility_enabled 1 ;; esac';
 
-  Future<void> applyTheme(ThemePack t) async {
+  /// Keeps the fonts of the person's own that the TV's theme already uses, in the places [places] (fonts' keys) where
+  /// [t] would put something else: after the app restarts its own fonts aren't in memory any more, and a Put on TV
+  /// that wasn't about fonts mustn't reset those places or delete the files. A font is kept only when [tvConfig] names
+  /// it for that place and [remote] shows the file whole (its MD5 starts with the 12 hex digits in its name). Returns
+  /// the theme with those places as the TV has them and the files in [ThemePack.onTv], and the places kept with what
+  /// each says.
+  static ({ThemePack theme, Map<String, Object?> kept}) keepOwnFonts(
+    ThemePack t,
+    Map<String, Object?>? tvConfig,
+    Map<String, String>? remote,
+    Set<String> places,
+  ) {
+    final tvFonts = tvConfig?['fonts'];
+    if (tvFonts is! Map || remote == null || places.isEmpty) return (theme: t, kept: const {});
+    final Map<String, Object?> config;
+    try {
+      config = t.config;
+    } catch (_) {
+      return (theme: t, kept: const {});
+    }
+    final ours = config['fonts'] is Map ? Map<String, Object?>.from(config['fonts'] as Map) : <String, Object?>{};
+    final kept = <String, Object?>{};
+    for (final place in places) {
+      final theirs = tvFonts[place];
+      if (theirs is! Map || theirs['file'] is! String) continue;
+      final file = (theirs['file'] as String).trim();
+      final m = RegExp(r'^fonts/own-([0-9a-f]{12})\.(ttf|otf)$').firstMatch(file);
+      if (m == null || !(remote[file]?.startsWith(m[1]!) ?? false)) continue;
+      if (jsonEncode(ours[place]) == jsonEncode(theirs)) continue;
+      ours[place] = theirs;
+      kept[place] = theirs;
+    }
+    if (kept.isEmpty) return (theme: t, kept: const {});
+    final next = {...config, 'fonts': ours};
+    final files = {
+      ...t.files,
+      'config.json': Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(next))),
+    };
+    final keptFiles = {for (final v in kept.values) ((v as Map)['file'] as String).trim()};
+    // A font the config no longer names isn't sent; the one on the TV is used.
+    final used = ThemePack(t.manifest, files).fontFiles.toSet();
+    files.removeWhere((k, _) => FontFile.ownPath.hasMatch(k) && !used.contains(k));
+    return (theme: ThemePack(t.manifest, files, onTv: {...t.onTv, ...keptFiles}), kept: kept);
+  }
+
+  /// The keys of the titles taken off the watchlist on the TV (watchlist_remove, mood_watched): what the launcher
+  /// lists in watchlist_removed.json in its theme folder. Empty when there is none or it can't be read.
+  Future<Set<String>> watchlistRemovals() async {
+    final f = "'${launcher.themeDir}/watchlist_removed.json'";
+    try {
+      final out = await tv.run('if [ -f $f ]; then cat $f; fi 2>/dev/null');
+      if (out.trim().isEmpty) return const {};
+      return WatchlistKeys.removedKeys(out);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Empties watchlist_removed.json once its titles are off the list here, so a title added again later isn't hidden
+  /// by an old removal. The shell first, the launcher's provider where the shell may not delete.
+  Future<void> clearWatchlistRemovals() async {
+    final name = 'watchlist_removed.json';
+    await tv.run(
+      "rm -f '${launcher.themeDir}/$name' 2>/dev/null; "
+      "[ -f '${launcher.themeDir}/$name' ] && content delete --uri ${launcher.themeUri}/$name 2>/dev/null; true",
+    );
+  }
+
+  /// The TV's config.json, or null when it can't be read or isn't a JSON object.
+  Future<Map<String, Object?>?> tvConfig() async {
+    try {
+      final out = await tv.run("cat '${launcher.themeDir}/config.json' 2>/dev/null");
+      final v = jsonDecode(out.trim());
+      return v is Map<String, Object?> ? v : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Puts [theme] on the TV. With [keepOwnFontsIn] (fonts' place keys the person didn't change), the fonts of their
+  /// own the TV's theme already uses there are kept (keepOwnFonts); returns those places with what each says.
+  Future<Map<String, Object?>> applyTheme(ThemePack theme, {Set<String> keepOwnFontsIn = const {}}) async {
+    var t = theme;
+    final remote = await remoteSums();
+    var kept = const <String, Object?>{};
+    if (keepOwnFontsIn.isNotEmpty && remote != null && remote.containsKey('config.json')) {
+      final r = keepOwnFonts(t, await tvConfig(), remote, keepOwnFontsIn);
+      t = r.theme;
+      kept = r.kept;
+      // Where, never which: an own font's name stays out of the log.
+      if (kept.isNotEmpty) log.add('theme: kept the own font already on the TV for ${kept.keys.join(', ')}');
+    }
     final problems = t.check();
     if (problems.isNotEmpty) throw StepFailed('This theme can\'t be used.', detail: problems.join(' '));
-    final remote = await remoteSums();
     final p = themePlan(t, remote);
     log.add(
       'theme ${t.manifest.id}: send ${p.send}, delete ${p.delete}${remote == null ? ' (folder not readable, sending all)' : ''}',
@@ -920,13 +1021,15 @@ class Installer {
     await tv.run(
       ['rm -rf $sendStage', 'mkdir -p $sendStage', for (final f in folders) 'mkdir -p $sendStage/$f'].join('; '),
     );
-    for (final name in p.send) {
+    // config.json goes up last as well, and takes its place last (writeOrder); files it no longer names are deleted
+    // only after it.
+    for (final name in writeOrder(p.send)) {
       await tv.push(t.files[name]!, '$sendStage/$name');
     }
-    await _writeThemeFiles(sendStage, p.send, t.sums, 'theme');
+    final rev = await _stageRevision(sendStage);
+    await _writeThemeFiles(sendStage, [...p.send, 'theme_revision'], {...t.sums, 'theme_revision': rev}, 'theme');
     await tv.run('rm -rf $sendStage');
     if (p.delete.isNotEmpty) await _deleteAll(p.delete);
-    await _writeRevision();
     final after = await remoteSums();
     if (after != null) {
       final wrong = [
@@ -938,6 +1041,7 @@ class Installer {
       }
     }
     await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
+    return kept;
   }
 
   // ---- Undo everything ----

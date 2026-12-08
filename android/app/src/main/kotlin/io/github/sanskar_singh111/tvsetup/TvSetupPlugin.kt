@@ -416,6 +416,6 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
         const val REQUEST_SAVE = 4703
         const val REQUEST_PICK = 4704
         const val MAX_PHOTO_BYTES = 80 * 1024 * 1024
-        const val MAX_FONT_BYTES = 5 * 1024 * 1024
+        const val MAX_FONT_BYTES = 32 * 1024 * 1024
     }
 }

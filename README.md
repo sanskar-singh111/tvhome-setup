@@ -22,6 +22,11 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
 - **Home is checked.** The launcher must start on its own before it becomes Home, Home must resolve to it before the
   stock Home is switched off (never removed), and at the end the app presses Home and looks at what opened.
 - **Themes are sent as a delta.** Only files whose checksum differs from the TV's copy are sent.
+- **config.json goes last.** Every theme write (Put on TV from any page, setup, copying a theme across, Undo) puts
+  each other file in place first (fonts, wallpaper, screensaver photo, pictures, `theme_revision`) and `config.json`
+  last, and deletes what the new config no longer names only after it (`Installer.writeOrder`). A write cut off part
+  way leaves the old config.json, which names only files still there; the launcher never reads a config that points
+  at a file not yet written. `test/core_test.dart` checks the order, in batches and through the provider too.
 - **Asks before replacing a theme of your own.** If the launcher already holds pictures that aren't ours, the first
   theme apply (in setup or the editor) asks once per TV: keep the current theme (the default) or replace it. The
   answer is remembered, and the editor can open the backup folder.
@@ -214,7 +219,8 @@ the font is the place's default. A theme with a font of its own keeps it until a
 every place in its font at the launcher's exact sizes, and a sample on the page shows each one.
 
 **Use my own font** picks a .ttf or .otf file (Android's document picker, or a file dialog on a computer), checked
-before anything else happens (`lib/core/font_file.dart`, plain Dart): at most 5 MB, and parsed, not judged by its
+before anything else happens (`lib/core/font_file.dart`, plain Dart): at most 32 MB (the launcher's own limit,
+`ThemeFonts.MAX_BYTES`), and parsed, not judged by its
 name: a real OpenType header and table directory with every table inside the file (the launcher's own check), then
 `head`, `maxp` and the character map (formats 4 and 12), which must have A to Z, a to z, 0 to 9 and the colon, as
 the launcher draws them. Web fonts (WOFF), collections (.ttc), anything else and damaged files are refused with a
@@ -222,13 +228,19 @@ line that says why. The page says "Only use fonts you're allowed to use." An acc
 `fonts/own-<12 hex>.ttf` or `.otf`, and kept in memory only: it goes into the theme's `fonts/` folder on the TV and
 never into the app's files or this repository, and the log gives its size, never its name. A variable font gets a
 Weight slider (400 to start), always written as its `wght` axis so the TV and the mini TV draw the same weight. Your
-fonts lists each with its size and where it is used; one used nowhere isn't sent, and Remove or Reset drops it. After
-the app restarts, a font chosen before has to be chosen again (Put on TV says so).
+fonts lists each with its size and where it is used; one used nowhere isn't sent, and Remove or Reset drops it.
+
+**After the app restarts** the font isn't in memory any more, but the TV still has it. Put on TV reads the TV's
+`config.json` first, and wherever it names a font of the person's own that the TV holds whole (its MD5 starts with
+the 12 hex digits in its name) and the person hasn't chosen a font for that place since the restart, it keeps that
+place as the TV has it, file and weight: the font is neither sent nor deleted, and the status line says so in one
+line ("Your own font already on the TV stays for the clock."). Choosing any font for that place, its weight or
+Remove sends that choice instead (`Installer.keepOwnFonts`).
 
 Put on TV, the playback check, the backup and Undo everything are as on the other pages: fonts are theme files, so
 they are sent as a delta, checked (the theme check parses own fonts again and refuses one whose content doesn't
 match its name), renamed, and put back or removed by Undo file by file. `test/fonts_test.dart` covers the parser
-(fake text, HTML, a JPEG, empty, cut short, tables past the end, WOFF, .ttc, over 5 MB, the clock digits, missing
+(fake text, HTML, a JPEG, empty, cut short, tables past the end, WOFF, .ttc, over 32 MB, the clock digits, missing
 letters or digits all refused), the keys for each place, the own font from picking to what is sent, and the theme
 check. The screenshots are `19-editor-fonts`, `19b-editor-fonts-own`, `19c-editor-fonts-refused` and
 `p20-editor-fonts`.
@@ -310,6 +322,64 @@ its screensaver switch) with the line "Your Home clock is already big; it stays 
 Where both are set already (a theme with both, or Big chosen after the screensaver's clock), the Screensaver, Clock
 and Weather pages show that line with Use the wallpaper instead (screenshots `17d-editor-screensaver-two-clocks`
 and `17e-editor-screensaver-big-home-clock`).
+
+## The Watchlist and Moods pages
+
+The eighth and ninth pages, ported from TV Studio's Watchlist and Moods, less what needs a Mac (the cut-out characters
+from Apple's Vision): here each title stands in the lineup as its poster. They are the same on every theme: the list
+and its settings are kept in this app's support folder (`watchlist.json`, `watchlist-pictures/`) and laid over the
+theme being edited, so the mini TV shows them and Put on TV sends them with the theme.
+
+What launcher 2.9 reads (`Config.java`, `config.xml`; `lib/core/watchlist.dart`), all from the theme's config.json:
+
+- `watchlist` (false), `watchlist_heading`, `watchlist_items` (at most 140, up to 7 a page; this app puts 6): each
+  title's `key`, `title`, `image` (its poster), `scene` (the darkened black-and-white backdrop behind), `page`, `row`
+  (0 back, 1 front), `x`, `bottom`, `height`, and how OK opens it: `package`, `uri`, `component`, `flags`, `extras`,
+  `app`. Down from the bottom row of apps goes to it.
+- `watchlist_remove` (false), `watchlist_remove_hold` (1 to 30 s, 5): holding OK takes a title off on the TV, which
+  lists it in `watchlist_removed.json`; the next Put on TV takes those off the list here, says so in one line and
+  clears the file.
+- `mood_deck` (false, needs the watchlist), `mood_deck_heading`, `mood_deck_titles` (at most 200), `mood_deck_moods`
+  (at most 12, each a name, a colour and its titles' keys): a card per mood under the watchlist; OK spins a reel of the
+  card's posters and opens one at random.
+- `mood_posters` (false) and `mood_posters_heading`: OK on a card opens a row of its posters instead;
+  `mood_surprise_reel` (true): what "Surprise me" on that row does; `mood_watched` (false): "I've watched it" by
+  holding OK, recorded in `watchlist_removed.json` like a removal.
+- `keep_watching` (false), `keep_watching_heading`: Android TV's Watch Next row above the dock. It needs no TMDB and
+  no key, so it's on the Watchlist page even without one.
+
+**TMDB and the key.** Only this app talks to TMDB; the launcher never does (it has no key setting and makes no network
+call for any of this, so a network that blocks TMDB changes nothing on the TV). Each person brings their own key, a
+v3 API key or a Read Access Token from a free TMDB account (`lib/core/tmdb.dart`). It's kept in the OS's secret store
+(Keychain, Credential Manager, Android Keystore) under `tmdb-key`, shown only masked (its last four characters), sent
+only to TMDB from this device, and never written to the TV, a file, the log or a screenshot. Without a key the
+watchlist and the cards are off and the page says what a key is and where to get one. **Check key** makes one call
+and tells a wrong key (TMDB answers 401) from TMDB being out of reach: no answer, or an ISP's block page instead of
+TMDB's JSON, on both `api.themoviedb.org` and `api.tmdb.org`. Some Indian ISPs block TMDB; the message suggests
+another network or Private DNS on this device.
+
+**The page.** Search sends only the words typed; each result can be added. A title's app is where TMDB's watch
+providers (JustWatch's data, for this device's country) say it streams, if the TV has that app, else YouTube's search;
+OK on the TV opens the app at a search for the title (TV Studio's links, Netflix with its fresh-task flags). Titles
+are reordered by dragging (touch and hold on a phone) or with the arrows on the open title, which also offers its app
+and its moods (from its TMDB genres until changed by hand). TMDB's poster (w342) and backdrop (w1280) are made into
+the TV's pictures once, off the UI thread: a 300 x 450 poster and a 1280 x 720 scene. A title whose pictures couldn't
+be fetched isn't sent until they are (Try again). The Moods page turns on the cards and their options, and each mood's
+card on or off with how many titles it has.
+
+**The mini TV** shows the launcher's own watchlist and mood deck on these pages (`lib/editor/mini_tv_shelf.dart`,
+from `WatchlistView` and `MoodDeckView`): the selected title's scene, the posters grey and dimmed unless selected,
+the shade, the heading, the title and its app; the deck's glow, the cards peeking behind, the fanned posters, the name
+and count, and the keys.
+
+Put on TV, the playback check, the backup and Undo everything are the same as on the other pages; the posters and
+scenes go first and config.json last. `test/watchlist_test.dart` covers the key, Check key's answers, the keys and the
+lineup, the cards, the pictures, the page's state, the draft and the removals, with a fake TMDB and placeholder
+pictures drawn in code (`test/support/posters.dart`): no real TMDB image is in the repository. The screenshots are
+`20-editor-watchlist-no-key`, `20b-editor-watchlist`, `21-editor-moods`, `22-credits`, `p21-editor-watchlist` and
+`p22-editor-moods`. `tool/emulator_watchlist_test.dart` (tv-preview only, the same fake TMDB and placeholders) puts
+the watchlist and the cards on the TV, checks the key isn't there, opens both with the remote, takes a title off "on
+the TV", and checks Undo everything.
 
 ## The Android app
 
@@ -403,15 +473,16 @@ Wi-Fi locks it lost packets until a cold boot.
 ```
 lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
-             the font file check, the place search for the weather, the unfinished-setup note, and the interfaces the
-             Android app fills in: host_services.dart)
+             the font file check, the place search for the weather, the TMDB client and the watchlist's keys, the
+             unfinished-setup note, and the interfaces the Android app fills in: host_services.dart)
   setup/     the six setup steps and their controller
-  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Fonts, Screensaver and Weather pages, the
-             photo preparation, the room the big clock has under the top bar, and the mini TV
+  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather, Watchlist and Moods pages,
+             the credits, the photo preparation, the room the big clock has under the top bar, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
   platform/  the OS around the app: power, frame times, Save dialog, photo and font pickers, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox
 assets/
+  credits/   TMDB's logo, as TMDB serves it
   themes/    the two shipped themes (manifest.json, config.json, wallpaper.jpg)
   launcher/  launcher.json; the APK itself comes from tool/fetch_launcher.sh and isn't committed
 tool/        fetch_launcher.sh, emulator_run.dart (the whole setup and Undo against an emulator)
@@ -458,5 +529,10 @@ new launcher becomes Home in its place, setup can copy its theme across, and Und
 - ADB client: flutter_adb by Pepe Tiebosch, BSD-3-Clause, modified.
 - Fonts: Inter, Outfit, Roboto Flex and its clock digits (the launcher's, for the mini TV and a theme's `fonts/`
   folder), all SIL Open Font License 1.1.
+- Titles and pictures: [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or
+  certified by TMDB. TMDB's logo (`assets/credits/tmdb-blue-short.svg`, their Primary short blue logo, unchanged) is in
+  the app's Credits and at the foot of the Watchlist and Moods pages, smaller than the app's name. Where a title
+  streams comes from JustWatch, through TMDB.
+- The watchlist and moods: ported from TV Studio.
 
 The licence texts are in `licences/`.

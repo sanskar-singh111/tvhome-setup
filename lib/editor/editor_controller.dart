@@ -43,6 +43,7 @@ import 'package:flutter/services.dart' show AssetBundle, FontLoader, rootBundle;
 
 import '../core/font_file.dart';
 import '../core/theme_pack.dart';
+import '../core/watchlist.dart';
 import '../core/weather_places.dart';
 import '../setup/setup_controller.dart';
 import 'app_art_images.dart';
@@ -53,6 +54,7 @@ import 'font_look.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
 import 'wallpaper_photo.dart';
+import 'watchlist_state.dart';
 import 'weather_look.dart';
 
 enum AdjustKind { toggle, slider, stepper }
@@ -126,7 +128,7 @@ const adjustments = [
 enum SendState { idle, sending, sent, failed }
 
 /// The editor's pages: the theme and its Adjust controls, the dock's apps, the wallpaper, the clock and the screensaver.
-enum EditorPage { theme, dock, wallpaper, clock, fonts, screensaver, weather }
+enum EditorPage { theme, dock, wallpaper, clock, fonts, screensaver, weather, watchlist, moods }
 
 /// Where a photo of the person's own goes: in place of the wallpaper, or on the screensaver.
 enum PhotoSlot { wallpaper, screensaver }
@@ -194,7 +196,10 @@ class ThemePhoto {
 }
 
 class EditorController extends ChangeNotifier {
-  EditorController(this.setup) {
+  EditorController(this.setup)
+    : watch = WatchlistState(secrets: setup.env.secrets, folder: setup.env.supportFolder, log: setup.log) {
+    watch.appsOnTv = () => setup.demo ? null : {for (final a in apps) a.package};
+    watch.addListener(_watchChanged);
     // What setup just put on the TV counts as already there; a TV that kept its own theme has none of ours.
     _onTv = setup.keepingTheme ? null : _key();
     _onTvConfig = setup.keepingTheme ? null : _sentConfig();
@@ -228,10 +233,28 @@ class EditorController extends ChangeNotifier {
     }
     _photos.clear();
     photoShown.dispose();
+    watch.removeListener(_watchChanged);
+    watch.dispose();
     super.dispose();
   }
 
   final SetupController setup;
+
+  /// The watchlist, the mood cards and Keep watching: the person's own, the same on every theme.
+  final WatchlistState watch;
+
+  int _watchRev = -1;
+
+  void _watchChanged() {
+    // Only a change to what goes to the TV counts as a change of the theme; the page's own state just repaints.
+    if (watch.rev != _watchRev) {
+      _watchRev = watch.rev;
+      _changedLocally();
+    } else {
+      notifyListeners();
+    }
+  }
+
   final Map<String, Map<String, Object>> _overrides = {};
   String? _onTv;
 
@@ -291,6 +314,7 @@ class EditorController extends ChangeNotifier {
     }
     _mine.clear();
     _own.remove(theme.manifest.id);
+    _fontsChosen.remove(theme.manifest.id);
     _typing.removeWhere((k, _) => k.startsWith('${theme.manifest.id}/'));
     _changedLocally();
   }
@@ -349,7 +373,7 @@ class EditorController extends ChangeNotifier {
   }
 
   /// Any theme's config.json with the changes made to it here.
-  Map<String, Object?> configOf(ThemePack t) => {...t.config, ...?_overrides[t.manifest.id]};
+  Map<String, Object?> configOf(ThemePack t) => {...t.config, ...?_overrides[t.manifest.id], ...watch.config};
 
   /// The TV's apps as the launcher would order them, by the TV's own labels (and, from launcher 2.9, exactly the apps
   /// its Home shows), the edited dock first, each with its glow colour: worked out again only when one of those
@@ -750,6 +774,7 @@ class EditorController extends ChangeNotifier {
   Map<String, Object?> _sentConfig() => {
     ...theme.config,
     ..._mine,
+    ...watch.config,
     if (_photos.containsKey(theme.manifest.id)) 'wallpaper': true,
   };
 
@@ -795,12 +820,14 @@ class EditorController extends ChangeNotifier {
       for (final f in FontKeys.appFilesFor(config)) f: ?_fontBytes[f],
       for (final f in FontKeys.ownFilesFor(config))
         if (OwnFonts.bytesOf(f) case final b?) f: Uint8List.fromList(b),
+      ...watch.files,
     });
   }
 
   String _key() {
     final p = photo, sp = _sentSaverPhoto;
     return '${theme.manifest.id}:${jsonEncode(Map.fromEntries([..._mine.entries]..sort((a, b) => a.key.compareTo(b.key))))}'
+        ':${jsonEncode(watch.config)}'
         '${p == null ? '' : ':photo ${p.id} ${p.crop}'}${sp == null ? '' : ':saver ${sp.id} ${sp.crop}'}';
   }
 
@@ -834,6 +861,14 @@ class EditorController extends ChangeNotifier {
         return;
       }
     }
+    // Titles taken off on the TV (held OK there) come off the list here first, so this Put on TV doesn't bring them
+    // back; the TV's list of them is emptied once this one has arrived.
+    await watch.settled();
+    final tvRemovals = watch.on && watch.setting<bool>(WatchlistKeys.watchlist, false)
+        ? await setup.tvWatchlistRemovals()
+        : const <String>{};
+    final dropped = watch.dropRemoved(tvRemovals);
+    if (dropped > 0) setup.log.add('editor: $dropped watchlist titles were taken off on the TV');
     try {
       await loadFonts();
     } catch (e) {
@@ -868,14 +903,58 @@ class EditorController extends ChangeNotifier {
     }
     final use24h = timeUnsent ? _use24h : null;
     if (use24h != null) setup.log.add('editor: the TV\'s clock to ${use24h ? 24 : 12}-hour time');
-    final error = await setup.putThemeOnTv(draft(), use24h: use24h);
+    final r = await setup.putThemeOnTv(draft(), use24h: use24h, keepOwnFontsIn: fontPlacesToKeep);
+    final error = r.error;
     send = error == null ? SendState.sent : SendState.failed;
-    sendMessage = error;
+    sendMessage = error ?? keptFontsLine(r.keptFonts.keys) ?? removedLine(dropped);
+    if (error == null && tvRemovals.isNotEmpty) await setup.clearTvWatchlistRemovals();
     if (error == null) {
       _onTv = key;
-      _onTvConfig = sent;
+      _onTvConfig = r.keptFonts.isEmpty
+          ? sent
+          : {
+              ...sent,
+              FontKeys.fonts: {if (sent[FontKeys.fonts] case final Map f) ...f, ...r.keptFonts},
+            };
     }
     notifyListeners();
+  }
+
+  /// The font places the person hasn't chosen a font for in this theme since the app started: where a font of their
+  /// own already on the TV is kept by Put on TV.
+  Set<String> get fontPlacesToKeep => {
+    for (final p in FontPlace.values)
+      if (!(_fontsChosen[theme.manifest.id]?.contains(p) ?? false)) p.key,
+  };
+
+  /// The font places chosen here (a font, an own font's weight, or Remove), per theme.
+  final Map<String, Set<FontPlace>> _fontsChosen = {};
+
+  void _choseFont(FontPlace p) => _fontsChosen.putIfAbsent(theme.manifest.id, () => {}).add(p);
+
+  /// The line Put on TV says when titles taken off the watchlist on the TV came off the list here too.
+  static String? removedLine(int n) => n == 0
+      ? null
+      : 'On your TV now. ${n == 1 ? 'The title' : 'The $n titles'} you took off the watchlist on the TV '
+            '${n == 1 ? 'is' : 'are'} off the list here too.';
+
+  /// The one line Put on TV says when it kept an own font already on the TV, or null when it kept none.
+  static String? keptFontsLine(Iterable<String> placeKeys) {
+    final names = [
+      for (final p in FontPlace.values)
+        if (placeKeys.contains(p.key))
+          switch (p) {
+            FontPlace.clock => 'the clock',
+            FontPlace.line => 'the date and weather',
+            FontPlace.labels => 'app names',
+            FontPlace.taglines => 'the line above the dock',
+          },
+    ];
+    if (names.isEmpty) return null;
+    final where = names.length == 1
+        ? names.single
+        : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
+    return 'On your TV now. Your own font already on the TV stays for $where.';
   }
 
   // ---- Clock ----
@@ -1011,6 +1090,7 @@ class EditorController extends ChangeNotifier {
     if (font.font == TvFont.own && !ownFonts.contains(font.file)) return;
     // Only the kind goes to the log: never an own font's name.
     setup.log.mark('fonts: ${place.key} ${font.font.name}');
+    _choseFont(place);
     fontProblem = null;
     _putFont(place, font, big: clockLook.big);
     _changedLocally();
@@ -1090,6 +1170,7 @@ class EditorController extends ChangeNotifier {
     if (w == null) return;
     final v = weight.clamp(w.min, w.max).roundToDouble();
     setup.log.mark('fonts: ${place.key} weight ${v.round()}');
+    _choseFont(place);
     _putFont(
       place,
       PlaceFont(TvFont.own, file: f.file, axes: {...f.axes, 'wght': v}),
@@ -1102,7 +1183,10 @@ class EditorController extends ChangeNotifier {
   void removeOwnFont(String path) {
     setup.log.mark('fonts: own font removed');
     for (final p in FontPlace.values) {
-      if (fontLook[p]?.file == path) _putFont(p, FontKeys.fallback(p, big: clockLook.big), big: clockLook.big);
+      if (fontLook[p]?.file == path) {
+        _putFont(p, FontKeys.fallback(p, big: clockLook.big), big: clockLook.big);
+        _choseFont(p);
+      }
     }
     _own[theme.manifest.id]?.remove(path);
     _changedLocally();

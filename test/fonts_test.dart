@@ -143,9 +143,16 @@ void main() {
       refused(Uint8List.fromList([...ascii.encode('ttcf'), ...inter.skip(4)]), 'collection');
     });
 
-    test('over 5 MB is refused, whatever is in it', () {
+    test('up to the launcher\'s own 32 MB is taken; over it is refused, whatever is in it', () {
+      expect(FontFile.maxBytes, 32 * 1024 * 1024, reason: 'ThemeFonts.MAX_BYTES in launcher 2.9');
+      // A real font padded to 6 MB and to exactly 32 MB: over the old 5 MB limit, within the launcher's.
+      for (final size in [6 * 1024 * 1024, FontFile.maxBytes]) {
+        final large = Uint8List(size)..setAll(0, inter);
+        expect(FontFile.inspect(large).bytes, size);
+        expect(FontFile.wellFormed(large), isTrue, reason: 'the launcher takes it too');
+      }
       final big = Uint8List(FontFile.maxBytes + 1)..setAll(0, inter);
-      refused(big, '5 MB');
+      refused(big, 'This font is 32.0 MB. The TV takes fonts up to 32 MB.');
     });
 
     test('a font without every letter and digit the launcher draws is refused, naming what it lacks', () {
@@ -359,6 +366,105 @@ void main() {
         },
       }).lineWidth;
       expect(flex, isNot(plain));
+    });
+  });
+
+  group('an own font already on the TV, after the app restarts', () {
+    late SetupEnvironment env;
+    setUpAll(() async {
+      env = SetupEnvironment(
+        supportFolder: Directory.systemTemp.createTempSync('tvsetup-fonts-kept'),
+        secrets: MemorySecretStore(),
+        launcher: const LauncherInfo(package: 'com.gathin.tvhome', versionName: '2.9', minSdk: 26),
+        launcherApk: Uint8List(1),
+        themes: [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)],
+      );
+    });
+    // A new editor is the app after a restart: the font chosen before isn't in memory, and the draft doesn't name it.
+    EditorController editor() => EditorController(SetupController(env)..openDemo());
+    final path = FontFile.inspect(outfit).path;
+    final clockOnTv = {
+      'file': path,
+      'axes': {'wght': 600},
+    };
+    Map<String, Object?> tvConfig(ThemePack d) => {
+      ...d.config,
+      'fonts': {'clock': clockOnTv},
+    };
+    Map<String, String> remote(ThemePack d, {String? fontSum}) => {
+      ...d.sums,
+      'config.json': '0' * 32,
+      path: fontSum ?? md5.convert(outfit).toString(),
+    };
+    Map<String, dynamic> configOf(ThemePack t) =>
+        jsonDecode(utf8.decode(t.files['config.json']!)) as Map<String, dynamic>;
+
+    test('Put on TV keeps it: the place as the TV has it, the file neither sent nor deleted', () {
+      final e = editor();
+      final d = e.draft();
+      expect(configOf(d)['fonts'], isNull, reason: 'the draft after a restart has no own font');
+      expect(e.fontPlacesToKeep, {'clock', 'line', 'labels', 'taglines'});
+      final r = Installer.keepOwnFonts(d, tvConfig(d), remote(d), e.fontPlacesToKeep);
+      expect(r.kept, {'clock': clockOnTv});
+      expect(configOf(r.theme)['fonts'], {'clock': clockOnTv});
+      expect(r.theme.onTv, {path});
+      expect(r.theme.files.containsKey(path), isFalse, reason: 'never sent: the TV has it');
+      expect(r.theme.check(), isEmpty);
+      final plan = Installer.themePlan(r.theme, remote(d));
+      expect(plan.delete, isNot(contains(path)));
+      expect(plan.send, isNot(contains(path)));
+      // Everything else in the config is the draft's.
+      expect({...configOf(r.theme)}..remove('fonts'), {...configOf(d)}..remove('fonts'));
+    });
+
+    test('it says so in one line', () {
+      expect(
+        EditorController.keptFontsLine(['clock']),
+        'On your TV now. Your own font already on the TV stays for the clock.',
+      );
+      expect(
+        EditorController.keptFontsLine(['taglines', 'clock', 'labels']),
+        'On your TV now. Your own font already on the TV stays for the clock, app names and the line above the dock.',
+      );
+      expect(EditorController.keptFontsLine(const []), isNull);
+      expect(EditorController.keptFontsLine(['clock']), isNot(contains('\n')));
+    });
+
+    test('a place chosen again here is not kept: the person\'s new choice goes', () {
+      final e = editor()..setPlaceFont(FontPlace.clock, const PlaceFont(TvFont.inter));
+      expect(e.fontPlacesToKeep, {'line', 'labels', 'taglines'});
+      final d = e.draft();
+      final r = Installer.keepOwnFonts(d, tvConfig(d), remote(d), e.fontPlacesToKeep);
+      expect(r.kept, isEmpty);
+      expect(configOf(r.theme)['fonts'], {
+        'clock': {'bundled': 'inter'},
+      });
+      expect(Installer.themePlan(r.theme, remote(d)).delete, contains(path), reason: 'no longer used, so removed');
+      // Reset forgets the choice: the font on the TV is kept again.
+      e.reset();
+      expect(e.fontPlacesToKeep, hasLength(4));
+    });
+
+    test('kept only when the TV really has that file, whole, for that place', () {
+      final d = editor().draft();
+      final all = {'clock', 'line', 'labels', 'taglines'};
+      // Damaged on the TV: its MD5 isn't the one its name carries.
+      expect(Installer.keepOwnFonts(d, tvConfig(d), remote(d, fontSum: 'f' * 32), all).kept, isEmpty);
+      // Not on the TV at all.
+      expect(Installer.keepOwnFonts(d, tvConfig(d), {...remote(d)}..remove(path), all).kept, isEmpty);
+      // The folder can't be read, or the TV's config can't.
+      expect(Installer.keepOwnFonts(d, tvConfig(d), null, all).kept, isEmpty);
+      expect(Installer.keepOwnFonts(d, null, remote(d), all).kept, isEmpty);
+      // A free font on the TV isn't an own font: the draft's goes.
+      final free = {
+        ...d.config,
+        'fonts': {
+          'clock': {'bundled': 'inter'},
+        },
+      };
+      expect(Installer.keepOwnFonts(d, free, remote(d), all).kept, isEmpty);
+      // Only the places asked for.
+      expect(Installer.keepOwnFonts(d, tvConfig(d), remote(d), {'labels'}).kept, isEmpty);
     });
   });
 

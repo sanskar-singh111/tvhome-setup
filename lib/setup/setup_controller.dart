@@ -966,10 +966,51 @@ class SetupController extends ChangeNotifier {
   /// Sends [t] to the TV as a delta, after the playback guard. Null when it's on the TV, or what went wrong in plain
   /// words (the detail goes to the log).
   /// Puts [t] on the TV, and with [use24h] the TV's own 12 or 24-hour setting, which the launcher's clocks follow.
-  Future<String?> putThemeOnTv(ThemePack t, {bool? use24h}) async {
+  /// An installer on the open link for the editor's own reads, or null without a TV.
+  Installer? _editorInstaller(ThemePack t) {
+    final link = _link, p = profile;
+    if (link == null || !link.isOpen || p == null) return null;
+    return Installer(
+      tv: link,
+      profile: p,
+      launcher: env.launcher,
+      apk: env.launcherApk ?? Uint8List(0),
+      theme: t,
+      backupFolder: backupFolder,
+      log: log,
+    );
+  }
+
+  /// The titles taken off the watchlist on the TV since the last Put on TV (watchlist_removed.json).
+  Future<Set<String>> tvWatchlistRemovals() async {
+    if (demo) return const {};
+    await reconnectIfLost();
+    return await _editorInstaller(selectedTheme)?.watchlistRemovals() ?? const {};
+  }
+
+  /// Empties the TV's watchlist_removed.json once its titles are off the list.
+  Future<void> clearTvWatchlistRemovals() async {
+    try {
+      await _editorInstaller(selectedTheme)?.clearWatchlistRemovals();
+    } catch (e) {
+      log.add('watchlist: the TV\'s list of removed titles couldn\'t be emptied: ${e.runtimeType}');
+    }
+  }
+
+  /// Puts [t] on the TV from the editor. [keepOwnFontsIn]: the font places the person didn't change, where a font of
+  /// their own the TV already uses is kept (Installer.keepOwnFonts). Returns what went wrong, in words, or null, and
+  /// the places whose own font was kept with what each says.
+  Future<({String? error, Map<String, Object?> keptFonts})> putThemeOnTv(
+    ThemePack t, {
+    bool? use24h,
+    Set<String> keepOwnFontsIn = const {},
+  }) async {
     await reconnectIfLost();
     final link = _link, p = profile;
-    if (link == null || !link.isOpen || p == null) return 'The TV isn\'t connected. Set it up again to reconnect.';
+    if (link == null || !link.isOpen || p == null) {
+      return (error: 'The TV isn\'t connected. Set it up again to reconnect.', keptFonts: const <String, Object?>{});
+    }
+    var kept = const <String, Object?>{};
     final i = Installer(
       tv: link,
       profile: p,
@@ -985,7 +1026,7 @@ class SetupController extends ChangeNotifier {
         // A copy of what's there before the first change from the editor too. The first record wins, so this is
         // instant once setup has saved one.
         final b = await i.backup();
-        await i.applyTheme(t);
+        kept = await i.applyTheme(t, keepOwnFontsIn: keepOwnFontsIn);
         if (use24h != null && use24h != tvUses24h) {
           // How the TV had it goes into the backup first, so Undo everything puts it back.
           await i.rememberTimeFormat(b);
@@ -994,10 +1035,13 @@ class SetupController extends ChangeNotifier {
         }
       });
       log.add('editor: put ${t.manifest.id} on the TV');
-      return null;
+      return (error: null, keptFonts: kept);
     } catch (e) {
       log.add('editor: put on TV failed: $e');
-      return e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+      return (
+        error: e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.',
+        keptFonts: const <String, Object?>{},
+      );
     }
   }
 

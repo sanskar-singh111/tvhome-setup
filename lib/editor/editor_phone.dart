@@ -22,14 +22,18 @@ import '../ui/icons.dart';
 import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import 'clock_page.dart';
+import 'credits.dart';
 import 'dock_page.dart';
 import 'fonts_page.dart';
 import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_screen.dart';
 import 'mini_tv.dart';
+import 'mini_tv_shelf.dart';
+import 'moods_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
+import 'watchlist_page.dart';
 import 'weather_page.dart';
 import '../platform/android.dart';
 import '../ui/profile_knobs.dart';
@@ -198,6 +202,16 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                   widget.onSetUpAnother();
                 },
               ),
+              const SizedBox(height: Space.s),
+              AppButton.secondary(
+                label: 'Credits',
+                icon: AppIcons.info,
+                expand: true,
+                onPressed: () {
+                  close();
+                  showCredits(this.context);
+                },
+              ),
             ],
           ),
           actions: [AppButton(label: 'Close', onPressed: close)],
@@ -330,23 +344,26 @@ class _Content extends StatelessWidget {
         if (profiling && Knobs.noMiniTv)
           const AspectRatio(aspectRatio: 16 / 9)
         else
-          MiniTv(
-            config: e.config,
-            wallpaper: wallpaperOf(c.selectedTheme),
-            apps: e.apps,
-            art: e.art.images,
-            focus: e.tvFocus,
-            now: c.env.fixedTime,
-            photo: e.miniTvPhoto,
-            idle: e.miniTvIdle,
-            saverPhoto: e.miniTvSaverPhoto,
-            wakeShown: e.wakeShown,
-            use24h: e.use24h,
-            clockLimit: e.miniTvClockLimit,
-            preload: [
-              for (final t in c.env.themes)
-                if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
-            ],
+          MiniTvWithShelf(
+            e: e,
+            tv: MiniTv(
+              config: e.config,
+              wallpaper: wallpaperOf(c.selectedTheme),
+              apps: e.apps,
+              art: e.art.images,
+              focus: e.tvFocus,
+              now: c.env.fixedTime,
+              photo: e.miniTvPhoto,
+              idle: e.miniTvIdle,
+              saverPhoto: e.miniTvSaverPhoto,
+              wakeShown: e.wakeShown,
+              use24h: e.use24h,
+              clockLimit: e.miniTvClockLimit,
+              preload: [
+                for (final t in c.env.themes)
+                  if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
+              ],
+            ),
           ),
         const SizedBox(height: Space.xl),
         if (profiling && Knobs.noPicks)
@@ -416,7 +433,11 @@ class _Sheet extends StatelessWidget {
                     SizedBox(
                       height: 21,
                       child: Text(
-                        e.hasOverrides ? '${e.theme.manifest.name}, changed' : e.theme.manifest.name,
+                        e.page == EditorPage.watchlist || e.page == EditorPage.moods
+                            ? 'The same on every theme'
+                            : e.hasOverrides
+                            ? '${e.theme.manifest.name}, changed'
+                            : e.theme.manifest.name,
                         style: Type.bodySmall,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -444,6 +465,8 @@ class _Sheet extends StatelessWidget {
                               ('Fonts', EditorPage.fonts),
                               ('Screensaver', EditorPage.screensaver),
                               ('Weather', EditorPage.weather),
+                              ('Watchlist', EditorPage.watchlist),
+                              ('Moods', EditorPage.moods),
                             ]) ...[
                               _Tab(label: label, selected: e.page == page, onTap: () => onTab(page)),
                               const SizedBox(width: Space.l),
@@ -528,6 +551,18 @@ class _Sheet extends StatelessWidget {
                       const SizedBox(height: Space.xl),
                       reset,
                     ],
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.watchlist => WatchlistPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.moods => MoodsPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
                     bottom: tail + MediaQuery.paddingOf(context).bottom,
                   ),
                   EditorPage.theme => SingleChildScrollView(
