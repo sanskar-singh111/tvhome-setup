@@ -3,13 +3,16 @@
 //
 // Every theme is checked before it's shown or sent: known file names only, config.json no bigger than 256 KB with only
 // known keys, wallpapers under 10 MB and no bigger than the launcher decodes (8.4 megapixels, a little over 4K). The
-// only fonts a theme may carry are the two free ones this app has (Outfit, and Roboto Flex's clock digits), and a font
-// the config names must be in the theme.
+// only fonts a theme may carry are the two free ones this app has (Outfit, and Roboto Flex's clock digits) and fonts of
+// the person's own, named by their content (fonts/own-<md5>.ttf or .otf), each checked again here as a font
+// (font_file.dart) and against its name, and a font the config names must be in the theme.
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
+
+import 'font_file.dart';
 
 class ThemeManifest {
   const ThemeManifest({
@@ -77,6 +80,14 @@ class ThemePack {
     }
     for (final e in files.entries) {
       if (!allowedPath.hasMatch(e.key)) problems.add('${e.key} is not a file a theme may carry.');
+      if (FontFile.ownPath.hasMatch(e.key)) {
+        try {
+          final info = FontFile.inspect(e.value);
+          if (info.path != e.key) problems.add('${e.key} isn\'t the font its name says.');
+        } on FontProblem catch (p) {
+          problems.add('${e.key}: ${p.message}');
+        }
+      }
       if (e.key.endsWith('.jpg') || e.key.endsWith('.png') || e.key.endsWith('.webp')) {
         if (e.value.length > 10 * 1024 * 1024) problems.add('${e.key} is bigger than 10 MB.');
         final size = pictureSize(e.value);
@@ -119,11 +130,11 @@ class ThemePack {
     }
   }
 
-  /// config.json, wallpaper.jpg/.png, pictures in lower-case folders, as the launcher's theme tools allow, and the two
-  /// free clock fonts this app carries.
+  /// config.json, wallpaper.jpg/.png, pictures in lower-case folders, as the launcher's theme tools allow, the two
+  /// free fonts this app carries, and fonts of the person's own (FontFile.ownPath).
   static final allowedPath = RegExp(
     r'^(config\.json|wallpaper\.(jpg|png)|[a-z0-9_-]+/[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)|wallpapers/captions\.txt|'
-    r'fonts/(outfit|clock_digits)\.ttf)$',
+    r'fonts/(outfit|clock_digits)\.ttf|fonts/own-[0-9a-f]{12}\.(ttf|otf))$',
   );
 
   /// The config keys a shared theme may set: the look and the dock, not the TV's own wiring (inputs, Live TV, vendor

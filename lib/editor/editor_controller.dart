@@ -11,10 +11,13 @@
 // theme like every other change, and sets wallpaper_dim. The photo is prepared for the TV when its crop settles, and
 // Put on TV waits for that.
 //
-// The Clock page edits the launcher's clock keys (clock_look.dart): big_clock with its size, place and opacity,
-// clock_only, and fonts.clock, which names a font the launcher bundles or one this app adds to the theme's fonts/ folder
-// (Outfit for the big clock, the clock digits for the small one). 12 or 24-hour time is the TV's own setting, not the
-// theme's: it's kept apart and set with Put on TV.
+// The Clock page edits the launcher's clock keys (clock_look.dart): big_clock with its size, place and opacity, and
+// clock_only. 12 or 24-hour time is the TV's own setting, not the theme's: it's kept apart and set with Put on TV.
+//
+// The Fonts page owns fonts, every place of it (font_look.dart): clock, line, labels and taglines, each a font the
+// launcher bundles, one this app adds to the theme's fonts/ folder from its own assets (Outfit, the clock digits), or a
+// font of the person's own, checked by its content (core/font_file.dart) and kept in memory until Put on TV sends it
+// into the theme's fonts/ folder on the TV. The Clock page shows the clock's font and links to the Fonts page.
 //
 // The Screensaver page edits the idle fade's keys (idle_fade_minutes, screensaver, screensaver_dim, wake_animation,
 // idle_key). Its photo goes through the Wallpaper page's pipeline (1920 x 1080, no EXIF) into screensaver/photo.jpg,
@@ -36,8 +39,9 @@ import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart' show ImageProvider, MemoryImage;
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show AssetBundle, rootBundle;
+import 'package:flutter/services.dart' show AssetBundle, FontLoader, rootBundle;
 
+import '../core/font_file.dart';
 import '../core/theme_pack.dart';
 import '../core/weather_places.dart';
 import '../setup/setup_controller.dart';
@@ -45,6 +49,7 @@ import 'app_art_images.dart';
 import 'app_colour.dart';
 import 'clock_look.dart';
 import 'clock_room.dart';
+import 'font_look.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
 import 'wallpaper_photo.dart';
@@ -121,7 +126,7 @@ const adjustments = [
 enum SendState { idle, sending, sent, failed }
 
 /// The editor's pages: the theme and its Adjust controls, the dock's apps, the wallpaper, the clock and the screensaver.
-enum EditorPage { theme, dock, wallpaper, clock, screensaver, weather }
+enum EditorPage { theme, dock, wallpaper, clock, fonts, screensaver, weather }
 
 /// Where a photo of the person's own goes: in place of the wallpaper, or on the screensaver.
 enum PhotoSlot { wallpaper, screensaver }
@@ -285,6 +290,7 @@ class EditorController extends ChangeNotifier {
       _dropPhoto(_slotKey(theme.manifest.id, slot));
     }
     _mine.clear();
+    _own.remove(theme.manifest.id);
     _typing.removeWhere((k, _) => k.startsWith('${theme.manifest.id}/'));
     _changedLocally();
   }
@@ -308,6 +314,7 @@ class EditorController extends ChangeNotifier {
     Map<String, List<String>> lines,
     ClockLook clock,
     SaverLook saver,
+    FontLook fonts,
   })?
   _d;
 
@@ -321,6 +328,7 @@ class EditorController extends ChangeNotifier {
     Map<String, List<String>> lines,
     ClockLook clock,
     SaverLook saver,
+    FontLook fonts,
   })
   get _derived {
     final d = _d;
@@ -336,6 +344,7 @@ class EditorController extends ChangeNotifier {
       lines: DockKeys.linesOf(config[DockKeys.lines]),
       clock: ClockLook.fromConfig(config),
       saver: SaverLook.fromConfig(config),
+      fonts: FontLook.fromConfig(config),
     );
   }
 
@@ -756,18 +765,22 @@ class EditorController extends ChangeNotifier {
   /// Reads the font files the edited theme needs, so [draft] has them; Put on TV waits for this.
   Future<void> loadFonts() => _loadFonts(_sentConfig());
 
-  /// Reads the font files [config] needs into [_fontBytes].
+  /// Reads the font files [config] needs into [_fontBytes]. A font of the person's own is already in memory; one that
+  /// isn't (never the case from this app) stops Put on TV here rather than send a theme that names a missing file.
   static Future<void> _loadFonts(Map<String, Object?> config) async {
-    for (final f in ClockKeys.filesFor(config)) {
+    for (final f in FontKeys.appFilesFor(config)) {
       if (_fontBytes.containsKey(f)) continue;
-      final data = await fontAssets.load(ClockFont.files[f]!);
+      final data = await fontAssets.load(TvFont.files[f]!);
       _fontBytes[f] = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    }
+    for (final f in FontKeys.ownFilesFor(config)) {
+      if (OwnFonts.bytesOf(f) == null) throw StateError('$f isn\'t in memory');
     }
   }
 
   /// The theme as edited: its files, with config.json carrying the changes, wallpaper.jpg the photo when there is
-  /// one (prepared for its crop; Put on TV waits for that), screensaver/photo.jpg the screensaver's, and the clock's
-  /// font from this app when the config names one.
+  /// one (prepared for its crop; Put on TV waits for that), screensaver/photo.jpg the screensaver's, the fonts from
+  /// this app the config names, and the person's own fonts it names (only those: one added but not used stays here).
   ThemePack draft() {
     final config = _sentConfig();
     final jpeg = photo?.prepared?.jpeg;
@@ -779,7 +792,9 @@ class EditorController extends ChangeNotifier {
       'config.json': Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(config))),
       'wallpaper.jpg': ?jpeg,
       SaverKeys.photoFile: ?saver,
-      for (final f in ClockKeys.filesFor(config)) f: ?_fontBytes[f],
+      for (final f in FontKeys.appFilesFor(config)) f: ?_fontBytes[f],
+      for (final f in FontKeys.ownFilesFor(config))
+        if (OwnFonts.bytesOf(f) case final b?) f: Uint8List.fromList(b),
     });
   }
 
@@ -822,9 +837,9 @@ class EditorController extends ChangeNotifier {
     try {
       await loadFonts();
     } catch (e) {
-      setup.log.add('editor: the clock\'s font couldn\'t be read: $e');
+      setup.log.add('editor: a font couldn\'t be read: $e');
       send = SendState.failed;
-      sendMessage = 'The clock\'s font couldn\'t be read. Choose another font.';
+      sendMessage = 'A font couldn\'t be read. Choose it again on the Fonts page.';
       notifyListeners();
       return;
     }
@@ -841,6 +856,10 @@ class EditorController extends ChangeNotifier {
       setup.log.add(
         'editor: wallpaper.jpg is a photo, 1920 x 1080, ${pp.jpeg.length ~/ 1024} KB at quality ${pp.quality}',
       );
+    }
+    for (final f in FontKeys.ownFilesFor(sent)) {
+      // Its size only: the file's name and the font's never go to the log.
+      setup.log.add('editor: $f is a font of the person\'s own, ${(OwnFonts.bytesOf(f)?.length ?? 0) ~/ 1024} KB');
     }
     if (_sentSaverPhoto?.prepared case final sp?) {
       setup.log.add(
@@ -910,13 +929,16 @@ class EditorController extends ChangeNotifier {
 
   void setClockOpacity(int v) => _setInt(ClockKeys.opacity, v, _baseClock.opacity, 'opacity');
 
-  /// The big clock in the middle, or the small one at the top left. The font stays the one shown: where the two
-  /// clocks' defaults differ, fonts.clock says it.
+  /// The big clock in the middle, or the small one at the top left. The clock's font stays the one shown, and a date
+  /// line font chosen stays too: where the two clocks' defaults differ, fonts says it.
   void setBigClock(bool big) {
-    final font = clockLook.font;
+    // The clock keeps the font it shows; the date line keeps one only when it was chosen, else each clock's own
+    // line (Outfit beside the small clock, Inter over the big one) shows.
+    final clockFont = fontLook.shown(FontPlace.clock), lineFont = fontLook[FontPlace.line];
     setup.log.mark('clock: ${big ? 'big, in the middle' : 'small, top left'}');
     _put(ClockKeys.big, big, _baseClock.big);
-    _putFont(font, big: big);
+    _putFont(FontPlace.clock, clockFont, big: big);
+    if (lineFont != null) _putFont(FontPlace.line, lineFont, big: big);
     _changedLocally();
     // The launcher's own place (16 %) puts the date line level with the top bar: start where it's clear.
     if (big && clockReachesTopBar) moveClockClear();
@@ -928,12 +950,8 @@ class EditorController extends ChangeNotifier {
     _setValue<bool>(ClockKeys.clockOnly, !shown, _baseClock.clockOnly, same: (a, b) => a == b);
   }
 
-  void setClockFont(ClockFont font) {
-    if (font == ClockFont.theme) return;
-    setup.log.mark('clock: font ${font.name}');
-    _putFont(font, big: clockLook.big);
-    _changedLocally();
-  }
+  /// The clock's font, as the Fonts page sets it.
+  void setClockFont(TvFont font) => setPlaceFont(FontPlace.clock, PlaceFont(font));
 
   /// Sets [key] to [value] in the overrides, or drops it when that's what the theme has; no notification.
   void _put(String key, Object value, Object base) {
@@ -944,23 +962,24 @@ class EditorController extends ChangeNotifier {
     }
   }
 
-  /// fonts with its clock place for [font] on the [big] or small clock, its other places as they are.
-  void _putFont(ClockFont font, {required bool big}) {
-    final current = config[ClockKeys.fonts];
-    final enc = font == ClockFont.theme
-        ? (current is Map ? current[ClockKeys.clockPlace] : null)
-        : ClockKeys.encode(font, big: big);
+  /// fonts with its [place] for [font] on the [big] or small clock, its other places as they are. The theme's own
+  /// font keeps the theme's entry.
+  void _putFont(FontPlace place, PlaceFont font, {required bool big}) {
+    final current = config[FontKeys.fonts];
+    final enc = font.font == TvFont.theme
+        ? (current is Map ? current[place.key] : null)
+        : FontKeys.encode(font, place, big: big);
     final next = <String, Object?>{
       if (current is Map)
         for (final e in current.entries)
-          if (e.key is String && e.key != ClockKeys.clockPlace) e.key as String: e.value,
-      ClockKeys.clockPlace: ?enc,
+          if (e.key is String && e.key != place.key) e.key as String: e.value,
+      place.key: ?enc,
     };
-    final base = theme.config[ClockKeys.fonts];
+    final base = theme.config[FontKeys.fonts];
     if (next.isEmpty && base == null) {
-      _mine.remove(ClockKeys.fonts);
+      _mine.remove(FontKeys.fonts);
     } else {
-      _put(ClockKeys.fonts, next, base ?? const <String, Object?>{});
+      _put(FontKeys.fonts, next, base ?? const <String, Object?>{});
     }
   }
 
@@ -979,6 +998,115 @@ class EditorController extends ChangeNotifier {
 
   /// Whether the 12 or 24-hour choice differs from what the TV has.
   bool get timeUnsent => !setup.demo && _use24h != null && _use24h != setup.tvUses24h;
+
+  // ---- Fonts ----
+
+  /// Every place's font as edited.
+  FontLook get fontLook => _derived.fonts;
+
+  /// Sets [place] to [font]. A free font or an own one the theme already has; the theme's own font is only ever kept.
+  void setPlaceFont(FontPlace place, PlaceFont font) {
+    if (font.font == TvFont.theme) return;
+    if (font.font == TvFont.clockDigits && place != FontPlace.clock) return;
+    if (font.font == TvFont.own && !ownFonts.contains(font.file)) return;
+    // Only the kind goes to the log: never an own font's name.
+    setup.log.mark('fonts: ${place.key} ${font.font.name}');
+    fontProblem = null;
+    _putFont(place, font, big: clockLook.big);
+    _changedLocally();
+  }
+
+  /// The person's own fonts read for each theme, by their path in it, in the order they were added.
+  final Map<String, List<String>> _own = {};
+
+  /// The edited theme's own fonts.
+  List<String> get ownFonts => [
+    ..._own[theme.manifest.id] ?? const <String>[],
+    // A font this app sent earlier that the theme's config still names (only ever from this session).
+    for (final f in FontKeys.ownFilesFor(config))
+      if (!(_own[theme.manifest.id]?.contains(f) ?? false) && OwnFonts.bytesOf(f) != null) f,
+  ];
+
+  /// Reading a font of the person's own: true while it's checked and loaded, for which place, and what was wrong with
+  /// the last one, said under that place.
+  bool openingFont = false;
+  FontPlace? fontPlace;
+  String? fontProblem;
+
+  /// Shows [message] under [place], as when the picker itself failed.
+  void showFontProblem(String? message, FontPlace place) {
+    fontProblem = message;
+    fontPlace = place;
+    notifyListeners();
+  }
+
+  /// Checks [bytes] as a font (core/font_file.dart: what's in the file, never its name), loads it for the mini TV and
+  /// uses it for [place]. Refused, the page says why and nothing changes.
+  Future<void> addOwnFont(Uint8List bytes, FontPlace place) async {
+    if (openingFont) return;
+    openingFont = true;
+    fontPlace = place;
+    fontProblem = null;
+    notifyListeners();
+    final FontFileInfo info;
+    try {
+      info = FontFile.inspect(bytes);
+    } on FontProblem catch (e) {
+      setup.log.add('fonts: own font refused (${bytes.length ~/ 1024} KB): ${e.message}');
+      openingFont = false;
+      fontProblem = e.message;
+      if (!_disposed) notifyListeners();
+      return;
+    }
+    try {
+      if (OwnFonts.bytesOf(info.path) == null) {
+        await (FontLoader(OwnFonts.familyOf(info.path))..addFont(Future.value(ByteData.sublistView(bytes)))).load();
+        OwnFonts.remember(info, Uint8List.fromList(bytes));
+      }
+    } catch (e) {
+      setup.log.add('fonts: own font not loaded: $e');
+      openingFont = false;
+      fontProblem = 'This font couldn\'t be opened. Choose another .ttf or .otf file.';
+      if (!_disposed) notifyListeners();
+      return;
+    }
+    openingFont = false;
+    if (_disposed) return;
+    // Sizes and kinds only: the file's name and the font's family never go to the log.
+    setup.log.add(
+      'fonts: own font added, ${info.bytes ~/ 1024} KB, ${info.openType ? 'OpenType' : 'TrueType'}, '
+      '${info.glyphs} glyphs${info.weight == null ? '' : ', variable weight'}',
+    );
+    final list = _own.putIfAbsent(theme.manifest.id, () => []);
+    if (!list.contains(info.path)) list.add(info.path);
+    setPlaceFont(place, OwnFonts.pick(info.path));
+  }
+
+  /// The weight [place]'s own variable font is drawn at, always written (OwnFonts.pick).
+  void setOwnWeight(FontPlace place, double weight) {
+    final f = fontLook[place];
+    if (f == null || f.font != TvFont.own) return;
+    final w = OwnFonts.infoOf(f.file!)?.weight;
+    if (w == null) return;
+    final v = weight.clamp(w.min, w.max).roundToDouble();
+    setup.log.mark('fonts: ${place.key} weight ${v.round()}');
+    _putFont(
+      place,
+      PlaceFont(TvFont.own, file: f.file, axes: {...f.axes, 'wght': v}),
+      big: clockLook.big,
+    );
+    _changedLocally();
+  }
+
+  /// Takes [path] out of the theme: every place that used it goes back to the launcher's own font.
+  void removeOwnFont(String path) {
+    setup.log.mark('fonts: own font removed');
+    for (final p in FontPlace.values) {
+      if (fontLook[p]?.file == path) _putFont(p, FontKeys.fallback(p, big: clockLook.big), big: clockLook.big);
+    }
+    _own[theme.manifest.id]?.remove(path);
+    _changedLocally();
+  }
 
   // ---- Screensaver ----
 

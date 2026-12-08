@@ -32,6 +32,7 @@ import 'package:tvsetup/core/setup_log.dart';
 import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/editor/clock_look.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
+import 'package:tvsetup/editor/font_look.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 
 import '../test/support/photos.dart';
@@ -134,7 +135,7 @@ void main() {
     e.showPage(EditorPage.clock);
     final want24 = !(e.use24h ?? false);
     e
-      ..setClockFont(ClockFont.clockDigits)
+      ..setClockFont(TvFont.clockDigits)
       ..setGreetingAndDate(false)
       ..setUse24h(want24);
     e.showPage(EditorPage.screensaver);

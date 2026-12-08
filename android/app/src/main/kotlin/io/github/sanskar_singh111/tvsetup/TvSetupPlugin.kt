@@ -29,8 +29,8 @@ import java.util.concurrent.Executors
 /**
  * The app's own platform code, on two channels:
  *  - tvsetup/android: the Keystore secrets, the multicast lock, the local network permission, the work guard (the
- *    foreground service and keeping the screen on), whether this is a low-end phone, the Save dialog and the photo
- *    picker.
+ *    foreground service and keeping the screen on), whether this is a low-end phone, the Save dialog, the photo
+ *    picker and the font picker.
  *  - tvsetup/power: battery saver and the battery level, as the macOS runner reports them, read once and then each
  *    time they change.
  *
@@ -56,6 +56,8 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
     private var saveResult: MethodChannel.Result? = null
     private var saveBytes: ByteArray? = null
     private var pickResult: MethodChannel.Result? = null
+    /** The most the file being picked may have: a photo's limit, or a font's. */
+    private var pickMax: Int = MAX_PHOTO_BYTES
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -160,6 +162,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             "deviceClass" -> result.success(deviceClass())
             "saveDocument" -> saveDocument(call, result)
             "pickPhoto" -> pickPhoto(result)
+            "pickFont" -> pickFont(result, call.argument<Int>("maxBytes") ?: MAX_FONT_BYTES)
             else -> result.notImplemented()
         }
     }
@@ -310,10 +313,35 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             return
         }
         pickResult = result
+        pickMax = MAX_PHOTO_BYTES
         val picker = Build.VERSION.SDK_INT >= 33 ||
             (Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2)
         val i = if (picker) Intent("android.provider.action.PICK_IMAGES").setType("image/*")
         else Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+        try {
+            a.startActivityForResult(i, REQUEST_PICK)
+        } catch (e: Exception) {
+            pickResult = null
+            result.error("no-picker", "${e.javaClass.simpleName}: ${e.message}", null)
+        }
+    }
+
+    // ---- Font picker ----
+
+    /**
+     * The system's Open screen for one file of any type: font files rarely carry a font type (most come as
+     * application/octet-stream), and the app checks what is in the file, never its name or type. Readable once, so the
+     * app asks for no permission to the phone's files.
+     */
+    private fun pickFont(result: MethodChannel.Result, maxBytes: Int) {
+        val a = activity?.activity
+        if (a == null || pickResult != null) {
+            result.error("no-screen", "The font picker needs the app on screen.", null)
+            return
+        }
+        pickResult = result
+        pickMax = maxBytes
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
         try {
             a.startActivityForResult(i, REQUEST_PICK)
         } catch (e: Exception) {
@@ -330,6 +358,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             r.success(null)
             return
         }
+        val max = pickMax
         io.execute {
             try {
                 val out = ByteArrayOutputStream()
@@ -338,14 +367,14 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
                     while (true) {
                         val n = input.read(buf)
                         if (n < 0) break
-                        if (out.size() + n > MAX_PHOTO_BYTES) throw PhotoTooBig()
+                        if (out.size() + n > max) throw PhotoTooBig()
                         out.write(buf, 0, n)
                     }
                 }
                 val bytes = out.toByteArray()
                 main.post { r.success(bytes) }
             } catch (e: PhotoTooBig) {
-                main.post { r.error("too-big", "over ${MAX_PHOTO_BYTES / 1024 / 1024} MB", null) }
+                main.post { r.error("too-big", "over ${max / 1024 / 1024} MB", null) }
             } catch (e: Exception) {
                 main.post { r.error("read", "${e.javaClass.simpleName}: ${e.message}", null) }
             }
@@ -387,5 +416,6 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
         const val REQUEST_SAVE = 4703
         const val REQUEST_PICK = 4704
         const val MAX_PHOTO_BYTES = 80 * 1024 * 1024
+        const val MAX_FONT_BYTES = 5 * 1024 * 1024
     }
 }

@@ -23,6 +23,7 @@ import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import 'clock_page.dart';
 import 'dock_page.dart';
+import 'fonts_page.dart';
 import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_screen.dart';
@@ -440,6 +441,7 @@ class _Sheet extends StatelessWidget {
                               ('Dock', EditorPage.dock),
                               ('Wallpaper', EditorPage.wallpaper),
                               ('Clock', EditorPage.clock),
+                              ('Fonts', EditorPage.fonts),
                               ('Screensaver', EditorPage.screensaver),
                               ('Weather', EditorPage.weather),
                             ]) ...[
@@ -489,6 +491,16 @@ class _Sheet extends StatelessWidget {
                     bottom: tail + MediaQuery.paddingOf(context).bottom,
                   ),
                   EditorPage.clock => ClockPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    trailing: [
+                      const SizedBox(height: Space.xl),
+                      reset,
+                    ],
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  EditorPage.fonts => FontsPage(
                     e: e,
                     width: width - 2 * Space.xl,
                     padding: pad,

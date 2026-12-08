@@ -14,6 +14,7 @@ import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/editor/clock_look.dart';
 import 'package:tvsetup/editor/clock_room.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
+import 'package:tvsetup/editor/font_look.dart';
 import 'package:tvsetup/editor/home_layout.dart';
 import 'package:tvsetup/editor/mini_tv.dart' show clockStyle, clockText;
 import 'package:tvsetup/editor/weather_look.dart';
@@ -105,10 +106,10 @@ void main() {
   });
 
   test('the digits are never wider than the room keeps for them, at any time, in every font', () {
-    for (final font in ClockFont.values) {
+    for (final font in [...TvFont.freeFor(FontPlace.clock).map(PlaceFont.new), const PlaceFont(TvFont.theme)]) {
       final room = ClockRoom.of({
         'big_clock': true,
-        if (font != ClockFont.clockDigits)
+        if (font.font != TvFont.clockDigits)
           'fonts': {
             'clock': ClockKeys.encode(font, big: true) ?? {'file': 'fonts/own.ttf'},
           },

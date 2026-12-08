@@ -7,8 +7,8 @@
 //   text + 20 dp; an icon-only one 42. The Wi-Fi pill shows the network's name, up to its maxWidth (180 dp, or
 //   wifi_label_width with icon-only buttons), so it's taken at that width: a long name must not change the answer.
 //   A focused pill grows a little (advanced effects), so the bar keeps [gap] dp around it.
-// - The date line (BigClock): its top 6.3 % of the screen's height above big_clock_top, Inter 17 sp without font
-//   padding, in the middle; the date as "EEEE d MMMM", and with weather_city the icon (12 + 19 + 6 dp) and
+// - The date line (BigClock): its top 6.3 % of the screen's height above big_clock_top, Inter 17 sp (or fonts.line)
+//   without font padding, in the middle; the date as "EEEE d MMMM", and with weather_city the icon (12 + 19 + 6 dp) and
 //   "24° Thunderstorm with hail". Taken at its widest: the longest weekday, day and month, the longest condition, a
 //   three-character temperature.
 // - The digits (BigClock): their top at big_clock_top, their height big_clock_size % of the screen's (the text size
@@ -21,6 +21,7 @@ import 'dart:math' as math;
 import 'package:flutter/painting.dart';
 
 import 'clock_look.dart';
+import 'font_look.dart';
 import 'home_layout.dart';
 import 'home_look.dart';
 import 'weather_look.dart';
@@ -51,9 +52,10 @@ class ClockRoom {
     final clock = ClockLook.fromConfig(config);
     final weather = WeatherLook.fromConfig(config).on;
     final bar = topBar(look, config);
+    final line = FontKeys.pickOf(config[FontKeys.fonts], FontPlace.line);
     return ClockRoom._(
       Rect.fromLTRB(bar.left - gap, 0, _screen.width, bar.bottom + gap),
-      _lineWidth(weather),
+      _lineWidth(weather, line),
       _digitsUnit(clock.font) * _screen.height / 100 / clock.font.digitShare,
     );
   }
@@ -159,41 +161,46 @@ class ClockRoom {
     'December',
   ];
 
-  static double _lineWidth(bool weather) {
-    final space = _width(' ', _lineStyle);
+  /// The line at its widest, in Inter or in fonts.line (a theme's own font, which can't be measured here, as the
+  /// widest of the free ones).
+  static double _lineWidth(bool weather, PlaceFont? line) {
+    if (line != null && line.font == TvFont.theme) {
+      return [for (final f in TvFont.freeFor(FontPlace.line)) _lineWidth(weather, PlaceFont(f))].reduce(math.max);
+    }
+    final style = line == null
+        ? ClockRoom._lineStyle
+        : TextStyle(
+            fontFamily: line.family,
+            fontFamilyFallback: const ['RobotoFlex'],
+            fontSize: 17,
+            fontVariations: line.variationsIn(FontPlace.line),
+          );
+    final space = _width(' ', style);
     var w =
-        _widest(_weekdays, _lineStyle) +
+        _widest(_weekdays, style) +
         space +
-        _widest([for (var d = 1; d <= 31; d++) '$d'], _lineStyle) +
+        _widest([for (var d = 1; d <= 31; d++) '$d'], style) +
         space +
-        _widest(_months, _lineStyle);
+        _widest(_months, style);
     if (weather) {
-      w +=
-          12 +
-          19 +
-          6 +
-          _widest([for (var c = -60; c <= 60; c++) '$c°'], _lineStyle) +
-          space +
-          _widest(weatherWords, _lineStyle);
+      w += 12 + 19 + 6 + _widest([for (var c = -60; c <= 60; c++) '$c°'], style) + space + _widest(weatherWords, style);
     }
     return w;
   }
 
   /// The widest "h:mm" of [font] at a text size of 1: four widest digits and the colon.
-  static double _digitsUnit(ClockFont font) {
-    if (font == ClockFont.theme) {
+  static double _digitsUnit(PlaceFont font) {
+    if (font.font == TvFont.theme) {
       // A font of the theme's own can't be measured here: the widest of the ones that can.
-      return [
-            for (final f in ClockFont.values)
-              if (f != ClockFont.theme) _digitsUnit(f) / f.digitShare,
-          ].reduce(math.max) *
+      return [for (final f in TvFont.freeFor(FontPlace.clock)) _digitsUnit(PlaceFont(f)) / f.digitShare]
+              .reduce(math.max) *
           font.digitShare;
     }
     final style = TextStyle(
       fontFamily: font.family,
       fontFamilyFallback: const ['RobotoFlex'],
       fontSize: 100,
-      fontVariations: font.variations,
+      fontVariations: font.variationsIn(FontPlace.clock),
     );
     return (4 * _widest([for (var d = 0; d <= 9; d++) '$d'], style) + _width(':', style)) / 100;
   }

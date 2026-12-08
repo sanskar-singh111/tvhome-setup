@@ -188,15 +188,58 @@ TV at once. The keys are launcher 2.9's own, with its defaults and ranges (`lib/
   setting (`time_12_24`). So the page changes that setting with Put on TV, reads it back, and records how the TV had it
   in the backup (a backup from before this page gets it added once, before the first change). Undo everything puts
   it back, or deletes it when it was never set. Without a TV it only changes the mini TV.
-- **Font:** only the free fonts the launcher bundles: Outfit (the small clock's own), Inter, Roboto Flex, and Roboto
-  Flex's clock digits (the big clock's own). Written as the launcher reads `fonts.clock`: Inter and Roboto Flex as
-  `{"bundled": ...}`; Outfit on the big clock and the clock digits on the small one as a file in the theme's `fonts/`
-  folder, sent from this app's own copy (`assets/fonts/`); nothing at all where the font is that clock's default.
-  Changing Small or Big keeps the font that shows. A theme with a font of its own keeps it until another is chosen.
+- **Font:** the Fonts page owns every font, the clock's included. The Clock page shows the clock's font in its own
+  letters with "Change it on the Fonts page", which opens it. Changing Small or Big keeps the font that shows.
+
+## The Fonts page
+
+The fifth page (Fonts in the side bar, the Fonts tab on a phone). Launcher 2.9 reads four places under `fonts`
+(`ThemeFonts.java`), and nothing else: there are no size keys, so the sizes stay the launcher's own, and the greeting
+and the pills are never themed. `lib/editor/font_look.dart` has the places, what each draws and in what size:
+
+- **Clock** (`fonts.clock`): the small clock (52 sp, its am/pm 15 sp), the big clock's digits (`big_clock_size`) and
+  the screensaver's clock (150 sp).
+- **Date and weather** (`fonts.line`): the date beside the small clock (14 sp), the big clock's date line (17 sp)
+  and the weather's reading (24 sp).
+- **App names** (`fonts.labels`): names on the dock's tiles (14 sp) and under them (13 sp), and the Keep watching,
+  watchlist and mood cards.
+- **Line above the dock** (`fonts.taglines`): the app's name or its tagline above the dock (48 sp, 30 sp for a
+  tagline).
+
+Each place offers the free fonts this app bundles, never another: Outfit (the launcher's own), Inter, Roboto Flex,
+and for the clock only, Roboto Flex's clock digits (they have no letters). They are written as the launcher reads
+them: Inter and Roboto Flex as `{"bundled": ...}`; Outfit (at the weight the launcher draws that place) and the clock
+digits as a file in the theme's `fonts/` folder, sent from this app's own copy (`assets/fonts/`); nothing at all where
+the font is the place's default. A theme with a font of its own keeps it until another is chosen. The mini TV draws
+every place in its font at the launcher's exact sizes, and a sample on the page shows each one.
+
+**Use my own font** picks a .ttf or .otf file (Android's document picker, or a file dialog on a computer), checked
+before anything else happens (`lib/core/font_file.dart`, plain Dart): at most 5 MB, and parsed, not judged by its
+name: a real OpenType header and table directory with every table inside the file (the launcher's own check), then
+`head`, `maxp` and the character map (formats 4 and 12), which must have A to Z, a to z, 0 to 9 and the colon, as
+the launcher draws them. Web fonts (WOFF), collections (.ttc), anything else and damaged files are refused with a
+line that says why. The page says "Only use fonts you're allowed to use." An accepted font is named by its content,
+`fonts/own-<12 hex>.ttf` or `.otf`, and kept in memory only: it goes into the theme's `fonts/` folder on the TV and
+never into the app's files or this repository, and the log gives its size, never its name. A variable font gets a
+Weight slider (400 to start), always written as its `wght` axis so the TV and the mini TV draw the same weight. Your
+fonts lists each with its size and where it is used; one used nowhere isn't sent, and Remove or Reset drops it. After
+the app restarts, a font chosen before has to be chosen again (Put on TV says so).
+
+Put on TV, the playback check, the backup and Undo everything are as on the other pages: fonts are theme files, so
+they are sent as a delta, checked (the theme check parses own fonts again and refuses one whose content doesn't
+match its name), renamed, and put back or removed by Undo file by file. `test/fonts_test.dart` covers the parser
+(fake text, HTML, a JPEG, empty, cut short, tables past the end, WOFF, .ttc, over 5 MB, the clock digits, missing
+letters or digits all refused), the keys for each place, the own font from picking to what is sent, and the theme
+check. The screenshots are `19-editor-fonts`, `19b-editor-fonts-own`, `19c-editor-fonts-refused` and
+`p20-editor-fonts`.
+`tool/emulator_fonts_test.dart` (tv-preview only) refuses a file that isn't a font, puts Roboto Flex, Inter and a
+font of my own at weight 600 on through the editor, checks the config and that the font arrived byte for byte with
+no other font file, that the restarted launcher logged no font it couldn't use, takes a screenshot, then checks Undo
+everything brings every theme file back.
 
 ## The Screensaver page
 
-The fifth page. The screensaver is the launcher's idle fade (`MainActivity`, `Screensaver.java`): after a while
+The sixth page. The screensaver is the launcher's idle fade (`MainActivity`, `Screensaver.java`): after a while
 untouched on Home, everything but the background fades and the screensaver shows; any button brings Home back. Unlike
 Android's own screensaver it never starts over live TV or an app. On the page:
 
@@ -231,7 +274,7 @@ theme file and the time setting back.
 
 ## The Weather page
 
-The sixth page. Launcher 2.9's weather (`Weather.java`) asks Open-Meteo, which is free and needs no key: its
+The seventh page. Launcher 2.9's weather (`Weather.java`) asks Open-Meteo, which is free and needs no key: its
 geocoding API turns the place's name into a latitude and longitude, then its forecast API gives the temperature and
 the weather code, every 30 minutes. So this app has no key to ask for, keep or send. The launcher has one key for it,
 `weather_city` (empty means off); it always shows degrees Celsius and has no setting for Fahrenheit or for where the
@@ -360,13 +403,13 @@ Wi-Fi locks it lost packets until a cold boot.
 ```
 lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
-             the place search for the weather, the unfinished-setup note, and the interfaces the Android app fills
-             in: host_services.dart)
+             the font file check, the place search for the weather, the unfinished-setup note, and the interfaces the
+             Android app fills in: host_services.dart)
   setup/     the six setup steps and their controller
-  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Screensaver and Weather pages, the photo
-             preparation, the room the big clock has under the top bar, and the mini TV
+  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Fonts, Screensaver and Weather pages, the
+             photo preparation, the room the big clock has under the top bar, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
-  platform/  the OS around the app: power, frame times, Save dialog, photo picker, and Android (android.dart)
+  platform/  the OS around the app: power, frame times, Save dialog, photo and font pickers, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox
 assets/
   themes/    the two shipped themes (manifest.json, config.json, wallpaper.jpg)

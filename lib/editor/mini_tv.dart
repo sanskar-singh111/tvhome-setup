@@ -16,6 +16,11 @@
 // when Home fades. [MiniTv.idle] shows the screensaver: everything but the wallpaper and the big clock fades as the
 // launcher's idle fade does, and the screensaver's layer (its photo, dim and clock) comes up over it. With
 // wake_animation, waking brings the dock up from below on the launcher's spring (WakeMotion.java).
+//
+// The theme's fonts (font_look.dart) take the launcher's places: the clock and AM/PM, the date and the weather's
+// reading, the big clock's line, the app names, and the line above the dock, each at the launcher's own size and
+// letter spacing in the font chosen (a font of the person's own too, loaded by the editor). The greeting and the top
+// bar are never a theme's: they stay Outfit, as on the TV.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -28,6 +33,7 @@ import '../ui/tokens.dart';
 import '../core/app_art.dart';
 import 'clock_look.dart';
 import 'clock_room.dart';
+import 'font_look.dart';
 import 'home_layout.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
@@ -107,6 +113,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   late HomeLayout _layout;
   late ClockLook _clock;
   late SaverLook _saver;
+  late FontLook _fonts;
 
   /// weather_city is set: the mini TV shows [sampleWeather] where the launcher shows the weather.
   bool _weather = false;
@@ -204,6 +211,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _layout = HomeLayout.of(_look, appCount: widget.apps.length);
     _clock = ClockLook.fromConfig(widget.config);
     _saver = SaverLook.fromConfig(widget.config);
+    _fonts = FontLook.fromConfig(widget.config);
     _weather = WeatherLook.fromConfig(widget.config).on;
     _room = widget.clockLimit && _clock.big ? ClockRoom.of(widget.config) : null;
   }
@@ -451,17 +459,44 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                   live: widget.photo?.live ?? false,
                 ),
               ),
-              if (text && _clock.big) layer(_BigClockPainter(_clock, _now, _use24h, scale, weather: _weather)),
+              if (text && _clock.big)
+                layer(_BigClockPainter(_clock, _now, _use24h, scale, weather: _weather, line: _fonts[FontPlace.line])),
               if (look.ambientGlow && !(profiling && Knobs.miniNoGlow))
                 fades(layer(_GlowPainter(_bakery, look, glowColor, dpr))),
-              if (text) fades(layer(_HeaderPainter(look, _clock, _now, _use24h, scale, weather: _weather))),
               if (text)
                 fades(
-                  layer(_HeroPainter(look, layout, focused, scale, widget.apps.isNotEmpty ? widget.apps.first : null)),
+                  layer(
+                    _HeaderPainter(look, _clock, _now, _use24h, scale, weather: _weather, line: _fonts[FontPlace.line]),
+                  ),
+                ),
+              if (text)
+                fades(
+                  layer(
+                    _HeroPainter(
+                      look,
+                      layout,
+                      focused,
+                      scale,
+                      widget.apps.isNotEmpty ? widget.apps.first : null,
+                      _fonts[FontPlace.taglines],
+                    ),
+                  ),
                 ),
               if (!(profiling && Knobs.miniNoDock))
                 fades(
-                  layer(_DockPainter(look, layout, widget.apps, widget.art, _focus, _from, _zoomIn, scale)),
+                  layer(
+                    _DockPainter(
+                      look,
+                      layout,
+                      widget.apps,
+                      widget.art,
+                      _focus,
+                      _from,
+                      _zoomIn,
+                      scale,
+                      _fonts[FontPlace.labels],
+                    ),
+                  ),
                   slides: true,
                 ),
               if (widget.apps.isNotEmpty && !(profiling && Knobs.miniNoSlab))
@@ -909,16 +944,20 @@ void _atBaseline(Canvas c, TextPainter t, double x, double baselineY) {
   t.paint(c, Offset(x, baselineY - b));
 }
 
-/// A clock font as the TV sets it ([ClockFont.family] and its weight), the clock digits falling back to Roboto Flex for
-/// what they don't have (AM and PM), as Android falls back to its own sans.
-TextStyle clockStyle(ClockFont f, double size, Color color, {double em = 0}) => TextStyle(
+/// A theme font as the TV sets it in [place] ([PlaceFont.family] and its weight), falling back to Roboto Flex for what
+/// it doesn't have (AM and PM in the clock digits), as Android falls back to its own sans.
+TextStyle placeStyle(PlaceFont f, FontPlace place, double size, Color color, {double em = 0}) => TextStyle(
   fontFamily: f.family,
   fontFamilyFallback: const ['RobotoFlex'],
   fontSize: size,
-  fontVariations: f.variations,
+  fontVariations: f.variationsIn(place),
   letterSpacing: em * size,
   color: color,
 );
+
+/// The clock's font as the TV sets it.
+TextStyle clockStyle(PlaceFont f, double size, Color color, {double em = 0}) =>
+    placeStyle(f, FontPlace.clock, size, color, em: em);
 
 /// The time as TextClock shows it: h:mm or HH:mm.
 String clockText(DateTime now, bool use24h) {
@@ -932,8 +971,11 @@ String clockText(DateTime now, bool use24h) {
 /// share), their top at big_clock_top percent, big_clock_opacity solid; the line starts 6.3 % of the height above
 /// them. Its soft shadow is left out, as every blur is here.
 class _BigClockPainter extends CustomPainter {
-  _BigClockPainter(this.clock, this.now, this.use24h, this.scale, {required this.weather});
+  _BigClockPainter(this.clock, this.now, this.use24h, this.scale, {required this.weather, this.line});
   final ClockLook clock;
+
+  /// fonts.line: the date line's font in place of Inter.
+  final PlaceFont? line;
   final DateTime now;
   final bool use24h;
   final double scale;
@@ -953,7 +995,11 @@ class _BigClockPainter extends CustomPainter {
     final digits = _text(clockText(now, use24h), clockStyle(f, textSize, colour));
     _atBaseline(canvas, digits, (w - digits.width) / 2, h * (clock.top + clock.size) / 100);
     final date = '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]}';
-    const lineStyle = TextStyle(fontFamily: 'Inter', fontSize: 17, color: Color(0xF2FFFFFF));
+    const lineColour = Color(0xF2FFFFFF);
+    final lf = this.line;
+    final lineStyle = lf == null
+        ? const TextStyle(fontFamily: 'Inter', fontSize: 17, color: lineColour)
+        : placeStyle(lf, FontPlace.line, 17, lineColour);
     final line = _text(date, lineStyle);
     final y = h * (clock.top / 100 - 0.063);
     if (!weather) {
@@ -983,6 +1029,7 @@ class _BigClockPainter extends CustomPainter {
       o.now.day != now.day ||
       o.use24h != use24h ||
       o.weather != weather ||
+      o.line != line ||
       o.scale != scale;
 }
 
@@ -1099,8 +1146,11 @@ const _months = [
 /// worth re-deriving: the clock at 93 dp and the date half a dp lower, AM/PM 6.25 dp above the clock, the greeting
 /// at 37.5 dp. Every text edge then lands within a pixel of the launcher's.
 class _HeaderPainter extends CustomPainter {
-  _HeaderPainter(this.look, this.clock, this.now, this.use24h, this.scale, {required this.weather});
+  _HeaderPainter(this.look, this.clock, this.now, this.use24h, this.scale, {required this.weather, this.line});
   final HomeLook look;
+
+  /// fonts.line: the date and the weather's reading.
+  final PlaceFont? line;
   final ClockLook clock;
   final DateTime now;
   final bool use24h;
@@ -1140,7 +1190,7 @@ class _HeaderPainter extends CustomPainter {
     final time = clockText(now, use24h);
     const base = 93.0;
     final f = clock.font;
-    final shown = f == ClockFont.outfit
+    final shown = f.font == TvFont.outfit
         ? _text(time, outfit(52, 300, const Color(0xFFFFFFFF), em: -0.04))
         : _text(time, clockStyle(f, 52, const Color(0xFFFFFFFF), em: -0.04));
     _atBaseline(canvas, shown, 56, base);
@@ -1167,7 +1217,12 @@ class _HeaderPainter extends CustomPainter {
         color: const Color(0xFFFFFFFF),
       );
       x += 26 + 8;
-      final reading = _text(celsiusText(s.celsius), outfit(24, 300, const Color(0xE6FFFFFF)));
+      const readingColour = Color(0xE6FFFFFF);
+      final l = line;
+      final reading = _text(
+        celsiusText(s.celsius),
+        l == null ? outfit(24, 300, readingColour) : placeStyle(l, FontPlace.line, 24, readingColour),
+      );
       _atBaseline(canvas, reading, x, blockTop + 24);
       x += reading.width;
     }
@@ -1181,7 +1236,10 @@ class _HeaderPainter extends CustomPainter {
     final dateMax = math.max(0.0, barLeft - 16 - x);
     _atBaseline(
       canvas,
-      _text(date, outfit(14, 400, const Color(0xA6FFFFFF), em: 0.14), maxWidth: dateMax),
+      _text(date, switch (line) {
+        final l? => placeStyle(l, FontPlace.line, 14, const Color(0xA6FFFFFF), em: 0.14),
+        null => outfit(14, 400, const Color(0xA6FFFFFF), em: 0.14),
+      }, maxWidth: dateMax),
       x,
       base + 0.5,
     );
@@ -1240,14 +1298,18 @@ class _HeaderPainter extends CustomPainter {
       o.look.showNetworkPill != look.showNetworkPill ||
       o.look.reorderButton != look.reorderButton ||
       o.look.iconOnlyButtons != look.iconOnlyButtons ||
-      o.weather != weather;
+      o.weather != weather ||
+      o.line != line;
 }
 
 /// The line above the dock (showHero): the focused dock app's name in 48 sp light (dock_title), or its tagline in
 /// 30 sp (dock_taglines), 40 dp above the dock's tiles.
 class _HeroPainter extends CustomPainter {
-  _HeroPainter(this.look, this.layout, this.focused, this.scale, this.first);
+  _HeroPainter(this.look, this.layout, this.focused, this.scale, this.first, this.font);
   final HomeLook look;
+
+  /// fonts.taglines: the line's font in place of Outfit Light.
+  final PlaceFont? font;
   final HomeLayout layout;
   final MiniApp? focused, first;
   final double scale;
@@ -1268,7 +1330,14 @@ class _HeroPainter extends CustomPainter {
     canvas.scale(scale);
     final tagline = look.dockTaglines.isNotEmpty;
     final size0 = tagline ? 30.0 : 48.0;
-    final t = _text(s, outfit(size0, 300, const Color(0xFFFFFFFF), em: tagline ? 0 : -0.02));
+    final em = tagline ? 0.0 : -0.02;
+    final f = font;
+    final t = _text(
+      s,
+      f == null
+          ? outfit(size0, 300, const Color(0xFFFFFFFF), em: em)
+          : placeStyle(f, FontPlace.taglines, size0, const Color(0xFFFFFFFF), em: em),
+    );
     final top = layout.heroTop(size0 * 1.26);
     final x = !tagline
         ? layout.heroLeft
@@ -1284,7 +1353,8 @@ class _HeroPainter extends CustomPainter {
       o.scale != scale ||
       o.layout.cards.firstOrNull != layout.cards.firstOrNull ||
       o.look.taglineCentered != look.taglineCentered ||
-      o.look.dockTaglines.isEmpty != look.dockTaglines.isEmpty;
+      o.look.dockTaglines.isEmpty != look.dockTaglines.isEmpty ||
+      o.font != font;
 }
 
 /// The dock's band (DockDecoration) and every tile (item_app.xml): a dark card with the app's icon and name, or its
@@ -1292,8 +1362,11 @@ class _HeroPainter extends CustomPainter {
 /// The TV's own pictures are drawn when there are some ([art]), each app's initial in its colour otherwise. They're
 /// drawn straight from the decoded pictures: no decode, bake or text layout for them inside a frame.
 class _DockPainter extends CustomPainter {
-  _DockPainter(this.look, this.layout, this.apps, this.art, this.focus, this.from, this.zoom, this.scale)
+  _DockPainter(this.look, this.layout, this.apps, this.art, this.focus, this.from, this.zoom, this.scale, this.labels)
     : super(repaint: zoom);
+
+  /// fonts.labels: the names under the tiles and on letter tiles, in place of Outfit.
+  final PlaceFont? labels;
   final HomeLook look;
   final HomeLayout layout;
   final List<MiniApp> apps;
@@ -1355,7 +1428,10 @@ class _DockPainter extends CustomPainter {
         final r = layout.names[i].translate(0, i == focus ? 4 : -6);
         final n = _text(
           app.name,
-          outfit(14, 500, Color.fromRGBO(255, 255, 255, 0.95 * nameAlpha), em: 0.02),
+          switch (labels) {
+            final l? => placeStyle(l, FontPlace.labels, 14, Color.fromRGBO(255, 255, 255, 0.95 * nameAlpha), em: 0.02),
+            null => outfit(14, 500, Color.fromRGBO(255, 255, 255, 0.95 * nameAlpha), em: 0.02),
+          },
           maxWidth: r.width,
           align: TextAlign.center,
         );
@@ -1421,7 +1497,10 @@ class _DockPainter extends CustomPainter {
       }
       final label = _text(
         app.name,
-        outfit(13, 100, const Color(0xFFFFFFFF)),
+        switch (labels) {
+          final l? => placeStyle(l, FontPlace.labels, 13, const Color(0xFFFFFFFF)),
+          null => outfit(13, 100, const Color(0xFFFFFFFF)),
+        },
         maxWidth: r.width - 20,
         align: TextAlign.center,
       );
@@ -1484,7 +1563,8 @@ class _DockPainter extends CustomPainter {
       o.look.alwaysShowNames != look.alwaysShowNames ||
       o.look.focusScale != look.focusScale ||
       o.look.focusOvershoot != look.focusOvershoot ||
-      o.look.dockRow != look.dockRow;
+      o.look.dockRow != look.dockRow ||
+      o.labels != labels;
 }
 
 /// The launcher's pill icons (res/drawable, 24 x 24 vector paths), drawn with a minimal path reader.

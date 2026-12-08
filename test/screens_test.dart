@@ -26,6 +26,7 @@ import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/editor/clock_look.dart';
 import 'package:tvsetup/editor/dock_page.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
+import 'package:tvsetup/editor/fonts_page.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/editor/wallpaper_page.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
@@ -779,7 +780,7 @@ void main() {
     await settle(t);
     expect(find.text('Greeting and date'), findsOneWidget);
     expect(find.text('Size, position and opacity are for the big clock.'), findsOneWidget);
-    expect(find.text('The theme\'s font'), findsNothing, reason: 'only shown when the theme has a font of its own');
+    expect(find.text('Change it on the Fonts page'), findsOneWidget, reason: 'the Fonts page owns every font');
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16-editor-clock.png'));
 
@@ -789,10 +790,19 @@ void main() {
     await t.tap(find.byWidgetPredicate((w) => w is GlassSlider && w.label == 'Size'));
     await settle(t);
     expect(tvConfig(t)['big_clock_size'], isNot(ClockKeys.sizeDefault));
-    await tapCard(t, 'Inter');
+    // The font is chosen on the Fonts page, which the Clock page's font row opens.
+    await tapCard(t, 'Change it on the Fonts page');
+    expect(find.text('Only use fonts you\'re allowed to use.'), findsOneWidget);
+    await t.ensureVisible(find.text('Inter').first);
+    await t.tap(find.text('Inter').first);
+    await settle(t);
     expect(tvConfig(t)['fonts'], {
       'clock': {'bundled': 'inter'},
     });
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    await t.ensureVisible(find.text('Change it on the Fonts page'));
+    await settle(t);
     expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16b-editor-clock-big.png'));
@@ -1080,6 +1090,79 @@ void main() {
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p19-editor-weather.png'));
   });
+  // ---- The Fonts page ----
+
+  /// "Use my own font" under the [index]th place (clock, date and weather, app names, line above the dock), with
+  /// [bytes] as the file chosen, waiting until it's checked and loaded.
+  Future<void> useOwnFont(WidgetTester t, int index, List<int> bytes) async {
+    fontPicker = () async => Uint8List.fromList(bytes);
+    addTearDown(() => fontPicker = () async => null);
+    final button = find.text('Use my own font').at(index);
+    await t.ensureVisible(button);
+    await settle(t);
+    await t.tap(button);
+    for (var i = 0; i < 100 && find.text('Checking the font').evaluate().isNotEmpty || i < 3; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+      await t.pump(const Duration(milliseconds: 30));
+    }
+    await settle(t);
+  }
+
+  final outfitFile = File('assets/fonts/Outfit.ttf').readAsBytesSync();
+
+  testWidgets('19 the Fonts page: each place\'s font, my own font, a fake one refused, live on the mini TV', (t) async {
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Fonts page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Fonts').first);
+    await settle(t);
+    expect(find.text('Only use fonts you\'re allowed to use.'), findsOneWidget);
+    expect(find.text('Use my own font'), findsNWidgets(4));
+    expect(find.text('Clock digits'), findsOneWidget, reason: 'only the clock can have them');
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/19-editor-fonts.png'));
+
+    // Roboto Flex for the app names, and a font of my own (Outfit's file, as a stand-in) above the dock.
+    await t.ensureVisible(find.text('Roboto Flex').at(2));
+    await t.tap(find.text('Roboto Flex').at(2));
+    await settle(t);
+    await useOwnFont(t, 3, outfitFile);
+    final fonts = tvConfig(t)['fonts'] as Map;
+    expect(fonts['labels'], {'bundled': 'roboto_flex'});
+    expect((fonts['taglines'] as Map)['file'], matches(RegExp(r'^fonts/own-[0-9a-f]{12}\.ttf$')));
+    expect(find.text('Yours'), findsNWidgets(4), reason: 'offered in every place now');
+    expect(find.text('Weight'), findsOneWidget, reason: 'a variable font');
+    await t.ensureVisible(find.text('Your fonts'));
+    await settle(t);
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/19b-editor-fonts-own.png'));
+
+    // A text file named .ttf is refused under the clock, and nothing changes.
+    await useOwnFont(t, 0, utf8.encode('This is not a font.'));
+    expect(find.textContaining('This file isn\'t a font'), findsOneWidget);
+    expect((tvConfig(t)['fonts'] as Map).containsKey('clock'), isFalse);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/19c-editor-fonts-refused.png'));
+  });
+
+  testWidgets('p20 the Fonts page on a phone, my own font above the dock', (t) async {
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Fonts page', compare: false);
+    await settle(t);
+    await t.drag(find.text('Adjust'), const Offset(-200, 0));
+    await settle(t);
+    await t.tap(find.text('Fonts').first);
+    await settle(t);
+    expect(find.text('Only use fonts you\'re allowed to use.'), findsOneWidget);
+    await useOwnFont(t, 3, outfitFile);
+    expect(((tvConfig(t)['fonts'] as Map)['taglines'] as Map)['file'], startsWith('fonts/own-'));
+    await t.ensureVisible(find.text('Line above the dock'));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p20-editor-fonts.png'));
+  });
+
   testWidgets('p16 Back on the editor\'s top level asks first', (t) async {
     final c = controllerAt(SetupStep.done)..editing = true;
     await shootPhone(t, c, 'phone editor before Back', compare: false);

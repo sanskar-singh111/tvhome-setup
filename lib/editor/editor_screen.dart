@@ -20,6 +20,7 @@ import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import 'clock_page.dart';
 import 'dock_page.dart';
+import 'fonts_page.dart';
 import 'editor_back.dart';
 import 'editor_controller.dart';
 import 'editor_phone.dart';
@@ -75,6 +76,7 @@ class EditorScreen extends StatelessWidget {
                   EditorPage.dock => _DockPanel(e: e),
                   EditorPage.wallpaper => _PagePanel(e: e, title: 'Wallpaper', page: WallpaperPage.new),
                   EditorPage.clock => _PagePanel(e: e, title: 'Clock', page: ClockPage.new),
+                  EditorPage.fonts => _PagePanel(e: e, title: 'Fonts', page: FontsPage.new),
                   EditorPage.screensaver => _PagePanel(e: e, title: 'Screensaver', page: ScreensaverPage.new),
                   EditorPage.weather => _PagePanel(e: e, title: 'Weather', page: WeatherPage.new),
                   EditorPage.theme => _AdjustPanel(e: e),
@@ -167,6 +169,12 @@ class _Sidebar extends StatelessWidget {
                     label: 'Clock',
                     selected: e.page == EditorPage.clock,
                     onTap: () => e.showPage(EditorPage.clock),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.font,
+                    label: 'Fonts',
+                    selected: e.page == EditorPage.fonts,
+                    onTap: () => e.showPage(EditorPage.fonts),
                   ),
                   _NavItem(
                     icon: AppIcons.screensaver,

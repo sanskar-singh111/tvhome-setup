@@ -1,14 +1,16 @@
 // The Clock page: the small clock at the top left or the big clock in the middle, with the big clock's size, place and
-// opacity; the greeting and date beside the small clock; 12 or 24-hour time; and the clock's font, from the free fonts
-// the launcher bundles. Every change shows on the mini TV at once. The keys are in clock_look.dart.
+// opacity; the greeting and date beside the small clock; 12 or 24-hour time; and which font the clock has, which the
+// Fonts page chooses (it owns every font). Every change shows on the mini TV at once. The keys are in clock_look.dart.
 import 'package:flutter/widgets.dart';
 
 import '../setup/step_card.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
+import '../ui/icons.dart';
 import '../ui/tokens.dart';
 import 'clock_look.dart';
 import 'editor_controller.dart';
+import 'font_look.dart';
 import 'mini_tv.dart' show clockStyle;
 import 'screensaver_page.dart' show DoubleClockLine;
 
@@ -133,12 +135,7 @@ class ClockPage extends StatelessWidget {
           const SizedBox(height: Space.xl),
           Semantics(header: true, child: Text('Font', style: Type.label)),
           const SizedBox(height: Space.s),
-          for (final f in ClockFont.values)
-            if (f != ClockFont.theme || c.font == ClockFont.theme)
-              Padding(
-                padding: const EdgeInsets.only(bottom: Space.s),
-                child: _FontPick(font: f, selected: c.font == f, onTap: () => e.setClockFont(f)),
-              ),
+          _FontLink(font: c.font, onTap: () => e.showPage(EditorPage.fonts)),
           ...trailing,
           SizedBox(height: bottom),
         ],
@@ -202,18 +199,16 @@ class _Pick extends StatelessWidget {
   );
 }
 
-/// A clock font, shown in itself: the time in that font, its name and a line about it.
-class _FontPick extends StatelessWidget {
-  const _FontPick({required this.font, required this.selected, required this.onTap});
-  final ClockFont font;
-  final bool selected;
+/// The clock's font, shown in itself, opening the Fonts page, where every font is chosen.
+class _FontLink extends StatelessWidget {
+  const _FontLink({required this.font, required this.onTap});
+  final PlaceFont font;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) => ChoiceCard(
-    selected: selected,
-    onTap: font == ClockFont.theme ? null : onTap,
-    semanticLabel: '${font.title}, ${font.detail}',
+    onTap: onTap,
+    semanticLabel: 'Font: ${font.title}. Change it on the Fonts page',
     padding: const EdgeInsets.symmetric(horizontal: Space.m, vertical: Space.s),
     child: ExcludeSemantics(
       child: Row(
@@ -221,7 +216,7 @@ class _FontPick extends StatelessWidget {
           SizedBox(
             width: 84,
             child: Text(
-              font == ClockFont.theme ? '--:--' : '10:08',
+              font.font == TvFont.theme ? '--:--' : '10:08',
               style: clockStyle(font, 30, Palette.white, em: -0.02),
               maxLines: 1,
             ),
@@ -231,12 +226,13 @@ class _FontPick extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(font.title, style: Type.label),
+                Text(font.title, style: Type.label, maxLines: 1, overflow: TextOverflow.ellipsis),
                 const SizedBox(height: 2),
-                Text(font.detail, style: Type.bodySmall),
+                Text('Change it on the Fonts page', style: Type.bodySmall),
               ],
             ),
           ),
+          const Icon(AppIcons.arrowRight, color: Palette.white, size: 18),
         ],
       ),
     ),

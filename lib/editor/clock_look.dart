@@ -9,9 +9,9 @@
 //   big_clock_top (16, 5 to 40): where the digits' top is, as a share of the screen's height.
 //   big_clock_opacity (80, 30 to 100): how solid the digits are.
 //   clock_only (false): the small clock without its greeting and date. The big clock always has its date line.
-//   fonts.clock: the clock's font (ThemeFonts.java), {"bundled": "inter" | "roboto_flex"} or {"file": "fonts/x.ttf",
-//     "axes": {...}} for a font in the theme's fonts/ folder. Unset, the small clock and the screensaver's clock are
-//     Outfit Light and the big clock is the launcher's clock digits (res/font/clock_digits.ttf, from Roboto Flex).
+//   fonts.clock: the clock's font, read as font_look.dart reads every place of fonts. Unset, the small clock and the
+//     screensaver's clock are Outfit Light and the big clock is the launcher's clock digits (res/font/clock_digits.ttf,
+//     from Roboto Flex). The Fonts page chooses it; the Clock page shows which it is.
 //
 // The launcher has no 12 or 24-hour key: its clocks are TextClocks, which follow the TV's own setting (the system
 // setting time_12_24), so the Clock page changes that setting instead, backed up and put back by Undo everything.
@@ -24,47 +24,7 @@
 //   wake_animation (false): a button brings the dock back up from below on a spring instead of a plain fade.
 //   idle_key (false), idle_key_scancodes, idle_key_presses (3, 2 to 5): quick presses of one remote button show the
 //     idle screen at once. Needs the launcher's Home key helper (HomeKeyService), and a button known for the remote.
-import 'dart:ui' show FontVariation;
-
-/// The clock fonts this app offers: the free fonts the launcher bundles. [theme] is a font of the theme's own, which is
-/// kept as it is but can't be drawn here.
-enum ClockFont {
-  outfit('Outfit', 'The launcher\'s own'),
-  inter('Inter', 'Clean and even'),
-  robotoFlex('Roboto Flex', 'Upright and sturdy'),
-  clockDigits('Clock digits', 'Roboto Flex\'s thin clock figures'),
-  theme('The theme\'s font', 'Kept as the theme has it');
-
-  const ClockFont(this.title, this.detail);
-  final String title, detail;
-
-  /// The font family the mini TV draws it with, and its weight. The theme's own font can't be drawn here: it shows as
-  /// the launcher's default for that clock.
-  String get family => switch (this) {
-    outfit || theme => 'Outfit',
-    inter => 'Inter',
-    robotoFlex => 'RobotoFlex',
-    clockDigits => 'ClockDigits',
-  };
-
-  /// Outfit is Light on the TV (font_light, or the axes this app sends); the others are their regular instance.
-  List<FontVariation> get variations => [FontVariation('wght', family == 'Outfit' ? 300 : 400)];
-
-  /// How tall a digit is as a share of the text size: BigClock.DIGIT_SHARE for the clock digits, and for the others
-  /// what BigClock.digitShare measures ('0' at 1000 px, the glyph's bounds), so big_clock_size means the same in each.
-  double get digitShare => switch (this) {
-    clockDigits => 0.765,
-    outfit || theme => 0.708,
-    inter => 0.747,
-    robotoFlex => 0.739,
-  };
-
-  /// The file in the theme's fonts/ folder this font needs, if any, and the app's asset it comes from.
-  static const files = {
-    'fonts/outfit.ttf': 'assets/fonts/Outfit.ttf',
-    'fonts/clock_digits.ttf': 'assets/fonts/ClockDigits.ttf',
-  };
-}
+import 'font_look.dart';
 
 abstract final class ClockKeys {
   static const big = 'big_clock', size = 'big_clock_size', top = 'big_clock_top', opacity = 'big_clock_opacity';
@@ -76,49 +36,14 @@ abstract final class ClockKeys {
   static const opacityDefault = 80, opacityMin = 30, opacityMax = 100;
 
   /// What fonts.clock says, or null when it doesn't name a font the launcher would use (unset, or not an object).
-  static ClockFont? fontOf(Object? fonts) {
-    if (fonts is! Map) return null;
-    final o = fonts[clockPlace];
-    if (o is! Map) return null;
-    final bundled = o['bundled'];
-    if (bundled == 'inter') return ClockFont.inter;
-    if (bundled == 'roboto_flex') return ClockFont.robotoFlex;
-    final file = o['file'];
-    if (file is! String || file.trim().isEmpty) return null;
-    return switch (file.trim()) {
-      'fonts/outfit.ttf' => ClockFont.outfit,
-      'fonts/clock_digits.ttf' => ClockFont.clockDigits,
-      _ => ClockFont.theme,
-    };
-  }
+  static PlaceFont? fontOf(Object? fonts) => FontKeys.pickOf(fonts, FontPlace.clock);
 
   /// The launcher's own font for each clock when fonts.clock is unset.
-  static ClockFont fallback({required bool big}) => big ? ClockFont.clockDigits : ClockFont.outfit;
+  static PlaceFont fallback({required bool big}) => FontKeys.fallback(FontPlace.clock, big: big);
 
-  /// fonts.clock for [font] on the [big] or small clock: null where the launcher's default already is that font. The
-  /// theme's own font is never encoded here: it's kept as the theme had it.
-  static Map<String, Object>? encode(ClockFont font, {required bool big}) => switch (font) {
-    _ when font == fallback(big: big) => null,
-    ClockFont.inter => {'bundled': 'inter'},
-    ClockFont.robotoFlex => {'bundled': 'roboto_flex'},
-    ClockFont.outfit => {
-      'file': 'fonts/outfit.ttf',
-      'axes': {'wght': 300},
-    },
-    ClockFont.clockDigits => {'file': 'fonts/clock_digits.ttf'},
-    ClockFont.theme => null,
-  };
-
-  /// The fonts/ files [config] needs from this app: the ones fonts names that this app carries.
-  static Set<String> filesFor(Map<String, Object?> config) {
-    final f = config[fonts];
-    if (f is! Map) return const {};
-    return {
-      for (final place in f.values)
-        if (place is Map && place['file'] is String && ClockFont.files.containsKey((place['file'] as String).trim()))
-          (place['file'] as String).trim(),
-    };
-  }
+  /// fonts.clock for [font] on the [big] or small clock: null where the launcher's default already is that font.
+  static Map<String, Object>? encode(PlaceFont font, {required bool big}) =>
+      FontKeys.encode(font, FontPlace.clock, big: big);
 }
 
 /// The clock as the launcher shows it.
@@ -137,13 +62,13 @@ class ClockLook {
   final bool clockOnly;
 
   /// fonts.clock, or null when unset.
-  final ClockFont? chosenFont;
+  final PlaceFont? chosenFont;
 
   /// The font the clock shows in: fonts.clock, else the launcher's own for this clock.
-  ClockFont get font => chosenFont ?? ClockKeys.fallback(big: big);
+  PlaceFont get font => chosenFont ?? ClockKeys.fallback(big: big);
 
   /// The font the screensaver's clock shows in: fonts.clock, else Outfit Light.
-  ClockFont get saverFont => chosenFont ?? ClockFont.outfit;
+  PlaceFont get saverFont => chosenFont ?? PlaceFont.outfit;
 
   factory ClockLook.fromConfig(Map<String, Object?> c) {
     bool b(String k, bool fallback) => c[k] is bool ? c[k] as bool : fallback;
