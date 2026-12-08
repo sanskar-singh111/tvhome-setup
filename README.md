@@ -261,7 +261,12 @@ Open-Meteo answers (`test/weather/`), and that nothing but `weather_city` and `s
 small clock, on the big clock and on the screensaver, takes screenshots of each, then checks Undo everything.
 
 One thing in the launcher itself: with the big clock on, a clock screensaver draws its own clock over the big one,
-which doesn't fade (`fadingViews`). The mini TV shows it as the TV does.
+which doesn't fade (`fadingViews`). The mini TV shows it as the TV does, and the editor steers clear of it without
+changing the launcher: while the Home clock is big, the Screensaver page greys out Big clock (and the Weather page
+its screensaver switch) with the line "Your Home clock is already big; it stays on screen behind the screensaver".
+Where both are set already (a theme with both, or Big chosen after the screensaver's clock), the Screensaver, Clock
+and Weather pages show that line with Use the wallpaper instead (screenshots `17d-editor-screensaver-two-clocks`
+and `17e-editor-screensaver-big-home-clock`).
 
 ## The Android app
 

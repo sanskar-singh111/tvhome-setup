@@ -142,15 +142,16 @@ void main() {
         jsonDecode(utf8.decode(e.draft().files['config.json']!)) as Map<String, dynamic>;
 
     test('every key the pages write is one the theme check knows', () async {
+      // The screensaver's clock before the big one: after it, the page no longer offers it (two clocks at once).
       final e = editor()
+        ..setSaverOn(true)
+        ..setSaverShows(SaverShows.clock)
         ..setBigClock(true)
         ..setClockSize(40)
         ..setClockTop(30)
         ..setClockOpacity(60)
         ..setClockFont(ClockFont.inter)
-        ..setSaverOn(true)
         ..setSaverMinutes(12)
-        ..setSaverShows(SaverShows.clock)
         ..setSaverDim(30)
         ..setWakeAnimation(true)
         ..setIdlePresses(4);

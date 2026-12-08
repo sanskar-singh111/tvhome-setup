@@ -268,6 +268,53 @@ void main() {
       expect(config(c)['weather_city'], 'Delhi, National Capital Territory of Delhi, India');
     });
 
+    test('the double clock: no screensaver clock under a big Home clock, and a way out of a theme with both', () {
+      EditorController themed(Map<String, Object?> extra) => EditorController(
+        SetupController(
+          SetupEnvironment(
+            supportFolder: env.supportFolder,
+            secrets: env.secrets,
+            launcher: env.launcher,
+            launcherApk: env.launcherApk,
+            themes: [
+              ThemePack(env.themes.first.manifest, {
+                ...env.themes.first.files,
+                'config.json': Uint8List.fromList(
+                  utf8.encode(
+                    jsonEncode({...jsonDecode(utf8.decode(env.themes.first.files['config.json']!)) as Map, ...extra}),
+                  ),
+                ),
+              }),
+            ],
+          ),
+        )..openDemo(),
+      );
+
+      // The big clock on Home, the screensaver on the wallpaper: its clock can't be chosen, nor the weather under it.
+      final e = themed({'big_clock': true, 'idle_fade_minutes': 5, 'screensaver': 'wallpaper'});
+      expect(e.saverClockBlocked, isTrue);
+      expect(e.doubleClock, isFalse);
+      e.setSaverShows(SaverShows.clock);
+      expect(config(e)['screensaver'], 'wallpaper');
+      e.setSaverWeather(true);
+      expect(config(e)['screensaver'], 'wallpaper');
+      // The small clock again: the screensaver's clock is back.
+      e.setBigClock(false);
+      expect(e.saverClockBlocked, isFalse);
+      e.setSaverShows(SaverShows.clock);
+      expect(config(e)['screensaver'], 'clock');
+
+      // A theme with both, with the weather too: Use the wallpaper instead.
+      final both = themed({'big_clock': true, 'idle_fade_minutes': 5, 'screensaver': 'clock_weather'});
+      expect(both.doubleClock, isTrue);
+      both.useWallpaperSaver();
+      expect(config(both)['screensaver'], 'wallpaper');
+      expect(both.doubleClock, isFalse);
+      expect(both.draft().check(), isEmpty);
+      // A screensaver that is off never shows its clock.
+      expect(themed({'big_clock': true, 'idle_fade_minutes': 0, 'screensaver': 'clock'}).doubleClock, isFalse);
+    });
+
     test('neither what was typed nor the place chosen goes to the log', () async {
       final e = editor();
       e.searchPlaces('Delhi');

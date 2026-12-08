@@ -1014,7 +1014,9 @@ class EditorController extends ChangeNotifier {
   void setSaverShows(SaverShows shows) {
     switch (shows) {
       case SaverShows.clock:
-        // clock_weather is the clock too; it stays as the theme has it.
+        // With the big clock on Home, a clock screensaver would draw a second clock over it: the launcher leaves the
+        // big clock out of the fade (fadingViews). clock_weather is the clock too; it stays as the theme has it.
+        if (saverClockBlocked) return;
         if (!saverLook.showsClock) _setSaverMode('clock');
       case SaverShows.wallpaper:
         _setSaverMode('wallpaper');
@@ -1022,6 +1024,16 @@ class EditorController extends ChangeNotifier {
         if (photoIn(PhotoSlot.screensaver) != null) _setSaverMode('slideshow');
     }
   }
+
+  /// The Home clock is big, so the screensaver's clock isn't offered: the big clock stays on screen behind it.
+  bool get saverClockBlocked => clockLook.big;
+
+  /// Both clocks at once (a theme with both, or the big clock chosen after the screensaver's clock): the launcher
+  /// would draw the screensaver's clock over the big one.
+  bool get doubleClock => clockLook.big && saverLook.on && saverLook.showsClock;
+
+  /// The way out of [doubleClock]: the screensaver shows the wallpaper.
+  void useWallpaperSaver() => _setSaverMode('wallpaper');
 
   void _setSaverMode(String mode) {
     setup.log.mark('screensaver: shows $mode');
@@ -1198,7 +1210,7 @@ class EditorController extends ChangeNotifier {
 
   /// The weather under the screensaver's clock too (screensaver "clock_weather"), while it shows the clock.
   void setSaverWeather(bool on) {
-    if (!saverLook.showsClock) return;
+    if (!saverLook.showsClock || saverClockBlocked) return;
     _setSaverMode(on ? WeatherKeys.saverMode : 'clock');
   }
 }

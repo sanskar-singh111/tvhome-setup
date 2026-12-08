@@ -29,6 +29,7 @@ import 'package:tvsetup/editor/editor_controller.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/editor/wallpaper_page.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
+import 'package:tvsetup/setup/step_card.dart';
 import 'package:tvsetup/setup/theme_question.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 import 'package:tvsetup/setup/undo_dialog.dart';
@@ -841,6 +842,47 @@ void main() {
     await settle(t);
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/17b-editor-screensaver-photo.png'));
+  });
+
+  testWidgets('17d a big Home clock: the screensaver\'s clock is off the list, and both at once offer the wallpaper', (
+    t,
+  ) async {
+    const note = 'Your Home clock is already big; it stays on screen behind the screensaver';
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the double clock', compare: false);
+    await settle(t);
+    // The screensaver's clock first, then the big clock on Home: both at once, as a theme can have them.
+    await t.tap(find.text('Screensaver').first);
+    await settle(t);
+    await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Screensaver'));
+    await settle(t);
+    await tapCard(t, 'Big clock');
+    expect(tvConfig(t)['screensaver'], 'clock');
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    await tapCard(t, 'Big');
+    expect(tvConfig(t)['big_clock'], isTrue);
+    expect(find.text(note), findsOneWidget, reason: 'the Clock page says so too');
+    await t.tap(find.text('Screensaver').first);
+    await settle(t);
+    expect(find.text(note), findsOneWidget);
+    expect(find.text('Use the wallpaper instead'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/17d-editor-screensaver-two-clocks.png'));
+
+    await t.tap(find.text('Use the wallpaper instead'));
+    await settle(t);
+    expect(SaverLook.fromConfig(tvConfig(t)).shows, SaverShows.wallpaper);
+    expect(find.text('Use the wallpaper instead'), findsNothing);
+    expect(find.text('$note.'), findsOneWidget, reason: 'the one-line note stays');
+    // The big clock option is greyed out and does nothing.
+    final card = find.ancestor(of: find.text('Big clock'), matching: find.byType(ChoiceCard));
+    expect(t.widget<ChoiceCard>(card).onTap, isNull);
+    await t.tap(find.text('Big clock'), warnIfMissed: false);
+    await settle(t);
+    expect(SaverLook.fromConfig(tvConfig(t)).shows, SaverShows.wallpaper);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/17e-editor-screensaver-big-home-clock.png'));
   });
 
   testWidgets('17c without a TV: the remote\'s button and the preview say why they aren\'t here', (t) async {

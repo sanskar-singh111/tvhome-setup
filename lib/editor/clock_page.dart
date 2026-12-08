@@ -10,6 +10,7 @@ import '../ui/tokens.dart';
 import 'clock_look.dart';
 import 'editor_controller.dart';
 import 'mini_tv.dart' show clockStyle;
+import 'screensaver_page.dart' show DoubleClockLine;
 
 /// The Clock page, scrolling, [width] wide inside [padding]: the panel on a computer, the sheet on a phone.
 class ClockPage extends StatelessWidget {
@@ -90,6 +91,7 @@ class ClockPage extends StatelessWidget {
               ),
             ),
             if (e.clockReachesTopBar) ClockClearLine(e: e),
+            if (e.doubleClock) DoubleClockLine(e: e),
             ControlRow(
               label: 'Opacity',
               detail: 'Lower lets the wallpaper show through the digits',

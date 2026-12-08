@@ -12,6 +12,7 @@ import '../ui/icons.dart';
 import '../ui/tokens.dart';
 import 'clock_page.dart' show ClockClearLine;
 import 'editor_controller.dart';
+import 'screensaver_page.dart' show DoubleClockLine;
 import 'weather_look.dart';
 
 /// The Weather page, scrolling, [width] wide inside [padding]: the panel on a computer, the sheet on a phone.
@@ -133,15 +134,18 @@ class _WeatherPageState extends State<WeatherPage> {
           const SizedBox(height: Space.s),
           ControlRow(
             label: 'On the screensaver',
-            detail: !saver.showsClock
+            detail: e.saverClockBlocked
+                ? 'Only with the small clock on Home: the big one stays on screen behind the screensaver'
+                : !saver.showsClock
                 ? 'Under the screensaver\'s big clock, when it shows one (Screensaver page)'
                 : 'Under the screensaver\'s big clock',
             control: GlassSwitch(
               value: saver.mode == WeatherKeys.saverMode,
               label: 'On the screensaver',
-              onChanged: w.on && saver.showsClock ? e.setSaverWeather : null,
+              onChanged: w.on && saver.showsClock && !e.saverClockBlocked ? e.setSaverWeather : null,
             ),
           ),
+          if (e.doubleClock) DoubleClockLine(e: e),
           const SizedBox(height: Space.s),
           Text(
             'The TV asks Open-Meteo for the weather at most every 30 minutes while Home is showing, never while an app is '

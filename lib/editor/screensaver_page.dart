@@ -71,15 +71,18 @@ class ScreensaverPage extends StatelessWidget {
                 child: _ShowsPick(
                   shows: shows,
                   selected: s.shows == shows,
-                  onTap: () {
-                    if (shows == SaverShows.photo && photo == null) {
-                      chooseWallpaperPhoto(e, slot: PhotoSlot.screensaver);
-                    } else {
-                      e.setSaverShows(shows);
-                    }
-                  },
+                  onTap: shows == SaverShows.clock && e.saverClockBlocked && s.shows != SaverShows.clock
+                      ? null
+                      : () {
+                          if (shows == SaverShows.photo && photo == null) {
+                            chooseWallpaperPhoto(e, slot: PhotoSlot.screensaver);
+                          } else {
+                            e.setSaverShows(shows);
+                          }
+                        },
                 ),
               ),
+            if (e.saverClockBlocked) DoubleClockLine(e: e),
             if (e.openingPhoto && e.openingSlot == PhotoSlot.screensaver && photo == null)
               const PageBusy('Opening the photo'),
             if (e.photoProblem case final problem? when e.problemSlot == PhotoSlot.screensaver)
@@ -200,43 +203,76 @@ class ScreensaverPage extends StatelessWidget {
   }
 }
 
-/// What the screensaver shows: a title and a line under it.
+/// The Home clock is big: the screensaver's own clock isn't offered, since the big clock stays on screen behind it
+/// (the launcher leaves it out of the fade). With both already set, as a theme can have them, a way out.
+class DoubleClockLine extends StatelessWidget {
+  const DoubleClockLine({super.key, required this.e});
+  final EditorController e;
+
+  static const note = 'Your Home clock is already big; it stays on screen behind the screensaver';
+
+  @override
+  Widget build(BuildContext context) {
+    if (!e.doubleClock) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: Space.s),
+        child: Text('$note.', style: Type.bodySmall),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.xs, bottom: Space.s),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MarkLine(mark: const Mark.problem(), title: note),
+          const SizedBox(height: Space.s),
+          AppButton.secondary(label: 'Use the wallpaper instead', expand: true, onPressed: e.useWallpaperSaver),
+        ],
+      ),
+    );
+  }
+}
+
+/// What the screensaver shows: a title and a line under it. Without [onTap] it is greyed out.
 class _ShowsPick extends StatelessWidget {
   const _ShowsPick({required this.shows, required this.selected, required this.onTap});
   final SaverShows shows;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => ChoiceCard(
-    selected: selected,
-    onTap: onTap,
-    semanticLabel: '${shows.title}, ${shows.detail}',
-    padding: const EdgeInsets.symmetric(horizontal: Space.m, vertical: Space.m),
-    child: ExcludeSemantics(
-      child: Row(
-        children: [
-          Icon(
-            switch (shows) {
-              SaverShows.clock => AppIcons.clock,
-              SaverShows.wallpaper => AppIcons.palette,
-              SaverShows.photo => AppIcons.image,
-            },
-            size: 20,
-            color: Palette.white,
-          ),
-          const SizedBox(width: Space.m),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(shows.title, style: Type.label),
-                const SizedBox(height: 2),
-                Text(shows.detail, style: Type.bodySmall),
-              ],
+  Widget build(BuildContext context) => Opacity(
+    opacity: onTap == null ? Palette.disabledOpacity : 1,
+    child: ChoiceCard(
+      selected: selected,
+      onTap: onTap,
+      semanticLabel: '${shows.title}, ${shows.detail}',
+      padding: const EdgeInsets.symmetric(horizontal: Space.m, vertical: Space.m),
+      child: ExcludeSemantics(
+        child: Row(
+          children: [
+            Icon(
+              switch (shows) {
+                SaverShows.clock => AppIcons.clock,
+                SaverShows.wallpaper => AppIcons.palette,
+                SaverShows.photo => AppIcons.image,
+              },
+              size: 20,
+              color: Palette.white,
             ),
-          ),
-        ],
+            const SizedBox(width: Space.m),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(shows.title, style: Type.label),
+                  const SizedBox(height: 2),
+                  Text(shows.detail, style: Type.bodySmall),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );
