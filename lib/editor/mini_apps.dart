@@ -130,7 +130,7 @@ abstract final class MiniApps {
     Color(0xFF3D7BD9),
     Color(0xFF2E9E8F),
     Color(0xFFC0563A),
-    Color(0xFF8A5CC7),
+    Color(0xFF5F8FA6),
     Color(0xFFC79A2E),
     Color(0xFF4F8F3A),
   ];

@@ -1,7 +1,7 @@
 name: tvsetup
 description: "Sets up a calm Home screen on an Android TV over the home network."
 publish_to: 'none'
-version: 0.1.0+1
+version: 1.0.0+2
 
 environment:
   sdk: ^3.13.7
@@ -49,3 +49,5 @@ flutter:
     - assets/launcher/
     # TMDB's own logo, unmodified, from themoviedb.org/about/logos-attribution (Primary short, blue).
     - assets/credits/
+    # The licence texts of what the app carries (fonts, the launcher and themes, the ADB client), in every copy.
+    - licences/

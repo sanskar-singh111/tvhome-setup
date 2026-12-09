@@ -218,8 +218,8 @@ class Installer {
       ),
       const PlannedChange(
         'grants',
-        'Let the launcher read channels and the weather location',
-        'Two permissions: the TV\'s channel list for the Inputs menu, and location for the weather.',
+        'Let the launcher read channels and the Wi-Fi name',
+        'Two permissions: the TV\'s channel list for the Inputs menu, and location, which Android asks of any app that shows the Wi-Fi network\'s name. The launcher never looks up where the TV is.',
       ),
       if (!profile.launcherOnly && !profile.alreadyHome)
         PlannedChange(
@@ -719,14 +719,21 @@ class Installer {
 
   /// Ours becomes Home first; only once Home resolves to it is the stock launcher switched off, and Home is set again
   /// afterwards because Android drops the choice whenever the set of Home apps changes.
+  ///
+  /// Android TV's own launcher (com.google.android.tvlauncher, priority 2) outranks a chosen Home: there the choice is
+  /// accepted but Home still resolves to the stock launcher until it is switched off. Then, and only then, the switch
+  /// goes ahead: the command below sets Home again, checks it, and turns the stock launcher back on when Home lands
+  /// anywhere but ours, so the TV is never left without its Home. Found on tv-clean, a stock Android TV emulator.
   Future<void> takeHome() async {
     final stock = profile.stockLauncher;
     await tv.run('cmd package set-home-activity --user 0 ${launcher.component}');
     var now = await _home();
     log.add('home after set: $now');
-    if (!now.startsWith('${launcher.package}/')) {
+    final outranked = stock != null && packageRe.hasMatch(stock) && now.startsWith('$stock/');
+    if (!now.startsWith('${launcher.package}/') && !outranked) {
       throw StepFailed('The TV did not accept the launcher as Home. Nothing was switched off.');
     }
+    if (outranked) log.add('home: $stock outranks a chosen Home; switching it off with the check that gives it back');
     await _quietOtherLaunchers();
     if (stock != null && packageRe.hasMatch(stock)) {
       // Switching the stock launcher off, setting Home again and checking it, and turning the stock launcher back on
@@ -803,8 +810,9 @@ class Installer {
     }
     log.add('home check: expected $expect, front is $front');
     if (front != expect) {
+      final name = expect == launcher.package ? 'the new launcher' : DeviceProfile.homeName(expect);
       throw StepFailed(
-        'Pressing Home didn\'t open the expected Home screen.',
+        'Pressing Home on the TV didn\'t open $name. Press Home on the remote to see what opens, then try again.',
         detail: 'expected $expect, front $front',
       );
     }
@@ -1008,7 +1016,7 @@ class Installer {
       if (kept.isNotEmpty) log.add('theme: kept the own font already on the TV for ${kept.keys.join(', ')}');
     }
     final problems = t.check();
-    if (problems.isNotEmpty) throw StepFailed('This theme can\'t be used.', detail: problems.join(' '));
+    if (problems.isNotEmpty) throw StepFailed('This theme can\'t be used. ${problems.join(' ')}');
     final p = themePlan(t, remote);
     log.add(
       'theme ${t.manifest.id}: send ${p.send}, delete ${p.delete}${remote == null ? ' (folder not readable, sending all)' : ''}',

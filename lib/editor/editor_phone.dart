@@ -33,6 +33,7 @@ import 'editor_screen.dart';
 import 'mini_tv.dart';
 import 'mini_tv_shelf.dart';
 import 'monitor_page.dart';
+import 'privacy.dart';
 import 'moods_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
@@ -276,6 +277,16 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                 onPressed: () {
                   close();
                   showCredits(this.context);
+                },
+              ),
+              const SizedBox(height: Space.s),
+              AppButton.secondary(
+                label: 'Privacy',
+                icon: AppIcons.shield,
+                expand: true,
+                onPressed: () {
+                  close();
+                  showPrivacy(this.context);
                 },
               ),
             ],

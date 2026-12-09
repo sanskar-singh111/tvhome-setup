@@ -35,7 +35,7 @@ const glowSwatches = [
   Color(0xFF00A8A8),
   Color(0xFF1A98FF),
   Color(0xFF3D5AFE),
-  Color(0xFF9146FF),
+  Color(0xFFB5D334),
   Color(0xFFE91E63),
   Color(0xFFFFFFFF),
 ];

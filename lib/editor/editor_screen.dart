@@ -252,7 +252,7 @@ class _Sidebar extends StatelessWidget {
           ),
           const SizedBox(height: Space.s),
           Center(
-            child: TextLink(label: 'Credits', onPressed: () => showCredits(context)),
+            child: TextLink(label: 'Credits and privacy', onPressed: () => showCredits(context)),
           ),
         ],
       ),

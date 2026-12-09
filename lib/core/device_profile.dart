@@ -264,16 +264,11 @@ class DeviceProfile {
       Capability(
         Support.yes,
         'Home button',
-        wantsHomeKeyService
-            ? 'Will open the launcher. The remote\'s Home key also gets a small helper, which these remotes need.'
-            : 'Will open the launcher.',
+        'Will open the launcher. ${_cap(homeName(stockLauncher))} is switched off, not removed, and Undo everything '
+            'turns it back on.${wantsHomeKeyService ? ' The remote\'s Home key also gets a small helper, which these remotes need.' : ''}',
       ),
-    const Capability(Support.yes, 'Themes', 'Wallpaper, dock and look can be changed.'),
-    const Capability(
-      Support.limited,
-      'Removing apps',
-      'Not in this version. Nothing on the TV is removed or switched off.',
-    ),
+    const Capability(Support.yes, 'Themes', 'Wallpaper, dock, clock, fonts, screensaver and weather can be changed.'),
+    const Capability(Support.limited, 'Removing apps', 'Not in this version: no app on the TV is removed.'),
     if (googleTv)
       const Capability(
         Support.limited,
@@ -282,3 +277,5 @@ class DeviceProfile {
       ),
   ];
 }
+
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);

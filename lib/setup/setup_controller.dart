@@ -42,6 +42,9 @@ extension SetupStepName on SetupStep {
 enum TaskStatus { waiting, running, done, failed }
 
 /// What the app needs from its surroundings: where to keep files, and the launcher it installs.
+/// This app's version, as in pubspec.yaml (a test checks they match); the exported log starts with it.
+const tvSetupVersion = '1.0.0';
+
 class SetupEnvironment {
   const SetupEnvironment({
     required this.supportFolder,
@@ -50,7 +53,7 @@ class SetupEnvironment {
     required this.launcherApk,
     required this.themes,
     this.wallpaperLuminance = const {},
-    this.appVersion = '0.1.0',
+    this.appVersion = tvSetupVersion,
     this.fixedTime,
     this.network,
     this.work = const NoWorkGuard(),
@@ -865,7 +868,9 @@ class SetupController extends ChangeNotifier {
           _journal.write(note);
         } catch (e) {
           progress[c.id] = TaskStatus.failed;
-          failure = e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+          failure = e is StepFailed
+              ? e.message
+              : 'This step failed in a way TV Setup doesn\'t recognise. Export log has what the TV answered.';
           log.add('step ${c.id} failed: $e');
           _changed();
           return;
@@ -923,7 +928,9 @@ class SetupController extends ChangeNotifier {
       return null;
     } catch (e) {
       log.add('undo failed: $e');
-      return e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+      return e is StepFailed
+          ? e.message
+          : 'Undo everything stopped before the end. Try it again; Export log has what the TV answered.';
     } finally {
       undoing = false;
       _changed();
@@ -1042,7 +1049,7 @@ class SetupController extends ChangeNotifier {
     } catch (e) {
       log.add('editor: put on TV failed: $e');
       return (
-        error: e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.',
+        error: e is StepFailed ? e.message : 'Put on TV stopped before the end. The TV keeps its last complete theme. Try again; Export log has the details.',
         keptFonts: const <String, Object?>{},
       );
     }
@@ -1105,7 +1112,9 @@ class SetupController extends ChangeNotifier {
       return null;
     } catch (e) {
       log.add('preview: failed: $e');
-      return e is StepFailed ? e.message : 'Something unexpected went wrong. The exported log has the details.';
+      return e is StepFailed
+          ? e.message
+          : 'The preview stopped early. If the screensaver still shows, press any button on the remote.';
     } finally {
       previewing = false;
       previewLeft = 0;

@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:tvsetup/app.dart';
+import 'package:tvsetup/editor/privacy.dart';
 import 'package:tvsetup/core/adb/tv_link.dart';
 import 'package:tvsetup/core/device_profile.dart';
 import 'package:tvsetup/core/discovery.dart';
@@ -175,6 +176,16 @@ void main() {
   testWidgets('3 model', (t) async => shoot(t, controllerAt(SetupStep.modelCheck), '3-model-check'));
   testWidgets('3c model on Ruska', (t) async {
     await shoot(t, controllerAt(SetupStep.modelCheck, theme: 1), '3c-model-check-ruska');
+  });
+  testWidgets('24 privacy, from Find TV, in the shortest window', (t) async {
+    await shoot(t, controllerAt(SetupStep.findTv), '', size: const Size(960, 640), compare: false);
+    await t.tap(find.text('Privacy'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text(Privacy.summary), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/24-privacy.png'));
   });
   testWidgets('9 buttons, enabled and disabled', (t) async {
     t.view.physicalSize = const Size(1440, 900);
@@ -652,6 +663,17 @@ void main() {
       shoot(t, c, name, size: size, formFactor: FormFactor.phone, compare: compare);
 
   testWidgets('p1 find tv', (t) async => shootPhone(t, controllerAt(SetupStep.findTv), 'p1-find-tv'));
+  testWidgets('p24 privacy on a phone', (t) async {
+    await shootPhone(t, controllerAt(SetupStep.findTv), '', compare: false);
+    await t.ensureVisible(find.text('Privacy'));
+    await t.tap(find.text('Privacy'));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text(Privacy.summary), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p24-privacy.png'));
+  });
   testWidgets('p1b find tv after a cut-off setup', (t) async {
     final c = controllerAt(SetupStep.findTv)
       ..unfinished = UnfinishedSetup(
@@ -1329,7 +1351,7 @@ void main() {
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/21-editor-moods.png'));
 
     // Credits: the app's name first, TMDB's notice and logo last and small.
-    await t.tap(find.text('Credits'));
+    await t.tap(find.text('Credits and privacy'));
     await settle(t);
     expect(find.text('This product uses the TMDB API but is not endorsed or certified by TMDB.'), findsWidgets);
     expect(t.takeException(), isNull);

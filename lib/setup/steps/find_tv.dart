@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../core/discovery.dart';
 import '../../core/setup_journal.dart';
+import '../../editor/privacy.dart';
 import '../../ui/buttons.dart';
 import '../../ui/field.dart';
 import '../../ui/glass.dart';
@@ -116,9 +117,12 @@ class _FindTvStepState extends State<FindTvStep> {
           MarkLine(mark: const Mark.problem(), title: _typedError!),
         ],
         const SizedBox(height: Space.m),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextLink(label: 'Look around without a TV', onPressed: c.openDemo),
+        Wrap(
+          spacing: Space.l,
+          children: [
+            TextLink(label: 'Look around without a TV', onPressed: c.openDemo),
+            TextLink(label: 'Privacy', onPressed: () => showPrivacy(context)),
+          ],
         ),
         _HelpSection(open: _help, platform: _platform, onPlatform: (p) => setState(() => _platform = p)),
       ],

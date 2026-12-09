@@ -16,6 +16,7 @@ import 'package:tvsetup/core/setup_log.dart';
 import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/core/tv_shell.dart';
+import 'package:tvsetup/setup/setup_controller.dart' show tvSetupVersion;
 
 const launcher = LauncherInfo(package: 'com.gathin.tvhome', versionName: '2.6', minSdk: 26);
 
@@ -98,6 +99,11 @@ ThemePack ruska() => ThemePack(
 );
 
 void main() {
+  test('the version in the log is pubspec.yaml\'s', () {
+    final v = RegExp(r'^version: (\S+)\+(\d+)$', multiLine: true).firstMatch(File('pubspec.yaml').readAsStringSync())!;
+    expect(v[1], tvSetupVersion);
+  });
+
   group('device profile', () {
     test('reads the model and the stock launcher', () {
       final info = DeviceInfo.parse(deviceDump());
@@ -520,6 +526,29 @@ void main() {
       },
     );
 
+    test('a stock launcher that outranks a chosen Home is switched off, checked, and kept off only for ours', () async {
+      // Android TV's tvlauncher (priority 2): Home stays with it after set-home-activity, until it is switched off.
+      final tv = _HomeTv(() => 'com.google.android.tvlauncher/.MainActivity', uncut: 'com.gathin.tvhome/.MainActivity');
+      await make(tv).takeHome();
+      expect(
+        tv.commands.where((c) => c.contains('pm disable-user --user 0 com.google.android.tvlauncher')),
+        hasLength(1),
+      );
+
+      // Something else outranking it: nothing is switched off.
+      final other = _HomeTv(() => 'com.example.home/.Main');
+      await expectLater(make(other).takeHome(), throwsA(isA<StepFailed>()));
+      expect(other.commands.where((c) => c.contains('pm disable')), isEmpty);
+
+      // Still the stock launcher once it is off (or anything but ours): it is turned back on.
+      final stuck = _HomeTv(
+        () => 'com.google.android.tvlauncher/.MainActivity',
+        uncut: '@gave-back\nandroid/.Fallback',
+      );
+      await expectLater(make(stuck).takeHome(), throwsA(isA<StepFailed>()));
+      expect(stuck.commands.any((c) => c.contains('pm enable --user 0 com.google.android.tvlauncher')), isTrue);
+    });
+
     test('Home is given back when it lands somewhere else', () async {
       var calls = 0;
       final tv = _HomeTv(
@@ -712,11 +741,15 @@ void main() {
 }
 
 class _HomeTv extends FakeTv {
-  _HomeTv(this.home) : super({});
+  _HomeTv(this.home, {this.uncut = ''}) : super({});
   final String Function() home;
+
+  /// What the one command that switches the stock launcher off prints (its last line is where Home landed).
+  final String uncut;
   @override
   Future<String> run(String command, {Duration timeout = const Duration(seconds: 30)}) async {
     commands.add(command);
+    if (command.contains('pm disable-user')) return uncut;
     return command == homeQuery ? home() : '';
   }
 }

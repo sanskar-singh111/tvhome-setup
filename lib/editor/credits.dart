@@ -9,6 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../ui/buttons.dart';
 import '../ui/dialog.dart';
 import '../ui/tokens.dart';
+import 'privacy.dart';
 
 abstract final class TmdbCredit {
   static const notice = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
@@ -82,7 +83,7 @@ class TmdbNotice extends StatelessWidget {
 /// The Credits dialog: this app's name first and largest, then what it uses, TMDB last and small.
 Future<void> showCredits(BuildContext context) => showGlassDialog<void>(
   context,
-  builder: (context) => GlassDialog(
+  builder: (dialog) => GlassDialog(
     title: 'TV Setup',
     body: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -104,6 +105,15 @@ Future<void> showCredits(BuildContext context) => showGlassDialog<void>(
         const TmdbNotice(),
       ],
     ),
-    actions: [AppButton(label: 'Close', onPressed: () => Navigator.of(context).pop())],
+    actions: [
+      AppButton.secondary(
+        label: 'Privacy',
+        onPressed: () {
+          Navigator.of(dialog).pop();
+          showPrivacy(context);
+        },
+      ),
+      AppButton(label: 'Close', onPressed: () => Navigator.of(dialog).pop()),
+    ],
   ),
 );

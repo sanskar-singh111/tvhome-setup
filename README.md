@@ -3,9 +3,76 @@
 A Windows, macOS and Android app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
 installs the launcher, makes it Home, applies a theme, and can put everything back with Undo everything.
 
-Phase 1 is in progress and Phase 2, the Android phone app, has started. The setup flow works end to end against the
-Android TV emulator from the desktop and from an Android phone emulator, and the editor has its live mini TV; the rest
-of the editor and packaging are still to come.
+Version 1.0.0: setup, the editor's nine pages, TV Monitor and Undo everything, on macOS, Windows and Android phones.
+
+## Install
+
+TV Setup isn't in any app store, so each system asks once whether you trust it.
+
+**Android phone** (Android 8 or newer). Use `app-arm64-v8a-release.apk`; only a 32-bit phone from before about 2017
+needs `app-armeabi-v7a-release.apk`.
+
+1. Send the APK to the phone, with LocalSend or by copying it into Downloads.
+2. Tap it in LocalSend, or in the Files app. Android says it isn't allowed to install apps from there: tap
+   **Settings**, turn on **Allow from this source**, go back and tap **Install**.
+   (Later: Settings > Apps > Special app access > Install unknown apps.)
+3. If Google Play Protect warns about an unknown app, tap **More details**, then **Install anyway**.
+4. The first time TV Setup looks for your TV, Android may ask to let it find devices on your network. Allow it.
+
+**Mac** (macOS 12 or newer). The app isn't notarized by Apple, so macOS blocks it the first time.
+
+1. Unzip `TV-Setup-macos.zip` and drag **TV Setup** into Applications.
+2. On macOS 14 or older: right-click (or Control-click) TV Setup, choose **Open**, then **Open** again.
+3. On macOS 15 or newer, right-click > Open no longer offers that. Open TV Setup once and close the warning, then go
+   to **System Settings > Privacy & Security**, scroll down to "TV Setup was blocked", click **Open Anyway**, enter
+   your password and click **Open**.
+
+macOS only asks once. If it asks to let TV Setup find devices on your local network, click **Allow**.
+
+**Windows** (Windows 10 or 11, 64-bit).
+
+1. Unzip `TV-Setup-windows.zip` somewhere you keep apps, and keep the whole folder together.
+2. Open `tvsetup.exe`. SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**.
+3. If Windows Firewall asks, allow TV Setup on **Private networks** (your home Wi-Fi), so it can find the TV.
+
+### Turning on debugging on the TV
+
+TV Setup talks to the TV the way Android's own developer tools do, so the TV needs Developer options and USB
+debugging on. It's switched off again at the end (TV Setup reminds you).
+
+| TV | Developer options | Then |
+|---|---|---|
+| Google TV (Chromecast with Google TV, newer Sony, TCL and Xiaomi models) | Settings > System > About, select **Android TV OS build** 7 times | Settings > System > Developer options: **USB debugging** on. On Android 12 or newer also **Wireless debugging**; TV Setup then asks for its pairing code. |
+| Xiaomi Mi TV and Mi Box (PatchWall, Android TV) | Settings > Device Preferences > About, select **Build** 7 times | Device Preferences > Developer options: **USB debugging** on, and **Network debugging** if it's there. |
+| Sony Bravia (Android TV, before 2021) | Settings > Device Preferences > About, select **Build** 7 times | Device Preferences > Developer options: **USB debugging** on. |
+| TCL (Android TV) | Settings > Device Preferences > About, select **Build** 7 times | Device Preferences > Developer options: **USB debugging** on, and **Network debugging** if it's there. |
+| Any other Android TV | Settings > Device Preferences (or System) > About, select **Build** 7 times, until it says you are a developer | Developer options, next to About: **USB debugging** on. |
+| Fire TV | Settings > My Fire TV > About, select the device's name 7 times | My Fire TV > Developer options: **ADB debugging** on. Fire TV keeps its own Home; the launcher opens from your apps. |
+
+Then, in TV Setup, Find TV lists the TV (or type the
+address from the TV's network settings), and the TV asks **Allow USB debugging?**: tick **Always allow from this
+computer** and choose **Allow**. When you're done, turn USB debugging (and Network or Wireless debugging) off again in
+Developer options; turn it on again whenever you want to change the theme.
+
+## Privacy
+
+TV Setup has no account, no ads, no analytics and no tracking. It sends nothing about you or how you use it. The app
+has the same text under Privacy (on Find TV, in Credits and privacy on a computer, in More on a phone;
+`lib/editor/privacy.dart`).
+
+- **Kept in the system's secret store:** the ADB key that lets this device talk to the TV, the TMDB key and the TMDB
+  sign-in (Keychain on a Mac, Credential Manager on Windows, encrypted with an Android Keystore key on a phone). Never
+  in a file, the log or on the TV.
+- **Kept in TV Setup's own folder:** how each TV was before setup and a copy of its theme (for Undo everything), the
+  watchlist and its posters, the TV's app pictures, which theme choice was made per TV, and a log with no addresses,
+  names or keys. Android's backup leaves all of it out.
+- **Sent only to the TV:** your own photos and fonts. They stay in memory, are never saved on this device, and photos
+  go as a fresh JPEG with no location, camera details or date.
+- **Servers:** the TV on the home network; TMDB (`api.themoviedb.org`, `api.tmdb.org` as its fallback,
+  `image.tmdb.org` for posters, `www.themoviedb.org` for the sign-in page) for the watchlist, with what you search for
+  and your key (where a title streams is picked from TMDB's answer on this device, so the country isn't sent); and
+  Open-Meteo's geocoding (`geocoding-api.open-meteo.com`) with only the place name you type on the Weather page.
+  Nothing else. The TV itself asks Open-Meteo for the weather of the place chosen; the launcher never calls TMDB.
 
 ## How it talks to the TV
 
@@ -399,7 +466,7 @@ Put on TV, the playback check, the backup and Undo everything are the same as on
 scenes go first and config.json last. `test/watchlist_test.dart` covers the key, Check key's answers, the keys and the
 lineup, the cards, the pictures, the page's state, the draft and the removals, with a fake TMDB and placeholder
 pictures drawn in code (`test/support/posters.dart`): no real TMDB image is in the repository. The screenshots are
-`20-editor-watchlist-no-key`, `20b-editor-watchlist`, `21-editor-moods`, `22-credits`, `p21-editor-watchlist` and
+`20-editor-watchlist-no-key`, `20b-editor-watchlist`, `21-editor-moods`, `22-credits`, `24-privacy`, `p24-privacy`, `p21-editor-watchlist` and
 `p22-editor-moods`. `tool/emulator_watchlist_test.dart` (tv-preview only, the same fake TMDB and placeholders) puts
 the watchlist and the cards on the TV, checks the key isn't there, opens both with the remote, takes a title off "on
 the TV", and checks Undo everything.
@@ -586,7 +653,7 @@ lib/
              host_services.dart)
   setup/     the six setup steps and their controller
   editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather, Watchlist and Moods pages,
-             TV Monitor, the credits, the photo preparation, the room the big clock has under the top bar, and the mini TV
+             TV Monitor, the credits, Privacy, the photo preparation, the room the big clock has under the top bar, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
   platform/  the OS around the app: power, frame times, Save dialog, photo and font pickers, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox
@@ -644,4 +711,8 @@ new launcher becomes Home in its place, setup can copy its theme across, and Und
   streams comes from JustWatch, through TMDB.
 - The watchlist and moods: ported from TV Studio.
 
-The licence texts are in `licences/`.
+- Weather places: [Open-Meteo](https://open-meteo.com) (data CC BY 4.0), credited in the app's Credits.
+- Icons: Material Icons, Apache 2.0, through Flutter. The app icon, the Night Wave and every placeholder picture in
+  the tests are drawn in code.
+
+The licence texts are in `licences/`, and the app carries them in every copy (they're bundled as assets).
