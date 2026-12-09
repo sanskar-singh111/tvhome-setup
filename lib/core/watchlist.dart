@@ -232,6 +232,36 @@ class WatchlistData {
 
   static const maxTitles = 140;
 
+  /// Importing a TMDB watchlist into [have]: the titles not on it yet, in [incoming]'s order, as many as fit under
+  /// [maxTitles]. The list's own titles keep their places (the person may have ordered them); new ones go at the end.
+  static ({List<TmdbTitle> add, int already, int noRoom}) importPlan(List<WatchTitle> have, List<TmdbTitle> incoming) {
+    final seen = {for (final t in have) t.key};
+    final add = <TmdbTitle>[];
+    var already = 0, noRoom = 0;
+    for (final t in incoming) {
+      if (seen.contains(t.key)) {
+        if (have.any((h) => h.key == t.key)) already++;
+        continue;
+      }
+      seen.add(t.key);
+      if (have.length + add.length >= maxTitles) {
+        noRoom++;
+      } else {
+        add.add(t);
+      }
+    }
+    return (add: add, already: already, noRoom: noRoom);
+  }
+
+  /// TMDB keeps films and shows apart, each oldest first; they come in turn, one of each, then the rest of the
+  /// longer one (as TV Studio reads it).
+  static List<TmdbTitle> interleave(List<TmdbTitle> movies, List<TmdbTitle> shows) => [
+    for (var i = 0; i < movies.length || i < shows.length; i++) ...[
+      if (i < movies.length) movies[i],
+      if (i < shows.length) shows[i],
+    ],
+  ];
+
   Map<String, Object?> toJson() => {
     'titles': [for (final t in titles) t.toJson()],
     'settings': settings,

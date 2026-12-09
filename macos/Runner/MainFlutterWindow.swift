@@ -62,7 +62,14 @@ class MainFlutterWindow: NSWindow {
     // Opens a folder of the app's own (the backups) in Finder, for the Dart side (lib/platform/reveal.dart).
     let files = FlutterMethodChannel(
       name: "tvsetup/files", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    // openLink: TMDB's sign-in page in the person's browser (lib/platform/open_link.dart), https on themoviedb.org only.
     files.setMethodCallHandler { call, result in
+      if call.method == "openLink", let text = call.arguments as? String, let url = URL(string: text),
+        url.scheme == "https", url.host == "www.themoviedb.org"
+      {
+        result(NSWorkspace.shared.open(url))
+        return
+      }
       guard call.method == "reveal", let path = call.arguments as? String else {
         result(FlutterMethodNotImplemented)
         return

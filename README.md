@@ -358,6 +358,29 @@ and tells a wrong key (TMDB answers 401) from TMDB being out of reach: no answer
 TMDB's JSON, on both `api.themoviedb.org` and `api.tmdb.org`. Some Indian ISPs block TMDB; the message suggests
 another network or Private DNS on this device.
 
+**Import my TMDB watchlist** brings in the films and shows on the person's own TMDB watchlist, read only, through
+TMDB's v4 sign-in: the app asks TMDB for a request token (signed with the person's Read Access Token: TMDB doesn't
+take a v3 API key for this, and the page says so), opens `themoviedb.org/auth/access` in the person's own browser,
+where they sign in to TMDB if asked and press Approve, and swaps the approved token for their access token. Their
+password only ever goes to TMDB's website, never through this app. While it waits the app asks TMDB every 4 seconds
+(and as soon as it comes back to the front) whether the token is approved, for the 15 minutes TMDB keeps one; I've
+approved it asks at once, Open again and Copy link help when the browser is elsewhere. The access token and the account
+id are kept in the secret store under `tmdb-user`, next to the key, and never go to the log, a file, the screen or the
+TV; the username isn't even asked for. With them the app reads `/4/account/<id>/movie/watchlist` and `/tv/watchlist`,
+every page, oldest first, and never writes to TMDB. Titles already on the list keep their places (the person may have
+ordered them); the new ones go at the end, films and shows in turn, each once, up to the TV's 140; the page says how many
+were added, how many were already there and how many didn't fit, and the log has only those counts. Import again does
+the same, so nothing is doubled. **Sign out of TMDB** forgets the sign-in here and ends it on TMDB too
+(`DELETE /4/auth/access_token`); one TMDB no longer accepts is forgotten and the page says to sign in again. TMDB's
+website is blocked by some Indian ISPs (JioFiber among them), like its API: as the sign-in starts the app checks
+whether `www.themoviedb.org` answers on this network, and when it doesn't it says so and suggests mobile data (or a
+phone's hotspot on a computer) or Private DNS (or 1.1.1.1 / 8.8.8.8 on a computer); the same advice stays under the
+waiting line in case the browser's network differs. Opening the page uses Android's browser intent, `NSWorkspace` on a
+Mac and `url.dll` on Windows, for https pages on `www.themoviedb.org` only (`lib/platform/open_link.dart`).
+`test/tmdb_import_test.dart` covers the sign-in, the pages, the merge, the secret store, Sign out and a blocked site with
+a fake TMDB (`test/support/tmdb_account.dart`); the screenshots are `20c-editor-watchlist-tmdb-approve`,
+`20d-editor-watchlist-tmdb-imported`, `p21b-editor-watchlist-tmdb-approve` and `p21c-editor-watchlist-tmdb-imported`.
+
 **The page.** Search sends only the words typed; each result can be added. A title's app is where TMDB's watch
 providers (JustWatch's data, for this device's country) say it streams, if the TV has that app, else YouTube's search;
 OK on the TV opens the app at a search for the title (TV Studio's links, Netflix with its fresh-task flags). Titles
@@ -389,8 +412,10 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
   step bar (`lib/setup/step_bar.dart`), and buttons sit side by side when they fit, else stacked full width with the
   main one at the bottom (`lib/ui/row_or_stack.dart`). The editor (`lib/editor/editor_phone.dart`) has the TV's name and
   a More button on top, then the mini TV, theme picks and Put on TV, and Adjust as a glass sheet that rises to just
-  under the mini TV. The sheet's header shows the theme's name (", changed" once edited) above the scrolling tabs, so
-  it stays in view on the narrowest phones. Closed, the sheet shows its header above Android's navigation bar (three buttons or the gesture
+  under the mini TV. The sheet's header shows the theme's name (", changed" once edited) above the nine pages' names, all
+  in two rows (Adjust, Dock, Wallpaper, Clock, Fonts; then Screensaver, Weather, Watchlist, Moods), so any page is one
+  tap away with nothing to scroll sideways; on the narrowest phones, or with large text, every name shrinks by the same
+  amount rather than wrap. Closed, the sheet shows its header above Android's navigation bar (three buttons or the gesture
   handle) and its glass runs on underneath; its controls are painted only once it moves. Phones stay upright. Tablets
   get the desktop layout.
 - **Back in the editor** never closes the app (`lib/editor/editor_back.dart`): it closes the sheet if it is open, then
@@ -428,18 +453,44 @@ time (more as the phone warms up), so everything is measured against that floor.
   (a stencil pass each). The bar now has no shadow on phones (it sits on the wave's near-black top), and glass paints
   its blurred copy as one rounded rectangle through an image shader, with no clip. After: 6.0 to 6.8 ms on average,
   so the moving Night Wave stays (the still background with a glow pulse was the fallback above about 8 ms).
-- **Editor:** it asks Android for 60 Hz while open (the window's preferred refresh rate; the default again on leaving, so 120 Hz elsewhere). It draws no frames at rest. Redrawn on purpose, a frame costs about 16 to 19 ms there, spread across
-  everything (the mini TV about 5.5 ms, the rest of the page about 4.5 ms, the wallpaper and the floor the remainder).
-  While something moves it measured 8.2 ms on average with the sheet moving (p95 12.4) and 10.6 ms switching themes
-  (p95 18.7). The editor's titles have a sharp 1 px shadow on phones instead of a blurred one, and the dock's tiles
-  are drawn without rounded clips. Drawing the page once into a picture while the sheet moves (`SnapshotWidget`) was
-  tried and measured worse (11.2 ms, p95 24.3): each motion's first frame pays for a full offscreen picture.
+- **Editor:** 60 Hz at rest and 120 Hz while a finger is down and for a second after. It asks for a display mode,
+  not just a refresh rate: on this phone Android 16 ignores the window's preferred refresh rate
+  (`dumpsys display`: `mIgnorePreferredRefreshRate: true`) and, left alone, keeps the app at 60 Hz. It draws no
+  frames at rest. Redrawn on purpose, a frame costs 18 to 21 ms there, and the mini TV is the largest part (6 to 8 ms;
+  its dock about 4 ms): with Impeller every layer is drawn again on every frame, RepaintBoundary or not. So while a
+  finger is down the mini TV is drawn from a still picture of itself (`lib/ui/still_picture.dart`), taken at rest
+  once it has held still for 0.3 s and dropped the moment anything on it changes; a slider that changes the mini TV
+  shows it live. At rest it's drawn live, so it's sharp wherever it stops. (Snapshotting the whole page the moment
+  the sheet moved was tried before and was worse: the first frame of every motion paid for the picture.)
+- **The sheet's page picker** (9 Dec): the old row of nine names scrolled sideways under a fade mask. Same actions,
+  before | after, frame time in ms (the longer of build and raster), average / p95 / frames over 8 ms:
+
+  | | before | after |
+  |---|---|---|
+  | switching pages (20 taps) | 10.0 to 10.2 / 14.4 / 90 to 95 % | 5.1 to 5.2 / 8.4 to 21.9 / 5 to 10 % |
+  | scrolling a page | 8.7 to 12.4 / 17.4 to 18.8 / 29 to 61 % | 3.9 to 4.0 / 4.9 to 5.1 / 0 to 1 % |
+  | dragging the sheet | 9.3 to 10.0 / 17.8 to 18.3 / 33 to 39 % | 3.0 to 3.3 / 4.1 to 4.3 / 0 to 1 % |
+  | swiping the row of names | 14.0 to 15.2 / 20.5 / 75 to 86 % | (no row to swipe) |
+
+  Two sessions of each on the phone (a third of the after build gave the same). A page switch is a single frame: its
+  build time fell from about 9 ms to 3.7 to 5.1 ms (the part above the sheet is no longer rebuilt when only the page
+  changes; p95 of 20 frames is close to their worst one). For moving things, most of the gain is the 120 Hz rate:
+  with frames coming twice as often the GPU runs faster. The still mini TV adds the rest: with it turned off
+  (`TVSETUP_NO_STILL=true`), scrolling measured 5.0 / 6.1 ms and dragging the sheet 4.6 / 7.8 ms.
 
 **Profiling on a phone:** `flutter build apk --profile --target-platform android-arm64 --dart-define=TVSETUP_PROFILE=true`
 installs as `io.github.sanskar_singh111.tvsetup.profile`, next to the release app. It keeps the screen on, forces 30
 frames a second, turns parts of the screen off one after another on Find TV and in the editor
 (`lib/ui/profile_knobs.dart`), and prints each variant's frame times to logcat (`adb logcat -s flutter:I | grep
 PROFILE`). Without the define all of it is compiled out.
+
+Add `--dart-define=TVSETUP_TOUCH=true` for a touch recording instead: no variants and no forced frames, the editor
+prints every real frame's build and raster time with what was happening (`switch`, `sheet`, `touch`, `idle`) while
+you, or `adb shell input`, use it. Where macOS won't run the profile build's `gen_snapshot` (Gatekeeper blocked it on
+9 Dec), a release build measures the same: `TVSETUP_ANDROID_ID_SUFFIX=.measure flutter build apk --release
+--target-platform android-arm64 --dart-define=TVSETUP_PROFILE=true --dart-define=TVSETUP_TOUCH=true` installs as
+`io.github.sanskar_singh111.tvsetup.measure`, signed with the debug key, never in the real app's place. Keep adb to
+the phone's USB serial (`adb -s`) with `ADB_MDNS_AUTO_CONNECT` off, so it can't reach a TV on the same Wi-Fi.
 
 ### Building and signing
 

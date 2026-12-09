@@ -3,6 +3,7 @@ package io.github.sanskar_singh111.tvsetup
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -25,6 +26,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.PluginRegistry
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /**
  * The app's own platform code, on two channels:
@@ -155,15 +157,48 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
                 a?.runOnUiThread {
                     val lp = a.window.attributes
                     lp.preferredRefreshRate = hz
+                    // Some phones ignore preferredRefreshRate (Android 16 on an iQOO Neo 7: dumpsys display says
+                    // mIgnorePreferredRefreshRate: true) but follow a display mode, so ask for the nearest one too.
+                    lp.preferredDisplayModeId = if (hz > 0) displayModeNear(a, hz) else 0
                     a.window.attributes = lp
                 }
                 result.success(null)
             }
+            "openLink" -> openLink(call.argument<String>("url"), result)
             "deviceClass" -> result.success(deviceClass())
             "saveDocument" -> saveDocument(call, result)
             "pickPhoto" -> pickPhoto(result)
             "pickFont" -> pickFont(result, call.argument<Int>("maxBytes") ?: MAX_FONT_BYTES)
             else -> result.notImplemented()
+        }
+    }
+
+    /** TMDB's sign-in page in the person's browser (lib/platform/open_link.dart); https on themoviedb.org only. */
+    /** The display mode at the screen's current resolution whose refresh rate is nearest [hz]; 0 (none) if unknown. */
+    private fun displayModeNear(a: Activity, hz: Float): Int {
+        val display = (if (Build.VERSION.SDK_INT >= 30) a.display else null)
+            ?: @Suppress("DEPRECATION") a.windowManager.defaultDisplay
+            ?: return 0
+        val now = display.mode
+        return display.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .minByOrNull { abs(it.refreshRate - hz) }
+            ?.modeId ?: 0
+    }
+
+    private fun openLink(url: String?, result: MethodChannel.Result) {
+        val uri = url?.let { Uri.parse(it) }
+        if (uri == null || uri.scheme != "https" || uri.host != "www.themoviedb.org") {
+            result.success(false)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+            val a: Activity? = activity?.activity
+            if (a != null) a.startActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            result.success(true)
+        } catch (e: ActivityNotFoundException) {
+            result.success(false)
         }
     }
 

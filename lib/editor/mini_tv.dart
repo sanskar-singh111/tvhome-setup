@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/widgets.dart';
 
@@ -39,6 +40,7 @@ import 'home_look.dart';
 import 'mini_apps.dart';
 import 'weather_look.dart';
 import '../ui/profile_knobs.dart';
+import '../ui/still_picture.dart';
 
 /// A photo being cropped: the picture, the part of it the TV shows, and whether it's moving (a finger or the mouse on
 /// the crop): while it moves the wallpaper is drawn straight from the photo on each frame instead of being baked.
@@ -61,7 +63,12 @@ class MiniTv extends StatefulWidget {
     this.saverPhoto,
     this.wakeShown = 0,
     this.clockLimit = false,
+    this.still,
   });
+
+  /// While this is true (someone is touching the phone editor), the screen is drawn from a still picture of itself
+  /// whenever nothing on it is moving (see still_picture.dart). Null: always drawn live.
+  final ValueListenable<bool>? still;
 
   /// The theme's config.json as edited.
   final Map<String, Object?> config;
@@ -424,7 +431,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
       builder: (context, box) {
         final scale = box.maxWidth / HomeLayout.screen.width;
         _schedulePreload(Size(box.maxWidth, box.maxWidth * 9 / 16), scale, dpr);
-        Widget layer(CustomPainter p) => RepaintBoundary(
+        Widget layer(CustomPainter p) => StillBoundary(
           child: CustomPaint(size: Size(box.maxWidth, box.maxWidth * 9 / 16), painter: p),
         );
         // What the idle fade takes away (everything but the wallpaper and the big clock), the dock sliding with
@@ -442,7 +449,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
           },
         );
         final text = !(profiling && Knobs.miniNoText);
-        return ClipRect(
+        final clipped = ClipRect(
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -526,6 +533,8 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
             ],
           ),
         );
+        final still = widget.still;
+        return still == null ? clipped : StillPicture(use: still, child: clipped);
       },
     );
     final labelled = Semantics(

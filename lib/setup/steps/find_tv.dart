@@ -37,7 +37,7 @@ class _FindTvStepState extends State<FindTvStep> {
   void initState() {
     super.initState();
     if (c.found.isEmpty && !c.scanning) WidgetsBinding.instance.addPostFrameCallback((_) => c.startScan());
-    if (profiling) {
+    if (profiling && !touchProfiling) {
       // After the scan's spinner has stopped.
       Future<void>.delayed(const Duration(seconds: 8), () {
         ProfileRun.start('find tv', [

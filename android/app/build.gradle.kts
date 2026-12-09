@@ -47,6 +47,9 @@ android {
 
     buildTypes {
         release {
+            // Measuring builds (README, "Profiling on a phone") set TVSETUP_ANDROID_ID_SUFFIX=.measure: they install next
+            // to the real app, signed with the debug key, never in its place.
+            System.getenv("TVSETUP_ANDROID_ID_SUFFIX")?.let { applicationIdSuffix = it }
             // CI sets TVSETUP_ANDROID_UNSIGNED=1: its APKs are for checking only and carry no signature at all.
             signingConfig = if (System.getenv("TVSETUP_ANDROID_UNSIGNED") == "1") null
                 else signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")

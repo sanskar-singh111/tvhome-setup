@@ -6,6 +6,12 @@
 // "tmdb-key", shown only masked, sent only to TMDB from this device. Never to the TV (the launcher has no use for it),
 // never to the log, never to a file. Without a key the watchlist and the mood cards are off.
 //
+// Import my TMDB watchlist: TMDB's own v4 sign-in. The app asks TMDB for a request token, the person approves it on
+// themoviedb.org in their own browser (their password goes only to TMDB), and the app swaps it for their access
+// token, which is kept in the secret store under "tmdb-user" next to the key. With it the app only reads their
+// watchlist (films and shows); it never changes anything on TMDB. The token, the account id and the username never
+// go to the log, a file or the screen. Sign out of TMDB forgets it here and ends it on TMDB too.
+//
 // The list and settings are kept in the support folder (watchlist.json), the pictures made for the TV beside it
 // (watchlist-pictures/), so they survive a restart; the posters TMDB serves are fetched once per title.
 import 'dart:async';
@@ -18,15 +24,20 @@ import '../core/secrets/secret_store.dart';
 import '../core/setup_log.dart';
 import '../core/tmdb.dart';
 import '../core/watchlist.dart';
+import '../platform/open_link.dart';
 
 /// Where the key stands, for the page.
 enum KeyState { loading, none, saved, checking, works }
+
+/// Where the person's TMDB sign-in stands, for the page.
+enum SignIn { loading, out, starting, waiting, finishing, signedIn }
 
 class WatchlistState extends ChangeNotifier {
   WatchlistState({required this.secrets, required this.folder, required this.log, this.appsOnTv}) {
     data = WatchlistData.load(_file);
     _loadPictures();
     _loadKey();
+    _loadUser();
   }
 
   final SecretStore? secrets;
@@ -40,6 +51,12 @@ class WatchlistState extends ChangeNotifier {
   static TmdbClient client = TmdbClient();
   static Future<TitlePictures> Function(TmdbClient client, TmdbTitle t) makePictures = _fromTmdb;
   static String region = regionOf(Platform.localeName);
+
+  /// Opens TMDB's approve page in the browser; tests put their own here.
+  static Future<bool> Function(Uri url) openPage = openLink;
+
+  /// How often the app asks TMDB whether the person has approved yet, while it waits.
+  static Duration approvalPoll = const Duration(seconds: 4);
 
   static const secretName = 'tmdb-key';
 
@@ -57,6 +74,7 @@ class WatchlistState extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _searchTimer?.cancel();
+    _poll?.cancel();
     super.dispose();
   }
 
@@ -164,6 +182,255 @@ class WatchlistState extends ChangeNotifier {
       log.add('watchlist: check key: ${p.kind.name}');
     }
     if (!_disposed) notifyListeners();
+  }
+
+  // ---- the person's TMDB sign-in, and importing their watchlist ----
+
+  TmdbUser? _user;
+  SignIn signIn = SignIn.loading;
+
+  /// What went wrong signing in or importing, in words; null when nothing did.
+  String? signInProblem;
+
+  /// The approve page, while the app waits for the person to approve it.
+  Uri? approvePage;
+
+  /// False when TMDB's website didn't answer on this network as the sign-in started (some ISPs block it).
+  bool siteReachable = true;
+
+  /// True when the sign-in could only be kept for this session (no secret store here, or it failed).
+  bool userInMemoryOnly = false;
+
+  bool importing = false;
+
+  /// What the last import did, in words.
+  String? imported;
+
+  String? _requestToken;
+  Timer? _poll;
+  DateTime? _asked;
+
+  bool get signedIn => _user != null;
+
+  /// Signing in needs the app's API Read Access Token; a v3 API key can't ask TMDB for a sign-in.
+  bool get keyCanSignIn => _key?.readToken ?? false;
+
+  Future<void> _loadUser() async {
+    try {
+      _user = TmdbUser.fromSecret(await secrets?.read(TmdbClient.userSecret));
+    } catch (e) {
+      log.add('watchlist: the TMDB sign-in couldn\'t be read: ${e.runtimeType}');
+    }
+    // A sign-in started meanwhile is left as it is.
+    if (signIn == SignIn.loading) signIn = _user == null ? SignIn.out : SignIn.signedIn;
+    if (_user != null) log.add('watchlist: signed in to TMDB');
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Import my TMDB watchlist: signs in first if needed (opening TMDB's approve page), else imports at once.
+  Future<void> importFromTmdb() async {
+    if (_user != null) return _import();
+    await startSignIn();
+  }
+
+  /// Step 1 and 2 of TMDB's sign-in: a request token, and its approve page opened in the browser. Then the app asks
+  /// TMDB every few seconds whether it's approved, for up to 15 minutes (as long as TMDB keeps the token).
+  Future<void> startSignIn() async {
+    final k = _key;
+    if (k == null || signIn == SignIn.starting || signIn == SignIn.finishing) return;
+    signInProblem = null;
+    imported = null;
+    if (!k.readToken) {
+      signInProblem = TmdbProblem.needsReadToken.message;
+      notifyListeners();
+      return;
+    }
+    signIn = SignIn.starting;
+    notifyListeners();
+    try {
+      final reach = client.siteReachable();
+      final token = await client.requestToken(k);
+      siteReachable = await reach;
+      _requestToken = token;
+      approvePage = TmdbClient.approvePage(token);
+      _asked = DateTime.now();
+      signIn = SignIn.waiting;
+      log.add('watchlist: TMDB sign-in started${siteReachable ? '' : ', themoviedb.org didn\'t answer here'}');
+      if (!_disposed) notifyListeners();
+      await openApprovePage();
+      _poll?.cancel();
+      _poll = Timer.periodic(approvalPoll, (_) => _checkApproved());
+    } on TmdbProblem catch (p) {
+      signIn = _user == null ? SignIn.out : SignIn.signedIn;
+      signInProblem = p.message;
+      log.add('watchlist: TMDB sign-in: ${p.kind.name}');
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Opens the approve page (again). False when no browser could be asked.
+  Future<bool> openApprovePage() async {
+    final page = approvePage;
+    if (page == null) return false;
+    final ok = await openPage(page);
+    if (!ok) log.add('watchlist: no browser opened TMDB\'s page');
+    return ok;
+  }
+
+  Future<void> _checkApproved() async {
+    if (signIn != SignIn.waiting) return;
+    if (_asked != null && DateTime.now().difference(_asked!) > const Duration(minutes: 15)) {
+      cancelSignIn(problem: TmdbProblem.linkExpired.message);
+      return;
+    }
+    await finishSignIn(quiet: true);
+  }
+
+  /// Step 3: swaps the approved request token for the person's access token, keeps it, then imports. [quiet] is the
+  /// periodic check: "not approved yet" is no news then.
+  Future<void> finishSignIn({bool quiet = false}) async {
+    final k = _key, token = _requestToken;
+    if (k == null || token == null || signIn != SignIn.waiting) return;
+    signIn = SignIn.finishing;
+    if (!quiet) signInProblem = null;
+    if (!_disposed) notifyListeners();
+    final TmdbUser user;
+    try {
+      user = await client.accessToken(k, token);
+    } on TmdbProblem catch (p) {
+      if (_disposed || signIn != SignIn.finishing) return;
+      if (p.kind == TmdbFailure.notApproved || (quiet && p.kind != TmdbFailure.linkExpired)) {
+        signIn = SignIn.waiting;
+        if (!quiet) signInProblem = p.message;
+      } else {
+        cancelSignIn(problem: p.message);
+        log.add('watchlist: TMDB sign-in: ${p.kind.name}');
+        return;
+      }
+      notifyListeners();
+      return;
+    }
+    if (_disposed || signIn != SignIn.finishing) return;
+    _poll?.cancel();
+    _requestToken = null;
+    approvePage = null;
+    userInMemoryOnly = false;
+    try {
+      final s = secrets;
+      if (s == null) {
+        userInMemoryOnly = true;
+      } else {
+        await s.write(TmdbClient.userSecret, user.toSecret());
+      }
+    } catch (e) {
+      userInMemoryOnly = true;
+      log.add('watchlist: the TMDB sign-in couldn\'t go into ${secrets?.label}: ${e.runtimeType}');
+    }
+    _user = user;
+    signIn = SignIn.signedIn;
+    signInProblem = null;
+    log.add(
+      'watchlist: signed in to TMDB${userInMemoryOnly ? ' for this session only' : ' (kept in ${secrets!.label})'}',
+    );
+    notifyListeners();
+    await _import();
+  }
+
+  /// Stops waiting for the approval.
+  void cancelSignIn({String? problem}) {
+    _poll?.cancel();
+    _requestToken = null;
+    approvePage = null;
+    signIn = _user == null ? SignIn.out : SignIn.signedIn;
+    signInProblem = problem;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Reads the person's TMDB watchlist and adds what isn't on the list yet, at the end, in the order they added it on
+  /// TMDB; the list's own titles keep their places. Read only: nothing on TMDB changes.
+  Future<void> _import() async {
+    final user = _user;
+    if (user == null || importing) return;
+    importing = true;
+    signInProblem = null;
+    imported = null;
+    notifyListeners();
+    try {
+      final w = await client.watchlist(user);
+      if (_disposed) return;
+      final plan = WatchlistData.importPlan(data.titles, WatchlistData.interleave(w.movies, w.shows));
+      for (final t in plan.add) {
+        data.titles.add(WatchTitle(t));
+      }
+      final total = w.movies.length + w.shows.length;
+      imported = total == 0
+          ? 'Your TMDB watchlist is empty.'
+          : [
+              plan.add.isEmpty
+                  ? 'Nothing new on your TMDB watchlist'
+                  : 'Added ${_count(plan.add.length)} from your TMDB watchlist',
+              if (plan.already > 0) '${_count(plan.already)} ${plan.already == 1 ? 'was' : 'were'} already here',
+              if (plan.noRoom > 0) '${_count(plan.noRoom)} didn\'t fit (the TV takes ${WatchlistData.maxTitles})',
+            ].join('; ');
+      imported = '${imported!.replaceAll(RegExp(r'\.$'), '')}.';
+      // Counts only: never a title, the account or the token.
+      log.add(
+        'watchlist: imported from TMDB: ${w.movies.length} films and ${w.shows.length} shows there, '
+        '${plan.add.length} added, ${plan.already} already here, ${plan.noRoom} over the limit',
+      );
+      if (plan.add.isNotEmpty) {
+        if (!data.settings.containsKey(WatchlistKeys.watchlist)) data.settings[WatchlistKeys.watchlist] = true;
+        _changed();
+        unawaited(_prepareImported(plan.add));
+      }
+    } on TmdbProblem catch (p) {
+      if (_disposed) return;
+      signInProblem = p.message;
+      log.add('watchlist: TMDB import: ${p.kind.name}');
+      if (p.kind == TmdbFailure.signedOut) await _forgetUser();
+    } finally {
+      importing = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  static String _count(int n) => '$n ${n == 1 ? 'title' : 'titles'}';
+
+  /// Each imported title's app and pictures, three titles at a time.
+  Future<void> _prepareImported(List<TmdbTitle> added) async {
+    var next = 0;
+    Future<void> worker() async {
+      while (next < added.length && !_disposed && _key != null) {
+        final t = added[next++];
+        if (!contains(t.key)) continue;
+        await Future.wait([_suggestApp(t), _fetchPictures(t)]);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < 3; i++) worker()]);
+  }
+
+  /// Sign out of TMDB: forgets the sign-in here and asks TMDB to end it.
+  Future<void> signOut() async {
+    final user = _user;
+    cancelSignIn();
+    await _forgetUser();
+    imported = null;
+    signInProblem = null;
+    log.add('watchlist: signed out of TMDB');
+    if (!_disposed) notifyListeners();
+    if (user != null) unawaited(client.signOut(user, key: _key));
+  }
+
+  Future<void> _forgetUser() async {
+    try {
+      await secrets?.delete(TmdbClient.userSecret);
+    } catch (e) {
+      log.add('watchlist: the TMDB sign-in couldn\'t be removed from the secret store: ${e.runtimeType}');
+    }
+    _user = null;
+    userInMemoryOnly = false;
+    signIn = SignIn.out;
   }
 
   // ---- search ----

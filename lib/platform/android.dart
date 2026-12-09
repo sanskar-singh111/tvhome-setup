@@ -110,7 +110,8 @@ Future<String?> androidLowEndReason() async {
 Future<bool> androidSaveDocument(String name, Uint8List bytes, {String mime = 'text/plain'}) async =>
     await _channel.invokeMethod<bool>('saveDocument', {'name': name, 'bytes': bytes, 'mime': mime}) ?? false;
 
-/// Asks Android for [hz] screen refreshes a second for this window, or its default with 0. Ignored where unsupported.
+/// Asks Android for [hz] screen refreshes a second for this window (the nearest the screen has), or its default with 0.
+/// Ignored where unsupported.
 Future<void> androidPreferRefreshRate(double hz) async {
   try {
     await _channel.invokeMethod<void>('preferredRefreshRate', {'hz': hz});

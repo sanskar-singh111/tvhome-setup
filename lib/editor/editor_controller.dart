@@ -269,8 +269,17 @@ class EditorController extends ChangeNotifier {
   void showPage(EditorPage p) {
     if (p == page) return;
     page = p;
-    notifyListeners();
+    pageChangeOnly = true;
+    try {
+      notifyListeners();
+    } finally {
+      pageChangeOnly = false;
+    }
   }
+
+  /// True while listeners hear of a page change and nothing else, so what doesn't show the page (the phone's mini TV
+  /// and theme picks) can let it pass without being built again.
+  bool pageChangeOnly = false;
 
   /// Back from the Dock or Wallpaper page goes to the Theme page, the editor's top level. False when already there.
   bool backAPage() {

@@ -23,6 +23,7 @@ import 'package:tvsetup/core/theme_choice.dart';
 import 'package:tvsetup/core/tv_shell.dart';
 import 'package:tvsetup/core/weather_places.dart';
 import 'package:tvsetup/core/theme_pack.dart';
+import 'package:tvsetup/core/tmdb.dart';
 import 'package:tvsetup/editor/clock_look.dart';
 import 'package:tvsetup/editor/dock_page.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
@@ -55,7 +56,8 @@ import 'support/fonts.dart';
 import 'support/night_wave.dart';
 import 'support/photos.dart';
 import 'support/posters.dart';
-import 'watchlist_test.dart' show fakeV3, goodTmdb;
+import 'support/tmdb_account.dart';
+import 'watchlist_test.dart' show fakeToken, fakeV3, goodTmdb;
 
 class DemoController extends SetupController {
   DemoController(super.env, {this.launcherWasThere = false});
@@ -700,7 +702,7 @@ void main() {
   testWidgets('p10b editor with Adjust open', (t) async {
     final c = controllerAt(SetupStep.done)..editing = true;
     await shootPhone(t, c, 'p10-editor');
-    await t.tap(find.text('Adjust'));
+    await t.tap(pageName('Adjust'));
     for (var i = 0; i < 10; i++) {
       await t.pump(const Duration(milliseconds: 60));
     }
@@ -719,7 +721,7 @@ void main() {
     final c = await dockTv(t);
     await shootPhone(t, c, 'phone editor before the Dock page', compare: false);
     await settle(t);
-    await t.tap(find.text('Dock'));
+    await t.tap(pageName('Dock'));
     await settle(t);
     expect(find.text('Touch and hold an app, then drag it to move it.'), findsOneWidget);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p14-editor-dock.png'));
@@ -748,25 +750,36 @@ void main() {
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p15-editor-wallpaper.png'));
   });
-  testWidgets('p15b the sheet\'s tabs scroll on the smallest phone, changed', (t) async {
+  testWidgets('p15b the sheet\'s nine page names all fit the smallest phone, changed', (t) async {
     final c = await dockTv(t);
     await shootPhone(t, c, 'small phone editor', size: const Size(360, 640), compare: false);
     await settle(t);
-    await t.tap(find.text('Wallpaper'));
+    await t.tap(pageName('Wallpaper'));
     await settle(t);
     await t.ensureVisible(find.text('Dim the wallpaper'));
     await t.tap(find.byWidgetPredicate((w) => w is GlassSlider && w.label == 'Dim the wallpaper'));
     await settle(t);
     expect(t.takeException(), isNull);
     expect(find.text('Dusk Peaks, changed'), findsOneWidget);
-    // Above the tabs, whole and on screen, however far the tabs are scrolled.
+    // Above the page names, whole and on screen.
     final name = t.getRect(find.text('Dusk Peaks, changed'));
     expect(name.left, greaterThanOrEqualTo(0));
     expect(name.right, lessThanOrEqualTo(360));
     expect(name.bottom, lessThanOrEqualTo(t.getRect(find.text('Wallpaper').first).top));
-    await t.drag(find.text('Adjust'), const Offset(-400, 0));
-    await settle(t);
-    expect(t.getRect(find.text('Dusk Peaks, changed')), name);
+    // Every page's name on screen at once, in two rows, nothing to scroll sideways, each a full-height target.
+    final tops = <double>{}, sizes = <double?>{};
+    for (final p in ['Adjust', 'Dock', 'Wallpaper', 'Clock', 'Fonts', 'Screensaver', 'Weather', 'Watchlist', 'Moods']) {
+      final r = t.getRect(find.text(p).first);
+      sizes.add(t.widget<Text>(find.text(p).first).style?.fontSize);
+      expect(r.left, greaterThanOrEqualTo(Space.xl - 0.5), reason: p);
+      expect(r.right, lessThanOrEqualTo(360 - Space.xl + 0.5), reason: p);
+      final target = t.getRect(find.ancestor(of: find.text(p).first, matching: find.byType(GestureDetector)).first);
+      tops.add(target.top.roundToDouble());
+      expect(target.height, greaterThanOrEqualTo(44), reason: p);
+    }
+    expect(tops.length, 2);
+    expect(sizes.length, 1, reason: 'every name the same size');
+    expect(find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.right), findsNothing);
   });
   // ---- The Clock and Screensaver pages ----
 
@@ -921,7 +934,7 @@ void main() {
     final c = await dockTv(t);
     await shootPhone(t, c, 'phone editor before the Clock page', compare: false);
     await settle(t);
-    await t.tap(find.text('Clock').first);
+    await t.tap(pageName('Clock'));
     await settle(t);
     await tapCard(t, 'Big');
     await t.drag(find.text('Position'), const Offset(0, -200));
@@ -934,9 +947,7 @@ void main() {
     final c = await dockTv(t);
     await shootPhone(t, c, 'phone editor before the Screensaver page', compare: false);
     await settle(t);
-    await t.drag(find.text('Adjust'), const Offset(-300, 0));
-    await settle(t);
-    await t.tap(find.text('Screensaver').first);
+    await t.tap(pageName('Screensaver'));
     await settle(t);
     await t.tap(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == 'Screensaver'));
     await settle(t);
@@ -1083,14 +1094,12 @@ void main() {
     final c = await dockTv(t);
     await shootPhone(t, c, 'phone editor before the Weather page', compare: false);
     await settle(t);
-    await t.drag(find.text('Adjust'), const Offset(-400, 0));
-    await settle(t);
-    await t.tap(find.text('Weather').first);
+    await t.tap(pageName('Weather'));
     await settle(t);
     await findPlace(t, 'Delhi');
     await tapCard(t, 'National Capital Territory of Delhi, India');
     expect(tvConfig(t)['weather_city'], 'Delhi, National Capital Territory of Delhi, India');
-    await t.drag(find.text('Place'), const Offset(0, 120));
+    await Scrollable.ensureVisible(t.element(find.text('Place')));
     await settle(t);
     expect(find.text('Dusk Peaks, changed'), findsOneWidget);
     expect(t.takeException(), isNull);
@@ -1156,9 +1165,7 @@ void main() {
     final c = await dockTv(t);
     await shootPhone(t, c, 'phone editor before the Fonts page', compare: false);
     await settle(t);
-    await t.drag(find.text('Adjust'), const Offset(-200, 0));
-    await settle(t);
-    await t.tap(find.text('Fonts').first);
+    await t.tap(pageName('Fonts'));
     await settle(t);
     expect(find.text('Only use fonts you\'re allowed to use.'), findsOneWidget);
     await useOwnFont(t, 3, outfitFile);
@@ -1241,6 +1248,8 @@ void main() {
 
   Future<void> saveKey(WidgetTester t) async {
     await t.enterText(field('TMDB key'), fakeV3);
+    await Scrollable.ensureVisible(t.element(find.text('Save key')), alignment: 0.5);
+    await settle(t);
     await t.tap(find.text('Save key'));
     await settle(t);
   }
@@ -1279,6 +1288,8 @@ void main() {
     expect(find.text('The key works.'), findsOneWidget);
     expect(find.textContaining(fakeV3), findsNothing, reason: 'shown masked only');
     expect(find.text('•••••••• cdef'), findsOneWidget);
+    await Scrollable.ensureVisible(t.element(toggle('Watchlist')), alignment: 0.5);
+    await settle(t);
     await t.tap(toggle('Watchlist'));
     await settle(t);
     await addTitles(t, ['the', 'orbit', 'laugh', 'harbour']);
@@ -1318,17 +1329,22 @@ void main() {
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/22-credits.png'));
   });
 
+  /// Opens a page of the phone editor's sheet by name.
+  Future<void> openPhonePage(WidgetTester t, String name) async {
+    await t.tap(find.text(name).first);
+    await settle(t);
+  }
+
   testWidgets('p21 the Watchlist and Moods pages on a phone', (t) async {
     await fakeWatchlist(t);
     final c = await dockTv(t);
     await shootPhone(t, c, 'phone editor before the Watchlist page', compare: false);
     await settle(t);
-    await t.drag(find.text('Adjust'), const Offset(-600, 0));
-    await settle(t);
-    await t.tap(find.text('Watchlist').first);
+    await t.tap(pageName('Watchlist'));
     await settle(t);
     await saveKey(t);
-    await t.ensureVisible(toggle('Watchlist'));
+    await Scrollable.ensureVisible(t.element(toggle('Watchlist')), alignment: 0.5);
+    await settle(t);
     await t.tap(toggle('Watchlist'));
     await settle(t);
     await addTitles(t, ['the', 'orbit', 'static']);
@@ -1336,7 +1352,7 @@ void main() {
     await settle(t);
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p21-editor-watchlist.png'));
-    await t.tap(find.text('Moods').first);
+    await t.tap(pageName('Moods'));
     await settle(t);
     await t.tap(toggle('Mood cards'));
     await settle(t);
@@ -1344,7 +1360,104 @@ void main() {
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p22-editor-moods.png'));
   });
+
+  /// A TMDB account with a watchlist (the fake's), for Import my TMDB watchlist. Never polled: the test presses
+  /// I've approved it.
+  Future<FakeAccount> fakeAccount(WidgetTester t) async {
+    await fakeWatchlist(t);
+    final account = FakeAccount(appToken: fakeToken)
+      ..movies = [sampleTitles[0], sampleTitles[1], sampleTitles[5]]
+      ..shows = [sampleTitles[2], sampleTitles[7]];
+    final good = goodTmdb();
+    WatchlistState.client = TmdbClient(get: (u, h) => account.get(u, h, good.answer), send: account.send);
+    WatchlistState.openPage = (u) async => true;
+    WatchlistState.approvalPoll = const Duration(hours: 1);
+    addTearDown(() async => env.secrets!.delete(TmdbClient.userSecret));
+    return account;
+  }
+
+  Future<void> saveToken(WidgetTester t) async {
+    await t.enterText(field('TMDB key'), fakeToken);
+    await Scrollable.ensureVisible(t.element(find.text('Save key')), alignment: 0.5);
+    await settle(t);
+    await t.tap(find.text('Save key'));
+    await settle(t);
+  }
+
+  testWidgets('20c Import my TMDB watchlist: approve in the browser, a blocked site, then imported', (t) async {
+    final account = await fakeAccount(t);
+    account.blockedHosts.add(TmdbClient.siteHost);
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the Watchlist page', compare: false);
+    await settle(t);
+    await t.tap(find.text('Watchlist').first);
+    await settle(t);
+    await saveToken(t);
+    await addTitles(t, ['harbour', 'orbit']);
+    await t.scrollUntilVisible(find.text('Import my TMDB watchlist'), 200, scrollable: find.byType(Scrollable).last);
+    await settle(t);
+    await t.tap(find.text('Import my TMDB watchlist'));
+    await settle(t);
+    expect(find.text('Approve this app on themoviedb.org'), findsOneWidget);
+    expect(find.text('themoviedb.org doesn\'t load on this network'), findsOneWidget);
+    expect(find.textContaining('JioFiber'), findsOneWidget);
+    await t.ensureVisible(find.text('Your TMDB watchlist'));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/20c-editor-watchlist-tmdb-approve.png'));
+
+    account.approved.add(account.issued.single);
+    await t.tap(find.text('I\'ve approved it'));
+    await settle(t);
+    expect(find.text('Signed in to TMDB'), findsOneWidget);
+    expect(find.text('Added 4 titles from your TMDB watchlist; 1 title was already here.'), findsOneWidget);
+    expect(t.widget<MiniTvShelf>(find.byType(MiniTvShelf)).config[WatchlistKeys.items], hasLength(6));
+    expect(find.textContaining(fakeUserToken), findsNothing);
+    expect(find.textContaining(fakeAccountId), findsNothing);
+    await t.ensureVisible(find.text('Your TMDB watchlist'));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/20d-editor-watchlist-tmdb-imported.png'));
+
+    await t.tap(find.text('Sign out of TMDB'));
+    await settle(t);
+    expect(find.text('Import my TMDB watchlist'), findsOneWidget);
+    expect(await env.secrets!.read(TmdbClient.userSecret), isNull);
+  });
+
+  testWidgets('p21b Import my TMDB watchlist on a phone', (t) async {
+    final account = await fakeAccount(t);
+    final c = await dockTv(t);
+    await shootPhone(t, c, 'phone editor before the Watchlist page', compare: false);
+    await settle(t);
+    await openPhonePage(t, 'Watchlist');
+    await saveToken(t);
+    await t.scrollUntilVisible(find.text('Import my TMDB watchlist'), 200, scrollable: find.byType(Scrollable).last);
+    await settle(t);
+    await t.tap(find.text('Import my TMDB watchlist'));
+    await settle(t);
+    expect(find.textContaining('Private DNS'), findsOneWidget);
+    await t.ensureVisible(find.text('Cancel').last);
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p21b-editor-watchlist-tmdb-approve.png'));
+    account.approved.add(account.issued.single);
+    await Scrollable.ensureVisible(t.element(find.text('I\'ve approved it')), alignment: 0.5);
+    await settle(t);
+    await t.tap(find.text('I\'ve approved it'));
+    await settle(t);
+    expect(find.text('Added 5 titles from your TMDB watchlist.'), findsOneWidget);
+    await Scrollable.ensureVisible(t.element(find.text('Your TMDB watchlist')), alignment: 0.05);
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p21c-editor-watchlist-tmdb-imported.png'));
+  });
 }
+
+/// A page's name in the phone sheet's picker (not the same words on a page).
+Finder pageName(String label) => find.byWidgetPredicate(
+  (w) => w is Semantics && w.properties.button == true && w.properties.label == label && w.properties.hint != null,
+);
 
 /// Screenshots never talk to a TV.
 class _NoTv implements TvShell {

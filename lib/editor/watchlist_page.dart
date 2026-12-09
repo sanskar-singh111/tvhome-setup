@@ -2,7 +2,9 @@
 // itself: TMDB search, add, remove, reorder (drag with a mouse, touch and hold on a phone, or the arrow buttons), and
 // each title's app and moods. Every change shows on the mini TV, which shows the watchlist's page of the launcher
 // while this page is open. TMDB's notice and logo end the page (credits.dart).
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 
 import '../core/tmdb.dart';
@@ -11,6 +13,7 @@ import '../setup/step_card.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
 import '../ui/field.dart';
+import '../ui/form_factor.dart';
 import '../ui/glass.dart';
 import '../ui/icons.dart';
 import '../ui/tokens.dart';
@@ -82,6 +85,8 @@ class _WatchlistPageState extends State<WatchlistPage> {
                     const SizedBox(height: Space.xl),
                     TmdbKeySection(w: w, width: widget.width),
                     if (w.on) ...[
+                      const SizedBox(height: Space.xl),
+                      TmdbImportSection(w: w),
                       const SizedBox(height: Space.xl),
                       ControlRow(
                         label: 'Watchlist',
@@ -226,6 +231,166 @@ class _WatchlistPageState extends State<WatchlistPage> {
             ],
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Import my TMDB watchlist: TMDB's own sign-in in the browser, then the person's watchlist read and added to the
+/// list here. Signed in, it offers Import again and Sign out of TMDB.
+class TmdbImportSection extends StatefulWidget {
+  const TmdbImportSection({super.key, required this.w});
+  final WatchlistState w;
+
+  @override
+  State<TmdbImportSection> createState() => _TmdbImportSectionState();
+}
+
+class _TmdbImportSectionState extends State<TmdbImportSection> with WidgetsBindingObserver {
+  bool _copied = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the browser: ask TMDB at once instead of at the next check.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.w.signIn == SignIn.waiting) {
+      widget.w.finishSignIn(quiet: true);
+    }
+  }
+
+  Future<void> _copy() async {
+    final page = widget.w.approvePage;
+    if (page == null) return;
+    await Clipboard.setData(ClipboardData(text: page.toString()));
+    if (mounted) setState(() => _copied = true);
+  }
+
+  /// What to do when themoviedb.org is blocked on this network, for this device.
+  String _blockedAdvice(BuildContext context) {
+    final android = defaultTargetPlatform == TargetPlatform.android || FormFactor.of(context).isPhone;
+    return android
+        ? 'Switch to mobile data for a moment, or turn on Private DNS (Settings, Network, Private DNS, then '
+              'dns.google or one.one.one.one), and press Open again.'
+        : 'Use your phone\'s hotspot for a moment, or set this computer\'s DNS to 1.1.1.1 or 8.8.8.8, and press Open '
+              'again.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.w;
+    final problem = w.signInProblem;
+    final busy = w.signIn == SignIn.starting || w.signIn == SignIn.finishing || w.importing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(header: true, child: Text('Your TMDB watchlist', style: Type.label)),
+        const SizedBox(height: Space.xs),
+        if (w.signIn == SignIn.loading)
+          const MarkLine(mark: Mark.waiting(), title: 'Reading your TMDB sign-in')
+        else if (w.signIn == SignIn.waiting || (w.signIn == SignIn.finishing && w.approvePage != null)) ...[
+          const MarkLine(
+            mark: Mark.waiting(),
+            title: 'Approve this app on themoviedb.org',
+            detail:
+                'The page is open in your browser. Sign in there if TMDB asks, press Approve, then come back: '
+                'this app notices on its own.',
+          ),
+          if (!w.siteReachable)
+            MarkLine(
+              mark: const Mark.problem(),
+              title: 'themoviedb.org doesn\'t load on this network',
+              detail: 'Some Indian ISPs, JioFiber among them, block TMDB\'s website. ${_blockedAdvice(context)}',
+            )
+          else
+            Text(
+              'If the page doesn\'t load, your network may block TMDB\'s website (some Indian ISPs, JioFiber among '
+              'them, do). ${_blockedAdvice(context)}',
+              style: Type.bodySmall,
+            ),
+          if (problem != null) MarkLine(mark: const Mark.problem(), title: problem),
+          const SizedBox(height: Space.s),
+          AppButton(
+            label: 'I\'ve approved it',
+            expand: true,
+            onPressed: w.signIn == SignIn.waiting ? w.finishSignIn : null,
+          ),
+          const SizedBox(height: Space.s),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton.secondary(label: 'Open again', expand: true, onPressed: w.openApprovePage),
+              ),
+              const SizedBox(width: Space.s),
+              Expanded(
+                child: AppButton.secondary(
+                  label: _copied ? 'Link copied' : 'Copy link',
+                  expand: true,
+                  onPressed: _copy,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.s),
+          AppButton.secondary(label: 'Cancel', expand: true, onPressed: () => w.cancelSignIn()),
+        ] else if (w.signedIn) ...[
+          MarkLine(
+            mark: const Mark.done(),
+            title: 'Signed in to TMDB',
+            detail: w.userInMemoryOnly
+                ? 'For this session only: this device has no secret store for it.'
+                : 'Kept in ${w.secrets?.label} on this device. This app only reads your watchlist.',
+          ),
+          if (w.importing)
+            const MarkLine(mark: Mark.waiting(), title: 'Reading your TMDB watchlist')
+          else if (w.imported case final i?)
+            MarkLine(mark: const Mark.info(), title: i),
+          if (problem != null) MarkLine(mark: const Mark.problem(), title: problem),
+          const SizedBox(height: Space.s),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton(label: 'Import again', expand: true, onPressed: busy ? null : w.importFromTmdb),
+              ),
+              const SizedBox(width: Space.s),
+              Expanded(
+                child: AppButton.secondary(label: 'Sign out of TMDB', expand: true, onPressed: w.signOut),
+              ),
+            ],
+          ),
+        ] else ...[
+          Text(
+            'Bring in the films and shows on your TMDB watchlist. You approve this app on themoviedb.org in your '
+            'browser, so your password never goes through this app. Read only: nothing on TMDB changes. Titles '
+            'already here keep their places; new ones go at the end.',
+            style: Type.bodySmall,
+          ),
+          if (!w.keyCanSignIn) ...[
+            const SizedBox(height: Space.s),
+            Text(
+              'Signing in needs your API Read Access Token (the long one under Settings, API), not the API key: use '
+              'Change above to paste it.',
+              style: Type.bodySmall,
+            ),
+          ],
+          if (problem != null) MarkLine(mark: const Mark.problem(), title: problem),
+          const SizedBox(height: Space.s),
+          AppButton(
+            label: w.signIn == SignIn.starting ? 'Asking TMDB' : 'Import my TMDB watchlist',
+            expand: true,
+            onPressed: busy || !w.keyCanSignIn ? null : w.importFromTmdb,
+          ),
+        ],
       ],
     );
   }
