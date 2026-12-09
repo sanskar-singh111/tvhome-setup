@@ -27,6 +27,7 @@ import 'editor_controller.dart';
 import 'editor_phone.dart';
 import 'mini_tv.dart';
 import 'mini_tv_shelf.dart';
+import 'monitor_page.dart';
 import 'moods_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
@@ -70,29 +71,33 @@ class EditorScreen extends StatelessWidget {
                 child: _Sidebar(e: e, onExportLog: onExportLog, onSetUpAnother: onSetUpAnother),
               ),
               const SizedBox(width: Space.xl),
-              Expanded(
-                child: _Centre(e: e, wallpaperOf: _shown),
-              ),
-              const SizedBox(width: Space.xl),
-              SizedBox(
-                width: Sizes.adjustPanel,
-                child: switch (e.page) {
-                  EditorPage.dock => _DockPanel(e: e),
-                  EditorPage.wallpaper => _PagePanel(e: e, title: 'Wallpaper', page: WallpaperPage.new),
-                  EditorPage.clock => _PagePanel(e: e, title: 'Clock', page: ClockPage.new),
-                  EditorPage.fonts => _PagePanel(e: e, title: 'Fonts', page: FontsPage.new),
-                  EditorPage.screensaver => _PagePanel(e: e, title: 'Screensaver', page: ScreensaverPage.new),
-                  EditorPage.weather => _PagePanel(e: e, title: 'Weather', page: WeatherPage.new),
-                  EditorPage.watchlist => _PagePanel(
-                    e: e,
-                    title: 'Watchlist',
-                    page: WatchlistPage.new,
-                    everyTheme: true,
-                  ),
-                  EditorPage.moods => _PagePanel(e: e, title: 'Moods', page: MoodsPage.new, everyTheme: true),
-                  EditorPage.theme => _AdjustPanel(e: e),
-                },
-              ),
+              if (e.monitorOpen)
+                Expanded(child: MonitorView(e: e))
+              else ...[
+                Expanded(
+                  child: _Centre(e: e, wallpaperOf: _shown),
+                ),
+                const SizedBox(width: Space.xl),
+                SizedBox(
+                  width: Sizes.adjustPanel,
+                  child: switch (e.page) {
+                    EditorPage.dock => _DockPanel(e: e),
+                    EditorPage.wallpaper => _PagePanel(e: e, title: 'Wallpaper', page: WallpaperPage.new),
+                    EditorPage.clock => _PagePanel(e: e, title: 'Clock', page: ClockPage.new),
+                    EditorPage.fonts => _PagePanel(e: e, title: 'Fonts', page: FontsPage.new),
+                    EditorPage.screensaver => _PagePanel(e: e, title: 'Screensaver', page: ScreensaverPage.new),
+                    EditorPage.weather => _PagePanel(e: e, title: 'Weather', page: WeatherPage.new),
+                    EditorPage.watchlist => _PagePanel(
+                      e: e,
+                      title: 'Watchlist',
+                      page: WatchlistPage.new,
+                      everyTheme: true,
+                    ),
+                    EditorPage.moods => _PagePanel(e: e, title: 'Moods', page: MoodsPage.new, everyTheme: true),
+                    EditorPage.theme => _AdjustPanel(e: e),
+                  },
+                ),
+              ],
             ],
           ),
         ),
@@ -147,6 +152,14 @@ class _Sidebar extends StatelessWidget {
                     ),
                   ],
                 ),
+                // What the TV is doing now: a page of its own, so it sits with the TV's name, not among the theme's pages.
+                if (!c.demo) ...[
+                  const SizedBox(height: Space.xs),
+                  TextLink(
+                    label: e.monitorOpen ? 'Close TV Monitor' : 'TV Monitor',
+                    onPressed: e.monitorOpen ? e.closeMonitor : e.openMonitor,
+                  ),
+                ],
               ],
             ),
           ),
@@ -160,55 +173,55 @@ class _Sidebar extends StatelessWidget {
                   _NavItem(
                     icon: AppIcons.palette,
                     label: 'Theme',
-                    selected: e.page == EditorPage.theme,
+                    selected: !e.monitorOpen && e.page == EditorPage.theme,
                     onTap: () => e.showPage(EditorPage.theme),
                   ),
                   _NavItem(
                     icon: AppIcons.apps,
                     label: 'Dock',
-                    selected: e.page == EditorPage.dock,
+                    selected: !e.monitorOpen && e.page == EditorPage.dock,
                     onTap: () => e.showPage(EditorPage.dock),
                   ),
                   _NavItem(
                     icon: AppIcons.image,
                     label: 'Wallpaper',
-                    selected: e.page == EditorPage.wallpaper,
+                    selected: !e.monitorOpen && e.page == EditorPage.wallpaper,
                     onTap: () => e.showPage(EditorPage.wallpaper),
                   ),
                   _NavItem(
                     icon: AppIcons.clock,
                     label: 'Clock',
-                    selected: e.page == EditorPage.clock,
+                    selected: !e.monitorOpen && e.page == EditorPage.clock,
                     onTap: () => e.showPage(EditorPage.clock),
                   ),
                   _NavItem(
                     icon: AppIcons.font,
                     label: 'Fonts',
-                    selected: e.page == EditorPage.fonts,
+                    selected: !e.monitorOpen && e.page == EditorPage.fonts,
                     onTap: () => e.showPage(EditorPage.fonts),
                   ),
                   _NavItem(
                     icon: AppIcons.screensaver,
                     label: 'Screensaver',
-                    selected: e.page == EditorPage.screensaver,
+                    selected: !e.monitorOpen && e.page == EditorPage.screensaver,
                     onTap: () => e.showPage(EditorPage.screensaver),
                   ),
                   _NavItem(
                     icon: AppIcons.weather,
                     label: 'Weather',
-                    selected: e.page == EditorPage.weather,
+                    selected: !e.monitorOpen && e.page == EditorPage.weather,
                     onTap: () => e.showPage(EditorPage.weather),
                   ),
                   _NavItem(
                     icon: AppIcons.watchlist,
                     label: 'Watchlist',
-                    selected: e.page == EditorPage.watchlist,
+                    selected: !e.monitorOpen && e.page == EditorPage.watchlist,
                     onTap: () => e.showPage(EditorPage.watchlist),
                   ),
                   _NavItem(
                     icon: AppIcons.moods,
                     label: 'Moods',
-                    selected: e.page == EditorPage.moods,
+                    selected: !e.monitorOpen && e.page == EditorPage.moods,
                     onTap: () => e.showPage(EditorPage.moods),
                   ),
                 ],

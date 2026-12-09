@@ -267,7 +267,8 @@ class EditorController extends ChangeNotifier {
   EditorPage page = EditorPage.theme;
 
   void showPage(EditorPage p) {
-    if (p == page) return;
+    if (p == page && !monitorOpen) return;
+    monitorOpen = false;
     page = p;
     pageChangeOnly = true;
     try {
@@ -282,7 +283,26 @@ class EditorController extends ChangeNotifier {
   bool pageChangeOnly = false;
 
   /// Back from the Dock or Wallpaper page goes to the Theme page, the editor's top level. False when already there.
+  /// TV Monitor is open in place of the editor's pages (beside the sidebar on a computer, over everything on a phone).
+  bool monitorOpen = false;
+
+  void openMonitor() {
+    if (monitorOpen) return;
+    monitorOpen = true;
+    notifyListeners();
+  }
+
+  void closeMonitor() {
+    if (!monitorOpen) return;
+    monitorOpen = false;
+    notifyListeners();
+  }
+
   bool backAPage() {
+    if (monitorOpen) {
+      closeMonitor();
+      return true;
+    }
     if (page == EditorPage.theme) return false;
     showPage(EditorPage.theme);
     return true;

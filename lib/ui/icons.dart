@@ -41,4 +41,5 @@ abstract final class AppIcons {
   static const IconData font = Icons.text_fields_rounded;
   static const IconData watchlist = Icons.movie_outlined;
   static const IconData moods = Icons.style_outlined;
+  static const IconData monitor = Icons.monitor_heart_outlined;
 }

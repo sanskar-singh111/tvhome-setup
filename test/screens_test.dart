@@ -10,6 +10,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:tvsetup/app.dart';
 import 'package:tvsetup/core/adb/tv_link.dart';
 import 'package:tvsetup/core/device_profile.dart';
@@ -55,6 +56,7 @@ import 'support/app_pictures.dart';
 import 'support/fonts.dart';
 import 'support/night_wave.dart';
 import 'support/photos.dart';
+import 'support/monitor_tv.dart';
 import 'support/posters.dart';
 import 'support/tmdb_account.dart';
 import 'watchlist_test.dart' show fakeToken, fakeV3, goodTmdb;
@@ -66,6 +68,11 @@ class DemoController extends SetupController {
   /// Screenshots show a connected TV.
   @override
   bool get connected => true;
+
+  /// TV Monitor's pretend TV; none unless a test gives one.
+  TvShell? monitorTv;
+  @override
+  TvShell? get monitorShell => demo ? null : monitorTv;
   @override
   Future<({List<String> lines, bool canRemove})> undoPlan({required bool removeLauncher}) async => launcherWasThere
       ? (
@@ -1451,6 +1458,150 @@ void main() {
     await settle(t);
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p21c-editor-watchlist-tmdb-imported.png'));
+  });
+
+  // ---- TV Monitor ----
+
+  /// A TV for TV Monitor: Netflix in front with nothing playing, the theme's picture as its screen.
+  Future<(DemoController, MonitorTv)> monitorTv(WidgetTester t, {MonitorTv? tv}) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    final m = tv ?? MonitorTv();
+    m.screen ??= (await t.runAsync(() async {
+      final jpg = img.decodeJpg(env.defaultTheme.files['wallpaper.jpg']!)!;
+      return Uint8List.fromList(img.encodePng(img.copyResize(jpg, width: 960)));
+    }))!;
+    c
+      ..monitorTv = m
+      ..appLabels = const {
+        'com.netflix.ninja': 'Netflix',
+        'in.startv.hotstar': 'JioHotstar',
+        'app.netmirror.newtv': 'NetMirror',
+      };
+    return (c, m);
+  }
+
+  /// Two readings, so the rates show.
+  Future<void> readings(WidgetTester t, [int n = 2]) async {
+    for (var i = 0; i < n; i++) {
+      await t.pump(const Duration(seconds: 3));
+    }
+    await settle(t);
+  }
+
+  testWidgets('23 TV Monitor on a computer: what is on the TV, Stop only after a confirm', (t) async {
+    final (c, tv) = await monitorTv(t);
+    await shoot(t, c, 'editor before TV Monitor', compare: false);
+    await settle(t);
+    expect(tv.commands, isEmpty, reason: 'nothing is read before the page opens');
+    await t.tap(find.text('TV Monitor'));
+    await readings(t);
+    expect(find.text('Netflix'), findsWidgets);
+    expect(find.text('Nothing playing'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/23-tv-monitor.png'));
+
+    // Stop asks first; Cancel changes nothing.
+    await t.tap(find.widgetWithText(AppButton, 'Stop').first);
+    await settle(t);
+    expect(find.text('Stop Netflix?'), findsOneWidget);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/23b-tv-monitor-confirm-stop.png'));
+    await t.tap(find.text('Cancel'));
+    await settle(t);
+    expect(tv.stopped, isEmpty);
+
+    await t.tap(find.widgetWithText(AppButton, 'Stop').first);
+    await settle(t);
+    await t.tap(find.widgetWithText(AppButton, 'Stop').last);
+    await readings(t);
+    expect(tv.stopped, ['com.netflix.ninja']);
+    expect(find.text('Stopped Netflix. About 120 MB more is free.'), findsOneWidget);
+    expect(tv.screencaps, 0);
+
+    // Leaving the page stops the readings.
+    await t.tap(find.text('Theme'));
+    await settle(t);
+    final sent = tv.commands.length;
+    await readings(t, 5);
+    expect(tv.commands.length, sent);
+  });
+
+  testWidgets('23c TV Monitor holds every button while something plays', (t) async {
+    final (c, tv) = await monitorTv(t);
+    tv.media = MediaKind.playing;
+    await shoot(t, c, 'editor before TV Monitor', compare: false);
+    await settle(t);
+    await t.tap(find.text('TV Monitor'));
+    await readings(t);
+    expect(find.text('Playing in Netflix'), findsOneWidget);
+    expect(find.textContaining('wait until nothing plays'), findsOneWidget);
+    for (final b in t.widgetList<AppButton>(find.widgetWithText(AppButton, 'Stop'))) {
+      expect(b.onPressed, isNull);
+    }
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/23c-tv-monitor-playing.png'));
+  });
+
+  testWidgets('23d the TV\'s screen, only when asked and shown only here', (t) async {
+    final (c, tv) = await monitorTv(t, tv: MonitorTv(front: 'com.gathin.tvhome'));
+    await shoot(t, c, 'editor before TV Monitor', compare: false);
+    await settle(t);
+    await t.tap(find.text('TV Monitor'));
+    await readings(t);
+    expect(find.widgetWithText(AppButton, 'Restart Home'), findsOneWidget);
+    expect(tv.screencaps, 0);
+    await t.tap(find.text('Show the TV\'s screen'));
+    await settle(t);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await settle(t);
+    expect(tv.screencaps, 1);
+    expect(find.text('The TV\'s screen'), findsWidgets);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/23d-tv-monitor-screen.png'));
+  });
+
+  testWidgets('p23 TV Monitor on a phone, opened from More, closed by Back', (t) async {
+    final (c, tv) = await monitorTv(t);
+    await shootPhone(t, c, 'phone editor before TV Monitor', compare: false);
+    await settle(t);
+    await t.tap(find.bySemanticsLabel('More'));
+    await settle(t);
+    await t.tap(find.text('TV Monitor'));
+    await readings(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p23-tv-monitor.png'));
+
+    await t.binding.handlePopRoute();
+    await settle(t);
+    expect(find.text('Home screen'), findsOneWidget);
+    final sent = tv.commands.length;
+    await readings(t, 5);
+    expect(tv.commands.length, sent);
+  });
+
+  testWidgets('p23b a model that gives less: those rows hidden, one line each', (t) async {
+    final (c, tv) = await monitorTv(
+      t,
+      tv: MonitorTv()
+        ..wifi = false
+        ..temperature = false
+        ..sharedCache = false
+        ..screen = Uint8List(0),
+    );
+    tv.screen = null;
+    await shootPhone(t, c, 'phone editor before TV Monitor', compare: false);
+    await settle(t);
+    await t.tap(find.bySemanticsLabel('More'));
+    await settle(t);
+    await t.tap(find.text('TV Monitor'));
+    await readings(t, 12);
+    await t.tap(find.text('Show the TV\'s screen'));
+    await settle(t);
+    expect(find.text('This TV doesn\'t share its Wi-Fi signal.'), findsOneWidget);
+    expect(find.text('This TV doesn\'t share a picture of its screen.'), findsOneWidget);
+    expect(find.text('Clear cache'), findsNothing);
+    expect(tv.commands.last, isNot(contains('@@wifi')));
+    await t.drag(find.byType(Scrollable).last, const Offset(0, -500));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p23b-tv-monitor-rows-hidden.png'));
   });
 }
 

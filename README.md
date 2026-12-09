@@ -404,6 +404,63 @@ pictures drawn in code (`test/support/posters.dart`): no real TMDB image is in t
 the watchlist and the cards on the TV, checks the key isn't there, opens both with the remote, takes a title off "on
 the TV", and checks Undo everything.
 
+## TV Monitor
+
+**TV Monitor** sits under the TV's name in the side bar on a computer, and in More on a phone. It shows what the
+connected TV is doing now. It's a port of TV Studio's TV Monitor, cut down to what any Android TV from Android 9 gives
+without root, and kept light on the TV. `lib/core/tv_monitor.dart` has the reads and the rules,
+`lib/editor/monitor_controller.dart` the polling and actions, and `lib/editor/monitor_page.dart` the page.
+
+- **What it shows:** the app on screen (its name only), whether anything is playing, paused or on an input, and memory
+  used and free. Free memory is summed from its parts, since one Xiaomi kernel reports 162 GB available. It also
+  shows the apps using the most memory, how busy the TV is, how long it has been on, its temperature where a sensor
+  can be read, storage free, the Wi-Fi signal (the number only, never the network's name) or a network cable,
+  download and upload speed, the model, the Android version and the launcher's version.
+- **Light on the TV:** one shell command every 3 seconds, filtered on the TV so only a few lines come back. The
+  playback check runs every 6 s, app memory, storage and Wi-Fi every 15 s, the temperature every minute, and the
+  installed apps, Home and the cache probe once. On tv-preview a reading takes 36 ms on average and is about 4 KB.
+  Nothing is read before the last answer is in, and every action waits its turn on the same connection.
+- **Only while it's looked at:** readings start when the page opens and stop when it closes, when the app leaves the
+  front (any lifecycle state but resumed), and while Put on TV or Undo everything runs. A lost connection says so,
+  asks the editor to reconnect, and tries again after 15 s.
+- **What a TV doesn't give:** a read that comes back empty twice is hidden. The page shows one line in its place
+  ("This TV doesn't share its Wi-Fi signal.") and the read isn't asked for again while the page is open. The
+  temperature gets one try.
+- **Three actions, each behind a confirm:**
+  - **Stop** (`am force-stop`) and **Clear cache** are only for apps the person installed (`pm list packages -3`).
+    They are never for a system app, Android's, Google's, Xiaomi's, Sony's or the boards' parts (`MonitorActions.core`
+    and `corePrefixes`) or a launcher of this app's family, and only for a name that is a plain package name.
+  - **Clear cache** uses `pm clear --cache-only` from Android 14, and only when the TV's own `pm` help lists that
+    option: an older `pm` would ignore the option and clear the whole app. Elsewhere it empties the cache folder the
+    app keeps in shared storage, the only part of the cache reachable without root. Where neither works, the buttons
+    are hidden with a line saying so.
+  - **Restart Home** is only for this app's launcher, only while it is Home and in front. It uses the installer's
+    restart, which turns the Home key helper back on.
+  - Each action reads the playback check again right before it runs. It does nothing while anything is playing,
+    paused, on an input or Live TV, or when the TV doesn't say; the buttons are held meanwhile.
+- **The TV's screen:** only when Show the TV's screen is tapped. `screencap -p` runs once, the picture is decoded in
+  memory at no more than 1280 pixels across, shown in a dialog and let go when the dialog closes. It is never saved,
+  never put in Flutter's image cache and never logged. Protected video shows black.
+- **The log:** counts and timings only. It records opening and closing (readings, failures, average and slowest
+  times, size), pausing, the rows a TV doesn't give, and each action's result in time and MB. It never records an
+  app's name, what's on screen or the screen itself.
+
+`test/monitor_test.dart` covers the reads, the parsing, the rules and the controller against a pretend TV
+(`test/support/monitor_tv.dart`):
+- polling only while open and in front, and waiting during Put on TV
+- a lost link
+- hidden rows
+- every action refused when something plays, is paused, is on an input or the TV doesn't say what's in front, even
+  when it started after the last reading
+- `--cache-only` only from Android 14
+- the screen read only when asked and written nowhere
+- a log with no app's name in it
+
+The screenshots are `23-tv-monitor`, `23b-tv-monitor-confirm-stop`, `23c-tv-monitor-playing`,
+`23d-tv-monitor-screen`, `p23-tv-monitor` and `p23b-tv-monitor-rows-hidden`. `tool/emulator_monitor_test.dart`
+(tv-preview only) runs the controller over a real link. It reads, checks nothing is read in the background, stops an
+installed app, clears a throwaway file from its cache, reads the screen once and checks the log.
+
 ## The Android app
 
 The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup`, `android/`).
@@ -524,11 +581,12 @@ Wi-Fi locks it lost packets until a cold boot.
 ```
 lib/
   core/      talks to the TV; plain Dart, no Flutter (adb/, discovery, device profile, playback guard, installer, themes,
-             the font file check, the place search for the weather, the TMDB client and the watchlist's keys, the
-             unfinished-setup note, and the interfaces the Android app fills in: host_services.dart)
+             the font file check, the place search for the weather, the TMDB client and the watchlist's keys, TV Monitor's
+             reads and rules, the unfinished-setup note, and the interfaces the Android app fills in:
+             host_services.dart)
   setup/     the six setup steps and their controller
   editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather, Watchlist and Moods pages,
-             the credits, the photo preparation, the room the big clock has under the top bar, and the mini TV
+             TV Monitor, the credits, the photo preparation, the room the big clock has under the top bar, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
   platform/  the OS around the app: power, frame times, Save dialog, photo and font pickers, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox

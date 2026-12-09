@@ -25,6 +25,11 @@ class _EditorBackState extends State<EditorBack> {
 
   Future<void> _back() async {
     final e = widget.e;
+    if (e.monitorOpen) {
+      e.closeMonitor();
+      e.setup.log.mark('back: closed TV Monitor');
+      return;
+    }
     if (widget.closeSheet?.call() ?? false) {
       e.setup.log.mark('back: closed the sheet');
       return;

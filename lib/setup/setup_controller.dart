@@ -963,6 +963,9 @@ class SetupController extends ChangeNotifier {
 
   bool get connected => _link?.isOpen ?? false;
 
+  /// The open link for TV Monitor's reads, or null: no TV, looking around without one, or not connected now.
+  TvShell? get monitorShell => demo || !connected ? null : _link;
+
   /// Sends [t] to the TV as a delta, after the playback guard. Null when it's on the TV, or what went wrong in plain
   /// words (the detail goes to the log).
   /// Puts [t] on the TV, and with [use24h] the TV's own 12 or 24-hour setting, which the launcher's clocks follow.

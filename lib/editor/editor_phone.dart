@@ -32,6 +32,7 @@ import 'editor_controller.dart';
 import 'editor_screen.dart';
 import 'mini_tv.dart';
 import 'mini_tv_shelf.dart';
+import 'monitor_page.dart';
 import 'moods_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
@@ -228,6 +229,16 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                 const SizedBox(height: Space.s),
               ],
               AppButton.secondary(
+                label: 'TV Monitor',
+                icon: AppIcons.monitor,
+                expand: true,
+                onPressed: () {
+                  close();
+                  e.openMonitor();
+                },
+              ),
+              const SizedBox(height: Space.s),
+              AppButton.secondary(
                 label: 'Export log',
                 icon: AppIcons.download,
                 expand: true,
@@ -337,6 +348,7 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
       listenable: Listenable.merge([e, e.setup, e.art]),
       builder: (context, _) => LayoutBuilder(
         builder: (context, box) {
+          if (e.monitorOpen) return MonitorView(e: e, phone: true);
           final w = box.maxWidth, h = box.maxHeight;
           const side = Space.l;
           // Android's navigation bar (three buttons, or the gesture handle) sits over the bottom of the screen: the
