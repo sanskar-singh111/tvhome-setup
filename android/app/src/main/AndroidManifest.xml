@@ -12,7 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Android 13+: the work notification shows only with this. The work runs either way. -->
+    <!-- Android 13+: the work notification shows only with this. Never asked for: the work runs either way, and
+         anyone who wants the notification can turn it on in Android's settings for the app. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application

@@ -130,7 +130,6 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
             "workBegin" -> {
                 working = true
                 keepScreenOn(true)
-                askForNotifications()
                 try {
                     SetupWorkService.start(context, call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
                     result.success(true)
@@ -248,19 +247,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
         a.requestPermissions(arrayOf(LOCAL_NETWORK), REQUEST_LOCAL_NETWORK)
     }
 
-    /** The work notification shows only with this on Android 13+; the work runs either way. Asked once. */
-    private fun askForNotifications() {
-        if (Build.VERSION.SDK_INT < 33) return
-        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
-        val prefs = context.getSharedPreferences("tvsetup", Context.MODE_PRIVATE)
-        if (prefs.getBoolean("askedNotifications", false)) return
-        val a = activity?.activity ?: return
-        prefs.edit().putBoolean("askedNotifications", true).apply()
-        a.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-    }
-
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean {
-        if (requestCode == REQUEST_NOTIFICATIONS) return true
         if (requestCode != REQUEST_LOCAL_NETWORK) return false
         val r = permissionResult ?: return true
         permissionResult = null
@@ -447,7 +434,6 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
     private companion object {
         const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
         const val REQUEST_LOCAL_NETWORK = 4701
-        const val REQUEST_NOTIFICATIONS = 4702
         const val REQUEST_SAVE = 4703
         const val REQUEST_PICK = 4704
         const val MAX_PHOTO_BYTES = 80 * 1024 * 1024

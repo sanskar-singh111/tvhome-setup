@@ -29,6 +29,7 @@ import 'package:tvsetup/core/tmdb.dart';
 import 'package:tvsetup/editor/clock_look.dart';
 import 'package:tvsetup/editor/dock_page.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
+import 'package:tvsetup/editor/editor_screen.dart';
 import 'package:tvsetup/editor/fonts_page.dart';
 import 'package:tvsetup/editor/mini_tv.dart';
 import 'package:tvsetup/editor/mini_tv_shelf.dart';
@@ -1072,7 +1073,10 @@ void main() {
     c.selectedTheme = ThemePack(c.selectedTheme.manifest, {
       ...c.selectedTheme.files,
       'config.json': Uint8List.fromList(
-        utf8.encode(jsonEncode({...c.selectedTheme.config, 'big_clock': true, 'big_clock_size': 40})),
+        // No name above the dock: this is about the top bar alone (16d has the name).
+        utf8.encode(
+          jsonEncode({...c.selectedTheme.config, 'big_clock': true, 'big_clock_size': 40, 'dock_title': false}),
+        ),
       ),
     });
     await shoot(t, c, 'editor with a theme\'s big clock', compare: false);
@@ -1093,6 +1097,42 @@ void main() {
     await settle(t);
     expect(tvConfig(t)['big_clock_top'], 27);
     expect(find.text('The clock reaches the top bar'), findsNothing);
+  });
+
+  testWidgets('16d a theme\'s big clock over the dock\'s app names: both limits on the mini TV and on the sliders', (
+    t,
+  ) async {
+    final c = await dockTv(t);
+    c.selectedTheme = ThemePack(c.selectedTheme.manifest, {
+      ...c.selectedTheme.files,
+      'config.json': Uint8List.fromList(
+        utf8.encode(
+          jsonEncode({...c.selectedTheme.config, 'big_clock': true, 'big_clock_size': 40, 'big_clock_top': 30}),
+        ),
+      ),
+    });
+    await shoot(t, c, 'editor with a theme\'s big clock over the names', compare: false);
+    await settle(t);
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    final e = t.widget<EditorScreen>(find.byType(EditorScreen)).e;
+    final mini = t.widget<MiniTv>(find.byType(MiniTv));
+    expect(mini.clockLimit, isTrue);
+    expect(e.clockRoom.heroOut, isNotNull);
+    expect(find.text('The clock reaches the app\'s name'), findsOneWidget);
+    final to = e.clockClearPlace;
+    final button = to.size == 40 ? 'Move it to ${to.top}%' : 'Size ${to.size}%, position ${to.top}%';
+    expect(find.text(button), findsOneWidget);
+    final position = t.widget<GlassSlider>(find.byWidgetPredicate((w) => w is GlassSlider && w.label == 'Position'));
+    expect(position.allowedMax, e.clockBottomLimit);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16d-editor-clock-reaches-name.png'));
+    await t.ensureVisible(find.text(button));
+    await t.tap(find.text(button));
+    await settle(t);
+    expect(tvConfig(t)['big_clock_top'], to.top);
+    expect(find.text('The clock reaches the app\'s name'), findsNothing);
+    expect(e.clockNotClear, isFalse);
   });
 
   testWidgets('18e a long date with the weather on ends in "…" before the top bar, as on the TV', (t) async {

@@ -369,10 +369,13 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
           final tvW = w - 2 * side;
           // The open sheet stops under the mini TV: the top bar, the title and the TV itself stay in view.
           final tvBottom = Space.s + Sizes.minTap + Space.l + 34 + Space.m + tvW * 9 / 16 + 2 * Space.xs;
-          // With the keyboard up the sheet ends above it (its tail goes under the keyboard), so a field being typed in
-          // can scroll into view.
+          // With the keyboard up the sheet ends above it (its tail goes under the keyboard), and rises over the mini TV
+          // to just under the top row: under the TV only a line or two would be left, and what is typed (a place, a
+          // title) brings up results under the field that must be seen above the keyboard.
           final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-          final open = math.max(peek + 200, h - tvBottom - Space.m) - keyboard;
+          final open = keyboard > 0
+              ? math.max(peek + 200, h - (Space.s + Sizes.minTap + Space.s)) - keyboard
+              : math.max(peek + 200, h - tvBottom - Space.m);
           return Stack(
             children: [
               Positioned.fill(
@@ -435,6 +438,8 @@ class _Content extends StatelessWidget {
                     ? AppIcons.info
                     : c.connected
                     ? AppIcons.wifi
+                    : c.reconnectNeedsAllow
+                    ? AppIcons.key
                     : AppIcons.warning,
                 color: Palette.white,
                 size: 18,
@@ -444,7 +449,13 @@ class _Content extends StatelessWidget {
                 child: Text(
                   c.demo
                       ? 'Looking around, no TV connected'
-                      : '${c.profile?.info.displayName ?? 'Your TV'}, ${c.connected ? 'connected' : 'not connected'}',
+                      : c.reconnectNeedsAllow
+                      ? 'Press Allow on your TV'
+                      : '${c.profile?.info.displayName ?? 'Your TV'}, ${c.connected
+                            ? 'connected'
+                            : c.reconnecting
+                            ? 'connecting again'
+                            : 'not connected'}',
                   style: shadow,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -481,6 +492,7 @@ class _Content extends StatelessWidget {
               wakeShown: e.wakeShown,
               use24h: e.use24h,
               clockLimit: e.miniTvClockLimit,
+              inputs: e.tvHasInputs,
               still: still,
               preload: [
                 for (final t in c.env.themes)

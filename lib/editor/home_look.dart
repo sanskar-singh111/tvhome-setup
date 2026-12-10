@@ -54,7 +54,9 @@ class HomeLook {
   /// The launcher's own focus zoom (AppAdapter.focusScale).
   double get focusScale => !animations ? 1 : (advancedEffects ? 1.12 : 1.10);
 
-  factory HomeLook.fromConfig(Map<String, Object?> c) {
+  /// [inputs]: whether the TV has anything for the Inputs pill to list (DeviceInfo.hasInputs); the launcher hides the
+  /// pill when it hasn't, whatever the theme says.
+  factory HomeLook.fromConfig(Map<String, Object?> c, {bool inputs = true}) {
     const d = HomeLook();
     bool b(String k, bool fallback) => c[k] is bool ? c[k] as bool : fallback;
     int i(String k, int fallback, int min, int max) {
@@ -83,7 +85,7 @@ class HomeLook {
       glowSize: i('glow_size', d.glowSize, 50, 200),
       focusOvershoot: b('focus_overshoot', d.focusOvershoot),
       alwaysShowNames: b('always_show_names', d.alwaysShowNames),
-      showInputsPill: b('show_inputs_pill', d.showInputsPill),
+      showInputsPill: inputs && b('show_inputs_pill', d.showInputsPill),
       showNetworkPill: b('show_network_pill', d.showNetworkPill),
       reorderButton: b('reorder_button', d.reorderButton),
       iconOnlyButtons: b('icon_only_buttons', d.iconOnlyButtons),

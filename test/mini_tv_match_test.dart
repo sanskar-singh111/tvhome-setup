@@ -16,15 +16,10 @@ import 'package:tvsetup/editor/mini_tv.dart';
 
 import 'support/fonts.dart';
 
-/// tv-preview's apps: YouTube's banner, its stand-in apps, and the row under the dock (its top edge shows).
+/// tv-preview's apps: YouTube's banner (its logo painted out, see [paintedOut]), its stand-in apps, and the row under
+/// the dock (its top edge shows).
 const tvPreviewApps = [
-  MiniApp(
-    'com.google.android.youtube.tv',
-    'YouTube',
-    Color(0xFFFF0000),
-    mark: MiniMark.play,
-    banner: Color(0xFFF9F9F9),
-  ),
+  MiniApp('com.google.android.youtube.tv', 'YouTube', Color(0xFFFF0000), banner: Color(0xFFF9F9F9)),
   MiniApp('stand.one', 'App One', Color(0xFFD42A2A), mark: MiniMark.ring),
   MiniApp('stand.three', 'App Three', Color(0xFFDB7D29), mark: MiniMark.ring),
   MiniApp('stand.four', 'App Four', Color(0xFF29A2D6), mark: MiniMark.ring),
@@ -44,6 +39,29 @@ const regions = {
   'dock (band, tiles, glass)': Rect.fromLTWH(0, 365, 960, 115),
   'row under the dock': Rect.fromLTWH(0, 480, 960, 60),
 };
+
+/// Brand marks painted out of the screenshots, in screenshot pixels: YouTube's logo on its banner, and the top of
+/// the Android robot on an emulator app's icon in the row under the dock. Each row of a box takes the colour that row
+/// has at x = sampleX. The mini TV's render is painted the same way before the comparison, so neither side shows a
+/// mark there.
+const paintedOut = [
+  (left: 175, top: 805, right: 420, bottom: 882, sampleX: 165),
+  (left: 913, top: 1040, right: 1006, bottom: 1080, sampleX: 914),
+];
+
+void paintOutMarks(Uint8List rgba, int width) {
+  for (final box in paintedOut) {
+    for (var y = box.top; y < box.bottom; y++) {
+      final ref = (y * width + box.sampleX) * 4;
+      for (var x = box.left; x < box.right; x++) {
+        final i = (y * width + x) * 4;
+        for (var c = 0; c < 4; c++) {
+          rgba[i + c] = rgba[ref + c];
+        }
+      }
+    }
+  }
+}
 
 class Match {
   Match(this.meanDiff, this.close, this.psnr);
@@ -158,6 +176,7 @@ void main() {
         )).getNextFrame()).image;
         expect([mine.width, mine.height], [shot.width, shot.height]);
         final a = await mine.rgba(), b = await shot.rgba();
+        paintOutMarks(a, mine.width);
         final diff = Uint8List(a.length);
         final out = {
           for (final e in regions.entries)

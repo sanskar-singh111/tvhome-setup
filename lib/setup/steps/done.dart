@@ -46,8 +46,9 @@ class DoneStep extends StatelessWidget {
                     Text('Turn debugging off when you are done', style: Type.label),
                     const SizedBox(height: 2),
                     Text(
-                      'In Developer options on the TV, turn off USB debugging and Network debugging. '
-                      'Turn them on again whenever you want to change the theme.',
+                      'In Developer options on the TV, turn off ${c.debuggingToTurnOff}. Turn '
+                      '${c.debuggingToTurnOff.contains(' and ') ? 'them' : 'it'} on again whenever you want to change '
+                      'the theme.',
                       style: Type.bodySmall,
                     ),
                   ],

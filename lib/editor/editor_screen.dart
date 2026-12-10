@@ -137,18 +137,26 @@ class _Sidebar extends StatelessWidget {
                           ? AppIcons.info
                           : c.connected
                           ? AppIcons.wifi
+                          : c.reconnectNeedsAllow
+                          ? AppIcons.key
                           : AppIcons.warning,
                       color: Palette.white,
                       size: 16,
                     ),
                     const SizedBox(width: Space.s),
-                    Text(
-                      c.demo
-                          ? 'No TV connected'
-                          : c.connected
-                          ? 'Connected'
-                          : 'Not connected',
-                      style: Type.bodySmall,
+                    Flexible(
+                      child: Text(
+                        c.demo
+                            ? 'No TV connected'
+                            : c.connected
+                            ? 'Connected'
+                            : c.reconnectNeedsAllow
+                            ? 'Press Allow on your TV'
+                            : c.reconnecting
+                            ? 'Connecting again'
+                            : 'Not connected',
+                        style: Type.bodySmall,
+                      ),
                     ),
                   ],
                 ),
@@ -454,6 +462,7 @@ class _Centre extends StatelessWidget {
                       wakeShown: e.wakeShown,
                       use24h: e.use24h,
                       clockLimit: e.miniTvClockLimit,
+                      inputs: e.tvHasInputs,
                       // The other themes, so switching to one draws it at once.
                       preload: [
                         for (final t in c.env.themes)

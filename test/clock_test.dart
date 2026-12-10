@@ -148,8 +148,8 @@ void main() {
         ..setSaverOn(true)
         ..setSaverShows(SaverShows.clock)
         ..setBigClock(true)
-        ..setClockSize(40)
-        ..setClockTop(30)
+        ..setClockSize(20)
+        ..setClockTop(28)
         ..setClockOpacity(60)
         ..setClockFont(TvFont.inter)
         ..setSaverMinutes(12)
@@ -158,8 +158,10 @@ void main() {
         ..setIdlePresses(4);
       final sent = config(e);
       expect(sent, containsPair('big_clock', true));
-      expect(sent, containsPair('big_clock_size', 40));
-      expect(sent, containsPair('big_clock_top', 30));
+      // The editor keeps the clock inside the room the demo's top bar and app names leave: what it holds is sent.
+      expect(sent, containsPair('big_clock_size', e.clockLook.size));
+      expect(sent, containsPair('big_clock_top', e.clockLook.top));
+      expect(e.clockNotClear, isFalse);
       expect(sent, containsPair('big_clock_opacity', 60));
       expect(sent['fonts'], {
         'clock': {'bundled': 'inter'},
@@ -175,7 +177,7 @@ void main() {
       }
       expect(e.draft().check(), isEmpty);
       expect(e.clockLook.big, isTrue);
-      expect(e.config['big_clock_size'], 40, reason: 'the mini TV reads it');
+      expect(e.config['big_clock_size'], e.clockLook.size, reason: 'the mini TV reads it');
     });
 
     test('changing the clock\'s style keeps the font it shows in', () {

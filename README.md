@@ -551,8 +551,10 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
   run time only once the app targets API 37 (Android's guidance; it targets 36 now, where INTERNET still covers it).
 - **Going to the background:** setup, Put on TV and Undo everything run under a foreground service (type
   connectedDevice, a quiet "Setting up your TV" notification) with a partial wake lock, and the screen stays on while
-  the app is in front. The Flutter engine belongs to the app, not the activity, so closing it from Recents doesn't stop
-  the work either. Back in front after Done or in the editor, a link the phone dropped is opened again quietly. No
+  the app is in front. The app never asks for the notification permission: on Android 13+ the service runs without
+  it and only the notification is hidden, so asking in the middle of setup would be a question that changes nothing.
+  It can be turned on in Android's settings for the app. The Flutter engine belongs to the app, not the activity, so
+  closing it from Recents doesn't stop the work either. Back in front after Done or in the editor, a link the phone dropped is opened again quietly. No
   Wi-Fi lock: since Android 9 Wi-Fi stays connected during sleep, and on Android 15 any Wi-Fi lock is a low-latency
   lock, which on the emulator stalled the open connection to the TV.
 - **Look:** the Night Wave stands still in battery saver, below 20 % battery when not charging, and always on a phone

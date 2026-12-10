@@ -16,6 +16,7 @@ import 'package:tvsetup/editor/clock_room.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
 import 'package:tvsetup/editor/font_look.dart';
 import 'package:tvsetup/editor/home_layout.dart';
+import 'package:tvsetup/editor/home_look.dart';
 import 'package:tvsetup/editor/mini_tv.dart' show clockStyle, clockText;
 import 'package:tvsetup/editor/weather_look.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
@@ -161,54 +162,137 @@ void main() {
     expect(ClockRoom.of({...narrow, 'weather_city': 'Pune, Maharashtra, India'}).lineClear(16), isFalse);
   });
 
+  group('the line above the dock', () {
+    const outfitLight = TextStyle(
+      fontFamily: 'Outfit',
+      fontSize: 48,
+      fontVariations: [FontVariation('wght', 300)],
+      letterSpacing: -0.02 * 48,
+    );
+
+    test('the widest dock app\'s name in 48 sp Outfit Light, 68 dp in, 40 dp over the dock\'s tiles', () {
+      const names = ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror', 'Google Play Store'];
+      final look = HomeLook.fromConfig(const {'dock_title': true});
+      final hero = ClockRoom.heroLine(look, const {}, names)!;
+      final layout = HomeLayout.of(look, appCount: names.length);
+      expect(hero.left, 68);
+      expect(hero.height, closeTo(48 * 1.26, 0.01));
+      expect(hero.bottom, closeTo(layout.cards.first.top - 40, 0.01));
+      // Only the five in the dock count: Google Play Store sits in the row under it, where no name shows.
+      final widest = names.take(5).map((n) => width(n, outfitLight)).reduce((a, b) => a > b ? a : b);
+      expect(hero.width, closeTo(widest, 0.01));
+      expect(ClockRoom.of(const {'dock_title': true}, appNames: names).heroOut, hero.inflate(ClockRoom.gap));
+    });
+
+    test('none without the name or a dock row; taglines in 30 sp, centred when asked', () {
+      expect(ClockRoom.heroLine(HomeLook.fromConfig(const {'dock_title': false}), const {}, const ['YouTube']), isNull);
+      expect(ClockRoom.heroLine(HomeLook.fromConfig(const {'dock_row': false}), const {}, const ['YouTube']), isNull);
+      const config = {
+        'dock_title': false,
+        'tagline_align': 'center',
+        'dock_taglines': {
+          'com.google.android.youtube.tv': ['Something to watch tonight'],
+        },
+      };
+      final hero = ClockRoom.heroLine(HomeLook.fromConfig(config), config, const ['YouTube'])!;
+      expect(hero.height, closeTo(30 * 1.26, 0.01));
+      expect(hero.center.dx, closeTo(480, 0.01));
+    });
+
+    test('the clock goes above a long name, and stays level with a short one only while narrow enough', () {
+      final long = ClockRoom.of(const {'big_clock': true}, appNames: const ['JioHotstar']);
+      final short = ClockRoom.of(const {'big_clock': true}, appNames: const ['Plex']);
+      final none = ClockRoom.of(const {'big_clock': true, 'dock_title': false}, appNames: const ['JioHotstar']);
+      expect(none.heroOut, isNull);
+      expect(none.clear(34, 40), isTrue, reason: 'without the name nothing is in the way below');
+      expect(long.clear(34, 40), isFalse);
+      expect(long.reachesHero(34, 40), isTrue);
+      expect(long.digitsBox(23, 27).bottom, lessThanOrEqualTo(long.heroOut!.top));
+      expect(short.clear(15, 40), isTrue, reason: 'small digits in the middle pass to the right of "Plex"');
+      for (final room in [long, short]) {
+        for (var size = ClockKeys.sizeMin; size <= ClockKeys.sizeMax; size++) {
+          for (var top = ClockKeys.topMin; top <= ClockKeys.topMax; top++) {
+            if (!room.clear(size, top)) continue;
+            expect(room.digitsBox(size, top).overlaps(room.heroOut!), isFalse);
+            expect(room.lineBox(top).overlaps(room.keepOut), isFalse);
+          }
+        }
+      }
+    });
+  });
+
   group('the editor', () {
     EditorController editor() => EditorController(SetupController(env)..openDemo());
 
-    test('choosing the big clock puts it where it clears the bar; the sliders stop there', () {
+    EditorController themed(Map<String, Object?> extra) => EditorController(
+      SetupController(
+        SetupEnvironment(
+          supportFolder: env.supportFolder,
+          secrets: env.secrets,
+          launcher: env.launcher,
+          launcherApk: env.launcherApk,
+          themes: [
+            for (final t in env.themes)
+              ThemePack(t.manifest, {
+                ...t.files,
+                'config.json': Uint8List.fromList(utf8.encode(jsonEncode({...t.config, ...extra}))),
+              }),
+          ],
+        ),
+      )..openDemo(),
+    );
+
+    test('choosing the big clock puts it where it clears the bar and the dock\'s names; the sliders stop there', () {
       final e = editor()..setBigClock(true);
+      expect(e.clockNotClear, isFalse);
       expect(e.clockLook.top, 27);
-      expect(e.clockReachesTopBar, isFalse);
       expect(e.clockTopLimit, 27);
+      expect(e.clockRoom.heroOut, isNotNull);
       e.setClockTop(10);
+      expect(e.clockLook.top, 27);
+      e.setClockSize(50);
+      expect(e.clockLook.size, e.clockSizeLimit);
+      expect(e.clockNotClear, isFalse);
+      e.setClockTop(40);
+      expect(e.clockLook.top, e.clockBottomLimit);
+      expect(e.clockNotClear, isFalse);
+    });
+
+    test('without the name above the dock only the bar limits it', () {
+      final e = themed({'dock_title': false})..setBigClock(true);
+      expect(e.clockRoom.heroOut, isNull);
       expect(e.clockLook.top, 27);
       e.setClockTop(35);
       expect(e.clockLook.top, 35);
       e.setClockSize(50);
       expect(e.clockLook.size, 50);
-      expect(e.clockReachesTopBar, isFalse);
+      expect(e.clockNotClear, isFalse);
     });
 
     test('a theme\'s own place that reaches the bar is shown, and moved on request', () {
-      final e = editor()..setBigClock(true);
+      final e = themed({'dock_title': false})..setBigClock(true);
       // As a theme could have it: the launcher's own 16 %.
       e.setClockTop(16);
       expect(e.clockLook.top, 27, reason: 'the slider can\'t put it there');
-      final themed = EditorController(
-        SetupController(
-          SetupEnvironment(
-            supportFolder: env.supportFolder,
-            secrets: env.secrets,
-            launcher: env.launcher,
-            launcherApk: env.launcherApk,
-            themes: [
-              for (final t in env.themes)
-                ThemePack(t.manifest, {
-                  ...t.files,
-                  'config.json': Uint8List.fromList(
-                    utf8.encode(jsonEncode({...t.config, 'big_clock': true, 'big_clock_top': 16})),
-                  ),
-                }),
-            ],
-          ),
-        )..openDemo(),
-      );
-      expect(themed.clockReachesTopBar, isTrue);
-      expect(themed.miniTvClockLimit, isFalse, reason: 'only on the Clock page');
-      themed.showPage(EditorPage.clock);
-      expect(themed.miniTvClockLimit, isTrue);
-      themed.moveClockClear();
-      expect(themed.clockLook.top, 27);
-      expect(themed.clockReachesTopBar, isFalse);
+      final t = themed({'big_clock': true, 'big_clock_top': 16, 'dock_title': false});
+      expect(t.clockNotClear, isTrue);
+      expect(t.miniTvClockLimit, isFalse, reason: 'only on the Clock page');
+      t.showPage(EditorPage.clock);
+      expect(t.miniTvClockLimit, isTrue);
+      t.moveClockClear();
+      expect(t.clockLook.top, 27);
+      expect(t.clockNotClear, isFalse);
+    });
+
+    test('a theme\'s big clock over the dock\'s names is made small enough to fit above them', () {
+      final t = themed({'big_clock': true, 'big_clock_size': 50, 'big_clock_top': 35});
+      expect(t.clockNotClear, isTrue);
+      expect(t.clockRoom.reachesHero(50, 35), isTrue);
+      final to = t.clockClearPlace;
+      expect(to.size, lessThan(50));
+      t.moveClockClear();
+      expect((t.clockLook.size, t.clockLook.top), (to.size, to.top));
+      expect(t.clockNotClear, isFalse);
     });
   });
 }

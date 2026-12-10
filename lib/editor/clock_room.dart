@@ -1,5 +1,6 @@
-// Where the big clock may go without reaching the launcher's top bar (Inputs, Wi-Fi, Settings), worked out with the
-// launcher's own layout (launcher 2.9, all in dp on its 960 x 540 screen):
+// Where the big clock may go without reaching the launcher's top bar (Inputs, Wi-Fi, Settings) or the line above the
+// dock (the focused app's name, or its tagline), worked out with the launcher's own layout (launcher 2.9, all in dp on
+// its 960 x 540 screen):
 //
 // - The top bar (activity_main.xml, styles.xml TopButton, MainActivity): pills 42 dp tall, each 10 dp apart, the row's
 //   right edge on the 56 dp padding and its bottom 6 dp above the header's (HomeLayout.pillsBottom). The big clock
@@ -15,7 +16,15 @@
 //   is that over the font's digit share), in the middle. Taken at their widest: four of the font's widest digit and
 //   its colon, which no time is wider than, in 12 or 24-hour time.
 //
-// The line or the digits may only be level with the bar where they are narrow enough to stay clear of it.
+// - The line above the dock (activity_main.xml hero, MainActivity.showHero; HomeLayout.heroTop): one line 40 dp over
+//   the dock's tiles, the app's name in Outfit Light 48 sp from 68 dp in, or with dock_taglines its tagline in 30 sp,
+//   centred or from the first tile's left edge, for the app in focus in the dock row only. It's cut off only at the
+//   screen's edge, so it's taken at its widest: the longest name of the dock's apps (the editor's dock, so it follows
+//   the Dock page) or the longest tagline, in fonts.taglines when one is chosen. Not there without a dock row, or with
+//   neither dock_title nor taglines.
+//
+// The line or the digits may only be level with the bar, or the digits with the line above the dock, where they are
+// narrow enough to stay clear of it.
 import 'dart:math' as math;
 
 import 'package:flutter/painting.dart';
@@ -27,10 +36,13 @@ import 'home_look.dart';
 import 'weather_look.dart';
 
 class ClockRoom {
-  ClockRoom._(this.keepOut, this.lineWidth, this._digitsPerSize);
+  ClockRoom._(this.keepOut, this.heroOut, this.lineWidth, this._digitsPerSize);
 
   /// The top bar and the room it keeps around it, from the screen's top: nothing of the big clock may be in here.
   final Rect keepOut;
+
+  /// The line above the dock at its widest and the room it keeps around it, or null when there's none.
+  final Rect? heroOut;
 
   /// The date line at its widest, in dp.
   final double lineWidth;
@@ -47,14 +59,18 @@ class ClockRoom {
   /// activity_main.xml: btnWifi's maxWidth.
   static const wifiMaxWidth = 180.0;
 
-  factory ClockRoom.of(Map<String, Object?> config) {
-    final look = HomeLook.fromConfig(config);
+  /// [appNames]: the names of the TV's apps in the launcher's order, the dock's first. [inputs]: whether the TV has
+  /// anything for the Inputs pill (DeviceInfo.hasInputs).
+  factory ClockRoom.of(Map<String, Object?> config, {bool inputs = true, Iterable<String> appNames = const []}) {
+    final look = HomeLook.fromConfig(config, inputs: inputs);
     final clock = ClockLook.fromConfig(config);
     final weather = WeatherLook.fromConfig(config).on;
     final bar = topBar(look, config);
     final line = FontKeys.pickOf(config[FontKeys.fonts], FontPlace.line);
+    final hero = heroLine(look, config, appNames.toList());
     return ClockRoom._(
       Rect.fromLTRB(bar.left - gap, 0, _screen.width, bar.bottom + gap),
+      hero?.inflate(gap).intersect(Offset.zero & _screen),
       _lineWidth(weather, line),
       _digitsUnit(clock.font) * _screen.height / 100 / clock.font.digitShare,
     );
@@ -81,6 +97,55 @@ class ClockRoom {
     return Rect.fromLTRB(left, bottom - 42, right, bottom);
   }
 
+  /// The line above the dock at its widest, or null when the launcher shows none.
+  static Rect? heroLine(HomeLook look, Map<String, Object?> config, List<String> appNames) {
+    if (!look.dockRow) return null;
+    final taglines = look.dockTaglines;
+    final labels = <String>[
+      for (final lines in taglines.values) ...lines,
+      if (look.dockTitle) ...appNames.take(look.columns),
+    ].where((l) => l.trim().isNotEmpty).toList();
+    if (labels.isEmpty) return null;
+    final tagline = taglines.isNotEmpty;
+    final size = tagline ? 30.0 : 48.0;
+    final em = tagline ? 0.0 : -0.02;
+    final pick = FontKeys.pickOf(config[FontKeys.fonts], FontPlace.taglines);
+    final fonts = pick == null
+        ? null
+        : pick.font == TvFont.theme
+        ? [for (final f in TvFont.freeFor(FontPlace.taglines)) PlaceFont(f)]
+        : [pick];
+    final styles = fonts == null
+        ? [
+            TextStyle(
+              fontFamily: 'Outfit',
+              fontSize: size,
+              fontVariations: const [FontVariation('wght', 300)],
+              letterSpacing: em * size,
+            ),
+          ]
+        : [
+            for (final f in fonts)
+              TextStyle(
+                fontFamily: f.family,
+                fontFamilyFallback: const ['RobotoFlex'],
+                fontSize: size,
+                fontVariations: f.variationsIn(FontPlace.taglines),
+                letterSpacing: em * size,
+              ),
+          ];
+    final w = math.min(_screen.width, styles.map((st) => _widest(labels, st)).reduce(math.max));
+    final layout = HomeLayout.of(look, appCount: math.max(appNames.length, look.columns));
+    if (layout.cards.isEmpty) return null;
+    final h = size * 1.26;
+    final left = !tagline
+        ? layout.heroLeft
+        : look.taglineCentered
+        ? (_screen.width - w) / 2
+        : layout.cards.first.left;
+    return Rect.fromLTWH(left, layout.heroTop(h), math.min(w, _screen.width - left), h);
+  }
+
   /// The date line at [top] percent, at its widest.
   Rect lineBox(int top) {
     final y = (_screen.height * 2 * (top / 100 - lineAbove)).round() / 2;
@@ -98,18 +163,50 @@ class ClockRoom {
     );
   }
 
-  bool lineClear(int top) => !lineBox(top).overlaps(keepOut);
-  bool digitsClear(int size, int top) => !digitsBox(size, top).overlaps(keepOut);
+  bool _out(Rect r) => r.overlaps(keepOut) || (heroOut?.overlaps(r) ?? false);
 
-  /// Whether the big clock at [size] and [top] stays clear of the top bar.
+  bool lineClear(int top) => !_out(lineBox(top));
+  bool digitsClear(int size, int top) => !_out(digitsBox(size, top));
+
+  /// Whether the big clock (its line or its digits) at [size] and [top] reaches the top bar.
+  bool reachesBar(int size, int top) => lineBox(top).overlaps(keepOut) || digitsBox(size, top).overlaps(keepOut);
+
+  /// Whether the big clock at [size] and [top] reaches the line above the dock.
+  bool reachesHero(int size, int top) {
+    final h = heroOut;
+    return h != null && (h.overlaps(lineBox(top)) || h.overlaps(digitsBox(size, top)));
+  }
+
+  /// Whether the big clock at [size] and [top] stays clear of the top bar and the line above the dock.
   bool clear(int size, int top) => lineClear(top) && digitsClear(size, top);
 
-  /// The highest place (the smallest top) clear at [size]; the launcher's lowest place always is.
+  /// The highest place (the smallest top) clear at [size]; [ClockKeys.topMax] when none is.
   int clearTop(int size) {
-    for (var t = ClockKeys.topMin; t < ClockKeys.topMax; t++) {
+    for (var t = ClockKeys.topMin; t <= ClockKeys.topMax; t++) {
       if (clear(size, t)) return t;
     }
     return ClockKeys.topMax;
+  }
+
+  /// The lowest place (the largest top) clear at [size]; [ClockKeys.topMin] when none is.
+  int clearBottom(int size) {
+    for (var t = ClockKeys.topMax; t >= ClockKeys.topMin; t--) {
+      if (clear(size, t)) return t;
+    }
+    return ClockKeys.topMin;
+  }
+
+  /// The clear size and place nearest to [size] and [top]: the same size moved as little as it can be, or when no
+  /// place is clear at that size, the biggest size that has one.
+  ({int size, int top}) nearestClear(int size, int top) {
+    for (var s = size; s >= ClockKeys.sizeMin; s--) {
+      int? best;
+      for (var t = ClockKeys.topMin; t <= ClockKeys.topMax; t++) {
+        if (clear(s, t) && (best == null || (t - top).abs() < (best - top).abs())) best = t;
+      }
+      if (best != null) return (size: s, top: best);
+    }
+    return (size: ClockKeys.sizeMin, top: ClockKeys.topMax);
   }
 
   /// The biggest size clear at [top], or null when nothing is: the line itself reaches the bar there.

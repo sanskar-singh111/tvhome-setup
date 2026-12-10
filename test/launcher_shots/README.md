@@ -6,3 +6,8 @@ straight after it started, focus on the first dock app. The theme was put on wit
 launcher's theme folder was put back exactly as it was afterwards.
 
 The apps are tv-preview's: YouTube's banner, then stand-in apps (a coloured square with a white ring and a name).
+
+On 10 December 2026 two brand marks were painted out of both pictures, so none is kept here: YouTube's logo on its
+banner (pixels 175,805 to 420,882; each row takes the banner's own colour at x = 165) and the top of the Android
+robot on an emulator app's icon in the row under the dock (913,1040 to 1006,1080; colour at x = 914). The test
+paints the same boxes on the mini TV's render before comparing. Nothing else in the pictures was changed.

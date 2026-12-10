@@ -9,6 +9,7 @@ import '../setup/step_card.dart';
 import '../ui/controls.dart';
 import '../ui/field.dart';
 import '../ui/icons.dart';
+import '../ui/motion.dart';
 import '../ui/tokens.dart';
 import 'clock_page.dart' show ClockClearLine;
 import 'editor_controller.dart';
@@ -41,6 +42,25 @@ class _WeatherPageState extends State<WeatherPage> {
   /// Weather was switched on before any place was chosen: the page asks for one.
   bool _needPlace = false;
 
+  /// The search field, so new results can be brought into view under it.
+  final _field = GlobalKey();
+
+  /// The results last brought into view, so each new set is scrolled to once.
+  List<WeatherPlace>? _shown;
+
+  /// With the keyboard up on a phone the sheet ends at the keyboard, and results arriving under the field would be
+  /// behind it: the field moves to the top of what can be seen, with the results right under it.
+  void _showResults(List<WeatherPlace> places) {
+    if (places.isEmpty || identical(places, _shown)) return;
+    _shown = places;
+    if (MediaQuery.viewInsetsOf(context).bottom == 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final field = _field.currentContext;
+      if (!mounted || field == null) return;
+      Scrollable.ensureVisible(field, duration: Motion.of(context, Motion.enter), curve: Motion.curve);
+    });
+  }
+
   @override
   void dispose() {
     _query.dispose();
@@ -67,6 +87,7 @@ class _WeatherPageState extends State<WeatherPage> {
     final w = e.weatherLook;
     final saver = e.saverLook;
     final city = w.city;
+    _showResults(e.places);
     return SingleChildScrollView(
       padding: widget.padding,
       child: Column(
@@ -87,6 +108,7 @@ class _WeatherPageState extends State<WeatherPage> {
           const SizedBox(height: Space.s),
           if (city.isNotEmpty) ...[_ChosenPlace(city: city, on: w.on), const SizedBox(height: Space.m)],
           GlassField(
+            key: _field,
             controller: _query,
             hint: city.isEmpty ? 'A city, like Pune' : 'Another city',
             semanticLabel: 'Find a place for the weather',
@@ -130,7 +152,7 @@ class _WeatherPageState extends State<WeatherPage> {
             'In degrees Celsius: the TV has no Fahrenheit setting. It moves with the clock (Clock page).',
             style: Type.bodySmall,
           ),
-          if (w.on && e.clockReachesTopBar) ClockClearLine(e: e),
+          if (w.on && e.clockNotClear) ClockClearLine(e: e),
           const SizedBox(height: Space.s),
           ControlRow(
             label: 'On the screensaver',

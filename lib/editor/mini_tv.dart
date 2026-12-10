@@ -63,8 +63,12 @@ class MiniTv extends StatefulWidget {
     this.saverPhoto,
     this.wakeShown = 0,
     this.clockLimit = false,
+    this.inputs = true,
     this.still,
   });
+
+  /// Whether the TV has inputs for the Inputs pill to list (DeviceInfo.hasInputs): without any the launcher hides it.
+  final bool inputs;
 
   /// While this is true (someone is touching the phone editor), the screen is drawn from a still picture of itself
   /// whenever nothing on it is moving (see still_picture.dart). Null: always drawn live.
@@ -214,13 +218,15 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   int get _home => widget.focus < _layout.columns && widget.focus < widget.apps.length ? widget.focus : 0;
 
   void _apply() {
-    _look = HomeLook.fromConfig(widget.config);
+    _look = HomeLook.fromConfig(widget.config, inputs: widget.inputs);
     _layout = HomeLayout.of(_look, appCount: widget.apps.length);
     _clock = ClockLook.fromConfig(widget.config);
     _saver = SaverLook.fromConfig(widget.config);
     _fonts = FontLook.fromConfig(widget.config);
     _weather = WeatherLook.fromConfig(widget.config).on;
-    _room = widget.clockLimit && _clock.big ? ClockRoom.of(widget.config) : null;
+    _room = widget.clockLimit && _clock.big
+        ? ClockRoom.of(widget.config, inputs: widget.inputs, appNames: widget.apps.map((a) => a.name))
+        : null;
   }
 
   @override
@@ -529,7 +535,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                     ? const SizedBox.shrink()
                     : Opacity(opacity: 1 - v.alpha, child: child),
               ),
-              if (_room case final room?) layer(_ClockLimitPainter(room.keepOut, scale)),
+              if (_room case final room?) layer(_ClockLimitPainter(room.keepOut, room.heroOut, scale)),
             ],
           ),
         );
@@ -1044,11 +1050,13 @@ class _BigClockPainter extends CustomPainter {
       o.scale != scale;
 }
 
-/// The room the launcher's top bar keeps (ClockRoom.keepOut), which the big clock stays out of: a faint wash with a
-/// dashed edge along its left and bottom sides (the screen's own edges are the others).
+/// The rooms the big clock stays out of: the launcher's top bar (ClockRoom.keepOut), a faint wash with a dashed edge
+/// along its left and bottom sides (the screen's own edges are the others), and the line above the dock at its widest
+/// (ClockRoom.heroOut), dashed all round where it isn't on the screen's edge.
 class _ClockLimitPainter extends CustomPainter {
-  _ClockLimitPainter(this.keepOut, this.scale);
+  _ClockLimitPainter(this.keepOut, this.heroOut, this.scale);
   final Rect keepOut;
+  final Rect? heroOut;
   final double scale;
 
   @override
@@ -1068,10 +1076,18 @@ class _ClockLimitPainter extends CustomPainter {
 
     dashed(keepOut.topLeft, keepOut.bottomLeft);
     dashed(keepOut.bottomLeft, keepOut.bottomRight);
+    final h = heroOut;
+    if (h != null) {
+      canvas.drawRect(h, Paint()..color = const Color(0x1AFFFFFF));
+      if (h.left > 0) dashed(h.topLeft, h.bottomLeft);
+      dashed(h.topLeft, h.topRight);
+      dashed(h.bottomLeft, h.bottomRight);
+      if (h.right < HomeLayout.screen.width) dashed(h.topRight, h.bottomRight);
+    }
   }
 
   @override
-  bool shouldRepaint(_ClockLimitPainter o) => o.keepOut != keepOut || o.scale != scale;
+  bool shouldRepaint(_ClockLimitPainter o) => o.keepOut != keepOut || o.heroOut != heroOut || o.scale != scale;
 }
 
 /// The screensaver's layer (MainActivity.buildSaver): the slideshow's picture, centre-cropped; black at
@@ -1533,7 +1549,7 @@ class _DockPainter extends CustomPainter {
             ..strokeWidth = r.width * 0.055
             ..color = const Color(0xFFFFFFFF),
         );
-      case MiniMark.initial || MiniMark.play:
+      case MiniMark.initial:
         c.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(r.width * 0.23)), Paint()..color = app.color);
         final t = _text(app.name.characters.first.toUpperCase(), outfit(26, 600, const Color(0xFFFFFFFF)));
         t.paint(c, r.center - Offset(t.width / 2, t.height / 2));
@@ -1542,21 +1558,7 @@ class _DockPainter extends CustomPainter {
 
   static void _bannerMark(Canvas c, Rect r, MiniApp app) {
     final name = _text(app.name, outfit(r.height * 0.3, 700, const Color(0xFF282828), em: -0.03));
-    final markW = app.mark == MiniMark.play ? r.height * 0.36 : 0.0;
-    final total = markW + (markW > 0 ? r.height * 0.05 : 0) + name.width;
-    var x = (r.width - total) / 2;
-    if (markW > 0) {
-      final m = Rect.fromLTWH(x, r.center.dy - markW * 0.35, markW, markW * 0.7);
-      c.drawRRect(RRect.fromRectAndRadius(m, Radius.circular(markW * 0.18)), Paint()..color = app.color);
-      final tri = Path()
-        ..moveTo(m.left + m.width * 0.4, m.top + m.height * 0.28)
-        ..lineTo(m.left + m.width * 0.66, m.center.dy)
-        ..lineTo(m.left + m.width * 0.4, m.bottom - m.height * 0.28)
-        ..close();
-      c.drawPath(tri, Paint()..color = const Color(0xFFFFFFFF));
-      x += markW + r.height * 0.05;
-    }
-    name.paint(c, Offset(x, r.center.dy - name.height / 2));
+    name.paint(c, Offset((r.width - name.width) / 2, r.center.dy - name.height / 2));
   }
 
   @override

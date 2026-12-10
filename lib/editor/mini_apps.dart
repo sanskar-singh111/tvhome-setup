@@ -6,7 +6,7 @@
 // second row's order by name matches the TV's; otherwise, and in demo mode, the names below.
 import 'dart:ui' show Color;
 
-enum MiniMark { initial, ring, play }
+enum MiniMark { initial, ring }
 
 class MiniApp {
   const MiniApp(this.package, this.name, this.color, {this.mark = MiniMark.initial, this.banner, this.glow});

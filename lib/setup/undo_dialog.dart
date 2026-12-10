@@ -65,7 +65,7 @@ class _UndoDialogState extends State<_UndoDialog> {
       return GlassDialog(
         title: 'Your TV is back as it was',
         body: Text(
-          'Its own Home screen is back. Turn off USB debugging and Network debugging in Developer options on the TV.',
+          'Its own Home screen is back. Turn off ${c.debuggingToTurnOff} in Developer options on the TV.',
           style: Type.body,
         ),
         actions: [AppButton(label: 'Close', onPressed: () => Navigator.of(context).pop(), autofocus: true)],

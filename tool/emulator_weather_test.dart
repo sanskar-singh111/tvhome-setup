@@ -168,10 +168,10 @@ void main() {
     say('launcher weather log: ${log1.trim().isEmpty ? 'nothing went wrong' : log1.trim()}');
     expect(log1, isNot(contains('no place found')));
 
-    // The big clock: it starts clear of the top bar, with the weather on its line, and under the screensaver's clock.
+    // The big clock: it starts clear of the top bar and the app's name, with the weather on its line, and under the screensaver's clock.
     e.showPage(EditorPage.clock);
     e.setBigClock(true);
-    expect(e.clockReachesTopBar, isFalse);
+    expect(e.clockNotClear, isFalse);
     say('big clock at ${e.clockLook.top} %, size ${e.clockLook.size} %');
     e.showPage(EditorPage.screensaver);
     e

@@ -10,6 +10,7 @@ import '../ui/icons.dart';
 import '../ui/tokens.dart';
 import 'clock_look.dart';
 import 'editor_controller.dart';
+import 'home_look.dart';
 import 'font_look.dart';
 import 'mini_tv.dart' show clockStyle;
 import 'screensaver_page.dart' show DoubleClockLine;
@@ -89,10 +90,11 @@ class ClockPage extends StatelessWidget {
                 format: (v) => '$v%',
                 width: sliderWidth,
                 allowedMin: e.clockTopLimit,
+                allowedMax: e.clockBottomLimit,
                 onChanged: e.setClockTop,
               ),
             ),
-            if (e.clockReachesTopBar) ClockClearLine(e: e),
+            if (e.clockNotClear) ClockClearLine(e: e),
             if (e.doubleClock) DoubleClockLine(e: e),
             ControlRow(
               label: 'Opacity',
@@ -111,7 +113,7 @@ class ClockPage extends StatelessWidget {
             ),
             Text(
               'The big clock always has the date above it. Size and position stop where the clock or the date would '
-              'reach the top bar, marked on the TV.',
+              'reach the top bar or the app\'s name above the dock, both marked on the TV.',
               style: Type.bodySmall,
             ),
           ] else ...[
@@ -144,15 +146,19 @@ class ClockPage extends StatelessWidget {
   }
 }
 
-/// The big clock or its date line reaches the top bar (a theme's own place, or the weather made the line longer), with
-/// the place that clears it.
+/// The big clock or its date line reaches the top bar or the line above the dock (a theme's own place, or the
+/// weather, a font or the TV's apps made a line longer), with the place that clears it.
 class ClockClearLine extends StatelessWidget {
   const ClockClearLine({super.key, required this.e});
   final EditorController e;
 
   @override
   Widget build(BuildContext context) {
-    final to = e.clockTopLimit;
+    final c = e.clockLook, room = e.clockRoom, to = e.clockClearPlace;
+    // The top bar first: a theme's own place up there is the likelier slip, and the way out moves it down anyway.
+    final hero = !room.reachesBar(c.size, c.top) && room.reachesHero(c.size, c.top);
+    final resized = to.size != c.size;
+    final what = HomeLook.fromConfig(e.config).dockTaglines.isNotEmpty ? 'tagline' : 'name';
     return Padding(
       padding: const EdgeInsets.only(top: Space.s, bottom: Space.s),
       child: Column(
@@ -160,13 +166,19 @@ class ClockClearLine extends StatelessWidget {
         children: [
           MarkLine(
             mark: const Mark.problem(),
-            title: 'The clock reaches the top bar',
-            detail:
-                'Inputs, Wi-Fi and Settings would sit over the ${e.clockRoom.lineClear(e.clockLook.top) ? 'digits' : 'date'}. '
-                'At $to% it clears them.',
+            title: hero ? 'The clock reaches the app\'s $what' : 'The clock reaches the top bar',
+            detail: hero
+                ? 'The $what shown above the dock for the app in focus would sit over the digits. '
+                      '${resized ? 'At size ${to.size}% and position ${to.top}%' : 'At ${to.top}%'} it clears it.'
+                : 'Inputs, Wi-Fi and Settings would sit over the ${room.lineClear(c.top) ? 'digits' : 'date'}. '
+                      '${resized ? 'At size ${to.size}% and position ${to.top}%' : 'At ${to.top}%'} it clears them.',
           ),
           const SizedBox(height: Space.s),
-          AppButton.secondary(label: 'Move it to $to%', expand: true, onPressed: e.moveClockClear),
+          AppButton.secondary(
+            label: resized ? 'Size ${to.size}%, position ${to.top}%' : 'Move it to ${to.top}%',
+            expand: true,
+            onPressed: e.moveClockClear,
+          ),
         ],
       ),
     );

@@ -48,6 +48,9 @@ String uncut(String script) => "trap '' HUP PIPE; $script";
 
 /// How the TV was before the first change. The first record wins: a retry after a half-finished run must never save
 /// the half-changed state as the original.
+/// The settings Undo everything puts back, as read from the TV now (Installer.settingsNow).
+typedef SettingsNow = ({String a11yServices, String a11yEnabled, String timeFormat});
+
 class Backup {
   Backup({
     required this.tvId,
@@ -1062,29 +1065,59 @@ class Installer {
     return LauncherInfo.others.contains(c.split('/').first) ? c : null;
   }
 
-  List<String> undoPlan(Backup b, {required bool removeLauncher}) => [
-    if (previousHomeOf(b) != null) 'Make your current launcher Home again. It was never switched off or removed.',
-    if (b.stockLauncher != null) 'Turn ${DeviceProfile.homeName(b.stockLauncher)} back on and make it Home again.',
-    b.timeFormat == null
-        ? 'Put the accessibility settings back as they were.'
-        : 'Put the accessibility settings and the clock\'s 12 or 24-hour setting back as they were.',
-    if (b.launcherVersionBefore != null) ...[
-      'Keep the launcher, which was on the TV before this app.',
-      if (b.themeMissing)
-        'This launcher hasn\'t saved a theme yet, so there\'s nothing to put back.'
-      else if (!b.themeReadable)
-        'Its theme can\'t be put back: this TV doesn\'t let other apps read the launcher\'s files, so none were saved.'
-      else if (b.themeFiles == null || b.themeFiles!.isEmpty)
-        'Remove this app\'s theme, so the launcher looks as it did.'
+  /// The settings Undo everything puts back, as the TV has them now, so the plan can leave out what never changed.
+  Future<SettingsNow> settingsNow() async {
+    final s = sections(
+      await tv.run(
+        'echo @@a11y; settings get secure enabled_accessibility_services; '
+        'echo @@a11yon; settings get secure accessibility_enabled; '
+        'echo @@time; settings get system time_12_24',
+      ),
+    );
+    return (
+      a11yServices: (s['a11y'] ?? '').trim(),
+      a11yEnabled: (s['a11yon'] ?? '').trim(),
+      timeFormat: (s['time'] ?? '').trim(),
+    );
+  }
+
+  /// What Undo everything will do, one line each. With [now] (the TV's settings as they are), the accessibility and
+  /// 12/24-hour lines are there only when the TV's value differs from the backup's; without it they're always listed.
+  /// Undo everything puts every saved setting back either way, which changes nothing where nothing changed.
+  List<String> undoPlan(Backup b, {required bool removeLauncher, SettingsNow? now}) {
+    String plain(String v) => v == 'null' ? '' : v;
+    final a11y =
+        now == null ||
+        plain(now.a11yServices) != plain(b.a11yServices) ||
+        (RegExp(r'^[01]$').hasMatch(b.a11yEnabled) && plain(now.a11yEnabled) != b.a11yEnabled);
+    final time = b.timeFormat != null && (now == null || plain(now.timeFormat) != plain(b.timeFormat!));
+    return [
+      if (previousHomeOf(b) != null) 'Make your current launcher Home again. It was never switched off or removed.',
+      if (b.stockLauncher != null) 'Turn ${DeviceProfile.homeName(b.stockLauncher)} back on and make it Home again.',
+      if (a11y && time)
+        'Put the accessibility settings and the clock\'s 12 or 24-hour setting back as they were.'
+      else if (a11y)
+        'Put the accessibility settings back as they were.'
+      else if (time)
+        'Put the clock\'s 12 or 24-hour setting back as it was.',
+      if (b.launcherVersionBefore != null) ...[
+        'Keep the launcher, which was on the TV before this app.',
+        if (b.themeMissing)
+          'This launcher hasn\'t saved a theme yet, so there\'s nothing to put back.'
+        else if (!b.themeReadable)
+          'Its theme can\'t be put back: this TV doesn\'t let other apps read the launcher\'s files, so none were saved.'
+        else if (b.themeFiles == null || b.themeFiles!.isEmpty)
+          'Remove this app\'s theme, so the launcher looks as it did.'
+        else
+          'Put its theme back as it was: ${b.themeFiles!.length} ${b.themeFiles!.length == 1 ? 'file' : 'files'}, '
+              'each checked against the copy saved before setup.',
+      ] else if (removeLauncher)
+        'Remove the launcher and its theme.'
       else
-        'Put its theme back as it was: ${b.themeFiles!.length} ${b.themeFiles!.length == 1 ? 'file' : 'files'}, '
-            'each checked against the copy saved before setup.',
-    ] else if (removeLauncher)
-      'Remove the launcher and its theme.'
-    else
-      'Take back the permissions the launcher was given.',
-    if (b.stockLauncher != null) 'Check that Home opens ${DeviceProfile.homeName(b.stockLauncher)}.',
-  ];
+        'Take back the permissions the launcher was given.',
+      if (b.stockLauncher != null) 'Check that Home opens ${DeviceProfile.homeName(b.stockLauncher)}.',
+    ];
+  }
 
   /// Whether the "Also remove the launcher" choice means anything on this TV.
   static bool canRemoveLauncher(Backup b) => b.launcherVersionBefore == null;

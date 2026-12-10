@@ -82,18 +82,24 @@ class AllowStep extends StatelessWidget {
         ],
         switch (s) {
           LinkState.connecting => const _Status(spinner: true, text: 'Connecting to the TV'),
-          LinkState.awaitingAllow => const Column(
+          LinkState.awaitingAllow => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Status(spinner: true, text: 'Waiting for Allow. This stays open for three minutes, so take your time.'),
-              SizedBox(height: Space.m),
-              MarkLine(
-                mark: Mark.info(),
-                title: 'The TV is already asking',
-                detail:
-                    'If you don\'t see a popup, press Back on the TV remote to clear any old one, '
-                    'then tap Ask again.',
+              const _Status(
+                spinner: true,
+                text: 'Waiting for Allow. This stays open for three minutes, so take your time.',
               ),
+              // Only after Ask again: an older question can still be up on the TV and hide this one.
+              if (c.allowAsks > 1) ...const [
+                SizedBox(height: Space.m),
+                MarkLine(
+                  mark: Mark.info(),
+                  title: 'The TV is already asking',
+                  detail:
+                      'If you don\'t see a popup, press Back on the TV remote to clear any old one, '
+                      'then tap Ask again.',
+                ),
+              ],
             ],
           ),
           LinkState.connected => const _Status(spinner: false, text: 'Allowed. Reading the TV\'s details.'),

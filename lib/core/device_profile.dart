@@ -18,6 +18,7 @@ class DeviceInfo {
     required this.packages,
     this.tvApps = const [],
     this.timeFormat,
+    this.passthroughInputs,
   });
 
   final String manufacturer, brand, model, device, android, fingerprint;
@@ -37,6 +38,30 @@ class DeviceInfo {
   /// The TV's own 12 or 24-hour setting (system time_12_24), which the launcher's clocks follow: '12', '24', or null
   /// when it isn't set (the TV then goes by its language).
   final String? timeFormat;
+
+  /// The TV's HDMI and other passthrough inputs that aren't hidden in its settings, by input id; null when the TV
+  /// wasn't asked (an older dump).
+  final Set<String>? passthroughInputs;
+
+  /// Whether the launcher shows its Inputs pill on this TV with [config] (MainActivity.updateInputsButton): a Live TV
+  /// app it can open, a source panel or Coocaa's source list set in the theme, or a passthrough input that isn't
+  /// hidden. True when the TV wasn't asked, as the launcher's own default is to look.
+  bool hasInputs(Map<String, Object?> config) {
+    final inputs = passthroughInputs;
+    if (inputs == null) return true;
+    String text(String k, String fallback) => config[k] is String ? (config[k] as String).trim() : fallback;
+    final live = text('live_tv_package', defaultLiveTv);
+    if (live.isNotEmpty &&
+        (tvApps.contains(live) || (text('live_tv_action', '').isNotEmpty && packages.contains(live)))) {
+      return true;
+    }
+    if (text('source_panel_service', '').isNotEmpty) return true;
+    if (config['coocaa_sources'] == true && packages.contains('com.skyworth.tv')) return true;
+    return inputs.isNotEmpty;
+  }
+
+  /// The launcher's live_tv_package when a theme doesn't set one (res/values/config.xml).
+  static const defaultLiveTv = 'com.mediatek.wwtv.tvcenter';
 
   String get homePackage => homeComponent.split('/').first;
 
@@ -79,6 +104,11 @@ class DeviceInfo {
     'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER',
     'echo @@time',
     'settings get system time_12_24',
+    // Passthrough inputs have ids ending in /HW<n> (the TV's own ports) or /HDMI<n> (devices behind them).
+    'echo @@inputs',
+    "dumpsys tv_input | grep -oE '[A-Za-z0-9_.\$]+/[A-Za-z0-9_.\$]+/(HW|HDMI)[0-9]+' | sort -u",
+    'echo @@hidden',
+    'settings get secure tv_input_hidden_inputs',
   ].join('; ');
 
   static DeviceInfo parse(String out) {
@@ -114,7 +144,21 @@ class DeviceInfo {
       packages: packages,
       tvApps: apps.toList(),
       timeFormat: timeFormatOf(s['time']),
+      passthroughInputs: s.containsKey('inputs') ? inputsOf(s['inputs']!, s['hidden']) : null,
     );
+  }
+
+  /// Input ids from the @@inputs section, less those in Settings.Secure tv_input_hidden_inputs (ids joined by ':',
+  /// each Uri-encoded, as TvInputInfo.TvInputSettings writes them).
+  static Set<String> inputsOf(String listed, String? hiddenSetting) {
+    final hidden = <String>{
+      for (final h in (hiddenSetting ?? '').trim().split(':'))
+        if (h.isNotEmpty && h != 'null') Uri.decodeComponent(h),
+    };
+    return {
+      for (final l in listed.split('\n'))
+        if (l.trim().isNotEmpty && !hidden.contains(l.trim())) l.trim(),
+    };
   }
 
   /// '12' or '24' from `settings get system time_12_24`; anything else (null, unset) is null.
@@ -198,6 +242,20 @@ class DeviceProfile {
       if (known.length == 1) return known.first;
     }
     return null;
+  }
+
+  /// The debugging settings to turn off again when done, as this TV names them in Developer options (README, "Turning
+  /// on debugging on the TV"): ADB debugging on Fire TV; USB and Wireless debugging when the TV was paired over
+  /// Wireless debugging ([wireless], Google TV on Android 12+); USB and Network debugging on Xiaomi; USB debugging,
+  /// and Network debugging where it's there, on TCL; USB debugging elsewhere.
+  String debuggingToTurnOff({required bool wireless}) {
+    if (fireTv) return 'ADB debugging';
+    if (wireless) return 'USB debugging and Wireless debugging';
+    if (wantsHomeKeyService) return 'USB debugging and Network debugging';
+    if ('${info.brand} ${info.manufacturer}'.toLowerCase().contains('tcl')) {
+      return 'USB debugging, and Network debugging if your TV has it';
+    }
+    return 'USB debugging';
   }
 
   /// Xiaomi remotes send "all apps" for Home on several sets; the launcher's HomeKeyService turns it back into Home.

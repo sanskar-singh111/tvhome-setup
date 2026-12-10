@@ -140,6 +140,46 @@ void main() {
     });
   });
 
+  group('what the TV says about itself', () {
+    String withInputs(String inputs, {String hidden = 'null', String apps = ''}) =>
+        '${deviceDump()}@@apps\n$apps\n@@time\nnull\n@@inputs\n$inputs\n@@hidden\n$hidden\n';
+
+    test('Inputs: a passthrough input that isn\'t hidden, a Live TV app, or a source panel the theme names', () {
+      const hdmi = 'com.mediatek.tvinput/.hdmi.HDMIInputService/HW5';
+      expect(DeviceInfo.parse(withInputs('')).hasInputs(const {}), isFalse);
+      expect(DeviceInfo.parse(withInputs(hdmi)).hasInputs(const {}), isTrue);
+      final hidden = Uri.encodeComponent(hdmi);
+      expect(DeviceInfo.parse(withInputs(hdmi, hidden: hidden)).hasInputs(const {}), isFalse);
+      expect(DeviceInfo.parse(withInputs('', apps: 'com.mediatek.wwtv.tvcenter/.LiveTv')).hasInputs(const {}), isTrue);
+      expect(
+        DeviceInfo.parse(withInputs('', apps: 'com.mediatek.wwtv.tvcenter/.LiveTv'))
+            .hasInputs(const {'live_tv_package': 'x.y'}),
+        isFalse,
+      );
+      expect(DeviceInfo.parse(withInputs('')).hasInputs(const {'source_panel_service': 'a/.B'}), isTrue);
+      expect(DeviceInfo.parse(deviceDump()).hasInputs(const {}), isTrue, reason: 'not asked: as the launcher, look');
+      expect(DeviceInfo.command('x'), contains('dumpsys tv_input'));
+    });
+
+    test('the debugging settings to turn off are named as the TV names them', () {
+      DeviceProfile p(String brand, {String manufacturer = 'Xiaomi'}) => DeviceProfile(
+        DeviceInfo.parse(deviceDump(brand: brand).replaceFirst('manufacturer=Xiaomi', 'manufacturer=$manufacturer')),
+        launcher,
+      );
+      expect(p('Xiaomi').debuggingToTurnOff(wireless: false), 'USB debugging and Network debugging');
+      expect(
+        p('google', manufacturer: 'Google').debuggingToTurnOff(wireless: true),
+        'USB debugging and Wireless debugging',
+      );
+      expect(p('google', manufacturer: 'Google').debuggingToTurnOff(wireless: false), 'USB debugging');
+      expect(
+        p('TCL', manufacturer: 'TCL').debuggingToTurnOff(wireless: false),
+        contains('Network debugging if your TV has it'),
+      );
+      expect(p('Amazon', manufacturer: 'Amazon').debuggingToTurnOff(wireless: false), 'ADB debugging');
+    });
+  });
+
   group('playback guard', () {
     const free = '''
 @@front
@@ -610,6 +650,45 @@ void main() {
       final lines = make(FakeTv({})).undoPlan(b, removeLauncher: true);
       expect(lines.join(' '), contains('can\'t be put back'));
       expect(lines.join(' '), isNot(contains('Remove the launcher')));
+    });
+
+    test('Undo lists the accessibility and 12/24-hour restores only when the TV has them changed', () async {
+      final b = Backup(
+        tvId: 'x',
+        takenAt: DateTime.now(),
+        homeComponent: 'com.google.android.tvlauncher/.MainActivity',
+        stockLauncher: 'com.google.android.tvlauncher',
+        stockEnabled: true,
+        a11yServices: 'null',
+        a11yEnabled: '0',
+        scales: const {},
+        launcherVersionBefore: null,
+        timeFormat: 'null',
+      );
+      String plan(String a11y, String on, String time) =>
+          make(FakeTv({}))
+              .undoPlan(b, removeLauncher: true, now: (a11yServices: a11y, a11yEnabled: on, timeFormat: time))
+              .join(' ');
+      final same = plan('null', '0', 'null');
+      expect(same, isNot(contains('accessibility')));
+      expect(same, isNot(contains('12 or 24-hour')));
+      expect(same, contains('Remove the launcher'), reason: 'the rest of the plan stays');
+      expect(plan('', '0', ''), same, reason: 'null and empty are the same setting');
+      expect(
+        plan('null', '0', '24'),
+        allOf(contains('12 or 24-hour setting back as it was'), isNot(contains('accessibility'))),
+      );
+      final helper = plan('io.github.x/.HomeKeyService', '1', 'null');
+      expect(helper, allOf(contains('accessibility settings back'), isNot(contains('12 or 24-hour'))));
+      expect(plan('io.github.x/.HomeKeyService', '1', '12'), contains('accessibility settings and the clock'));
+      expect(
+        make(FakeTv({})).undoPlan(b, removeLauncher: true).join(' '),
+        contains('accessibility settings and the clock'),
+        reason: 'when the TV could not be read, everything that may be put back is listed',
+      );
+      final tv = FakeTv({'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n@@time\n24\n'});
+      final now = await make(tv).settingsNow();
+      expect(now, (a11yServices: 'null', a11yEnabled: '0', timeFormat: '24'));
     });
 
     test('a launcher that never made its theme folder: Undo says there is nothing to put back', () async {

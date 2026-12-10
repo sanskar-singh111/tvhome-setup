@@ -23,9 +23,9 @@
 // idle_key). Its photo goes through the Wallpaper page's pipeline (1920 x 1080, no EXIF) into screensaver/photo.jpg,
 // sent only while the screensaver shows it.
 //
-// The big clock's size and place are kept clear of the launcher's top bar (clock_room.dart): the sliders stop where
-// the clock or its date line would reach it, choosing the big clock puts it where it clears the bar, and a theme's own
-// place that doesn't is shown with a way to move it.
+// The big clock's size and place are kept clear of the launcher's top bar and of the line above the dock (the focused
+// app's name or its tagline; clock_room.dart): the sliders stop where the clock or its date line would reach either,
+// choosing the big clock puts it where it's clear, and a theme's own place that isn't is shown with a way to move it.
 //
 // The Weather page edits weather_city (weather_look.dart): a place found by name with Open-Meteo's geocoding, as the
 // launcher finds it (weather_places.dart), written only as the name the launcher needs. With the screensaver's big
@@ -998,14 +998,21 @@ class EditorController extends ChangeNotifier {
     _setValue<int>(key, value, base, same: (a, b) => a == b);
   }
 
+  /// Whether the TV has inputs for the launcher's Inputs pill to list, with the theme as edited (the launcher hides the
+  /// pill when there are none). True when no TV has been read, as on a look around without one.
+  bool get tvHasInputs => setup.profile?.info.hasInputs(config) ?? true;
+
   /// Where the big clock may go, for the clock and the theme as edited: worked out again only when something changes.
   ClockRoom get clockRoom {
-    final r = _room;
-    if (r != null && r.rev == _rev && identical(r.theme, theme)) return r.room;
-    return (_room = (rev: _rev, theme: theme, room: ClockRoom.of(config))).room;
+    final r = _room, inputs = tvHasInputs, apps = this.apps;
+    if (r != null && r.rev == _rev && identical(r.theme, theme) && r.inputs == inputs && identical(r.apps, apps)) {
+      return r.room;
+    }
+    final room = ClockRoom.of(config, inputs: inputs, appNames: apps.map((a) => a.name));
+    return (_room = (rev: _rev, theme: theme, inputs: inputs, apps: apps, room: room)).room;
   }
 
-  ({int rev, ThemePack theme, ClockRoom room})? _room;
+  ({int rev, ThemePack theme, bool inputs, List<MiniApp> apps, ClockRoom room})? _room;
 
   /// The biggest size the Size slider may reach where the clock is now, or null when nothing would be clear there.
   int? get clockSizeLimit => clockRoom.largestSize(clockLook.top);
@@ -1013,26 +1020,36 @@ class EditorController extends ChangeNotifier {
   /// The highest place the Position slider may reach at the clock's size.
   int get clockTopLimit => clockRoom.clearTop(clockLook.size);
 
-  /// The big clock (or its date line) reaches the top bar: only ever a theme's own place, or the weather made the
-  /// line longer.
-  bool get clockReachesTopBar => clockLook.big && !clockRoom.clear(clockLook.size, clockLook.top);
+  /// The lowest place the Position slider may reach at the clock's size: above the line over the dock.
+  int get clockBottomLimit => clockRoom.clearBottom(clockLook.size);
+
+  /// The big clock (or its date line) reaches the top bar or the line above the dock: only ever a theme's own place,
+  /// or something that made the line or the name longer (the weather, a font, the TV's apps).
+  bool get clockNotClear => clockLook.big && !clockRoom.clear(clockLook.size, clockLook.top);
+
+  /// Where [moveClockClear] would put the clock.
+  ({int size, int top}) get clockClearPlace => clockRoom.nearestClear(clockLook.size, clockLook.top);
 
   void setClockSize(int v) {
     final limit = clockSizeLimit;
     _setInt(ClockKeys.size, limit == null ? v : math.min(v, limit), _baseClock.size, 'size');
   }
 
-  void setClockTop(int v) => _setInt(ClockKeys.top, math.max(v, clockTopLimit), _baseClock.top, 'top');
+  void setClockTop(int v) =>
+      _setInt(ClockKeys.top, math.min(math.max(v, clockTopLimit), clockBottomLimit), _baseClock.top, 'top');
 
   /// Whether the mini TV marks the top bar's room: on the Clock page with the big clock, and on the Weather page when
   /// the weather's longer line reaches the bar.
   bool get miniTvClockLimit =>
-      clockLook.big && (page == EditorPage.clock || (page == EditorPage.weather && clockReachesTopBar));
+      clockLook.big && (page == EditorPage.clock || (page == EditorPage.weather && clockNotClear));
 
-  /// Moves the big clock down just far enough to clear the top bar, keeping its size.
+  /// Moves the big clock just far enough to clear the top bar and the line above the dock, keeping its size when some
+  /// place is clear at that size, else making it as small as it has to be.
   void moveClockClear() {
-    if (!clockReachesTopBar) return;
-    _setInt(ClockKeys.top, clockTopLimit, _baseClock.top, 'top, clear of the top bar');
+    if (!clockNotClear) return;
+    final to = clockClearPlace;
+    if (to.size != clockLook.size) _setInt(ClockKeys.size, to.size, _baseClock.size, 'size, to fit');
+    _setInt(ClockKeys.top, to.top, _baseClock.top, 'top, clear');
   }
 
   void setClockOpacity(int v) => _setInt(ClockKeys.opacity, v, _baseClock.opacity, 'opacity');
@@ -1049,7 +1066,7 @@ class EditorController extends ChangeNotifier {
     if (lineFont != null) _putFont(FontPlace.line, lineFont, big: big);
     _changedLocally();
     // The launcher's own place (16 %) puts the date line level with the top bar: start where it's clear.
-    if (big && clockReachesTopBar) moveClockClear();
+    if (big && clockNotClear) moveClockClear();
   }
 
   /// The greeting and the date beside the small clock (clock_only off).

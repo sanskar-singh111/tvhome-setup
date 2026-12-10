@@ -284,6 +284,8 @@ class SetupController extends ChangeNotifier {
       return;
     }
     await _link?.close();
+    final same = target != null && target!.host == t.host && target!.port == t.port;
+    allowAsks = same ? allowAsks + 1 : 1;
     target = t;
     final link = env.openLink(t.host, t.port, await crypto);
     _link = link;
@@ -443,6 +445,14 @@ class SetupController extends ChangeNotifier {
     }
     return ok;
   }
+
+  /// The debugging settings to turn off on this TV when done (DeviceProfile.debuggingToTurnOff).
+  String get debuggingToTurnOff =>
+      profile?.debuggingToTurnOff(wireless: target?.needsPairing ?? false) ?? 'USB debugging';
+
+  /// How many times this TV has been asked in a row (Connect, then each Ask again). Only from the second can an
+  /// older question still be up on the TV, which is when Allow on TV mentions it.
+  int allowAsks = 0;
 
   /// True after Back was tapped on Allow on TV while the TV's question is up: the step asks before giving up the wait.
   ///
@@ -911,7 +921,13 @@ class SetupController extends ChangeNotifier {
     final i = _installer ?? (_link != null && profile != null ? _makeInstaller() : null);
     final b = await i?.readBackup();
     if (i == null || b == null) return (lines: const <String>[], canRemove: false);
-    return (lines: i.undoPlan(b, removeLauncher: removeLauncher), canRemove: Installer.canRemoveLauncher(b));
+    SettingsNow? now;
+    try {
+      now = await i.settingsNow();
+    } catch (e) {
+      log.add('undo: could not read the settings as they are now ($e); listing them all');
+    }
+    return (lines: i.undoPlan(b, removeLauncher: removeLauncher, now: now), canRemove: Installer.canRemoveLauncher(b));
   }
 
   /// Null on success, or what went wrong.
