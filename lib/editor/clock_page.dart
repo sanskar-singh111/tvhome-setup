@@ -12,6 +12,7 @@ import 'clock_look.dart';
 import 'editor_controller.dart';
 import 'home_look.dart';
 import 'font_look.dart';
+import '../core/glass.dart';
 import 'mini_tv.dart' show clockStyle;
 import 'screensaver_page.dart' show DoubleClockLine;
 
@@ -97,20 +98,43 @@ class ClockPage extends StatelessWidget {
             if (e.clockNotClear) ClockClearLine(e: e),
             if (e.doubleClock) DoubleClockLine(e: e),
             ControlRow(
-              label: 'Opacity',
-              detail: 'Lower lets the wallpaper show through the digits',
+              label: 'Glass digits',
+              detail: 'The wallpaper seen through the digits, blurred, as thick glass',
+              control: GlassSwitch(value: e.clockGlass, label: 'Glass digits', onChanged: e.setClockGlass),
+            ),
+            ControlRow(
+              label: e.clockGlass ? 'Milkiness' : 'Opacity',
+              detail: e.clockGlass
+                  ? 'How milky the glass is, from clear to nearly white'
+                  : 'Lower lets the wallpaper show through the digits',
               stacked: true,
               control: GlassSlider(
                 value: c.opacity,
                 min: ClockKeys.opacityMin,
                 max: ClockKeys.opacityMax,
                 step: 5,
-                label: 'Opacity',
+                label: e.clockGlass ? 'Milkiness' : 'Opacity',
                 format: (v) => '$v%',
                 width: sliderWidth,
                 onChanged: e.setClockOpacity,
               ),
             ),
+            if (e.clockGlass)
+              ControlRow(
+                label: 'Shine',
+                detail: 'A light edge along each stroke. The glass dock shines with it',
+                stacked: true,
+                control: GlassSlider(
+                  value: e.glassLook.shine,
+                  min: 0,
+                  max: 100,
+                  step: 5,
+                  label: 'Shine',
+                  format: (v) => '$v',
+                  width: sliderWidth,
+                  onChanged: (v) => e.setGlassNumber(GlassLook.keys.shine, v),
+                ),
+              ),
             Text(
               'The big clock always has the date above it. Size and position stop where the clock or the date would '
               'reach the top bar or the app\'s name above the dock, both marked on the TV.',

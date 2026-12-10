@@ -3,8 +3,9 @@
 // (Ruska) before the app changes anything. The editor puts on the shipped Glass theme: its config (icon_dock with
 // glass, no buttons at the top, no app name above the dock, the big clock in Roboto Flex Tall), its glass pictures
 // and the variable Roboto Flex arrive byte for byte, and the launcher logs no glass panel or font it couldn't use.
-// Then the glass is made clearer and shinier on the Dock page: the pictures the editor made for that go instead.
-// Screenshots of both; then Undo everything must bring every theme file back.
+// Then the glass is made clearer and shinier on the Dock page: the pictures the editor made for that go instead. Then
+// the wallpaper is dimmed just before Put on TV: the dock's and the clock's glass arrive made for the dimmed wallpaper.
+// Screenshots of each; then Undo everything must bring every theme file back.
 // Run as a Flutter test:
 //
 //   EMU_HOST=127.0.0.1 EMU_PORT=5561 EMU_PEM=<adb key the emulator trusts> EMU_SHOTS=<folder> \
@@ -156,8 +157,20 @@ void main() {
     expect(files[GlassLook.stripFile], md5Of(glass.files[GlassLook.stripFile]!));
     expect(files[GlassLook.rimFile], md5Of(glass.files[GlassLook.rimFile]!));
     expect(files[RobotoFlexAxes.file], md5Of(File('assets/fonts/RobotoFlexVariable.ttf').readAsBytesSync()));
+    expect(files[ClockGlass.file], md5Of(glass.files[ClockGlass.file]!));
     var cfg = jsonDecode(await check.run('cat ${launcher.themeDir}/config.json')) as Map<String, dynamic>;
-    for (final k in ['icon_dock', 'plain_focus', 'top_buttons', 'dock_title', 'glass_strip', 'glass_rim', 'fonts']) {
+    for (final k in [
+      'icon_dock',
+      'plain_focus',
+      'top_buttons',
+      'dock_title',
+      'more_apps',
+      'library_button',
+      'glass_strip',
+      'glass_rim',
+      'big_clock_glass',
+      'fonts',
+    ]) {
       expect(jsonEncode(cfg[k]), jsonEncode(glass.config[k]), reason: k);
     }
     say('on the TV: ${files.length} theme files; clock ${jsonEncode(cfg['fonts'])}');
@@ -188,6 +201,21 @@ void main() {
     warnings = await logs('TvHome.DockGlass:W TvHome.Fonts:W');
     expect(warnings.contains('no glass panel'), isFalse, reason: warnings);
 
+    // The wallpaper's dim, changed just before Put on TV: both kinds of glass are made again for it, and what arrives
+    // is exactly what this app makes from the dimmed wallpaper, never the pictures of a moment before.
+    e.setWallpaperDim(30);
+    t0 = sw.elapsedMilliseconds;
+    await e.putOnTv();
+    say('put on the dimmed wallpaper: ${e.send.name} in ${sw.elapsedMilliseconds - t0} ms ${e.sendMessage ?? ''}');
+    expect(e.send, SendState.sent, reason: e.sendMessage);
+    final dimmed = GlassSource(wallpaper: glass.files['wallpaper.jpg'], background: 0x07080D, dim: 30);
+    files = await sums();
+    expect(files[GlassLook.stripFile], md5Of(GlassPictures.make(dimmed, e.glassLook).strip));
+    expect(files[ClockGlass.file], md5Of(GlassPictures.clock(dimmed)));
+    expect(files[ClockGlass.file], isNot(md5Of(glass.files[ClockGlass.file]!)));
+    say('glass made for dim 30 arrived: strip ${files[GlassLook.stripFile]}, clock ${files[ClockGlass.file]}');
+    await shot('glass-3-dimmed');
+
     // Undo everything: the launcher was there before, so it stays, and its theme comes back file by file.
     final err = await c.undoEverything(removeLauncher: false);
     expect(err, isNull, reason: err);
@@ -198,7 +226,7 @@ void main() {
     };
     say('after Undo: ${restored.length} theme files, differing from before: $differ');
     expect(differ, isEmpty);
-    await shot('glass-3-after-undo');
+    await shot('glass-4-after-undo');
 
     // Leave the emulator as it was: the launcher off it again, Home and the other launcher untouched.
     await check.run('pm uninstall ${launcher.package}');

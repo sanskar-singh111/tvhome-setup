@@ -49,6 +49,14 @@ const paintedOut = {
   'dusk-peaks': _classicMarks,
   'ruska': _classicMarks,
   'glass': [(left: 408, top: 876, right: 490, bottom: 934, sampleX: 400)],
+  'glass-shine': [(left: 408, top: 876, right: 490, bottom: 934, sampleX: 400)],
+};
+
+/// Shots of a shipped theme with a change: the theme they're of, and the change (glass_shine 40: the edges on the
+/// glass digits and the gloss on every tile).
+const themeOf = {'glass-shine': 'glass'};
+const changes = {
+  'glass-shine': {'glass_shine': 40},
 };
 const _classicMarks = [
   (left: 175, top: 805, right: 420, bottom: 882, sampleX: 165),
@@ -60,9 +68,10 @@ const _classicMarks = [
 final shotAt = {
   'dusk-peaks': DateTime(2026, 11, 9, 10, 55),
   'ruska': DateTime(2026, 11, 9, 10, 55),
-  'glass': DateTime(2026, 11, 18, 19, 17),
+  'glass': DateTime(2026, 12, 10, 20, 44),
+  'glass-shine': DateTime(2026, 12, 10, 20, 44),
 };
-const docked = {'glass': 5};
+const docked = {'glass': 5, 'glass-shine': 5};
 
 void paintOutMarks(Uint8List rgba, int width, String id) {
   for (final box in paintedOut[id]!) {
@@ -141,8 +150,9 @@ Future<void> savePng(String path, Uint8List rgba, int w, int h) async {
 const floors = {
   'dusk-peaks': (whole: 0.96, dock: 0.92),
   'ruska': (whole: 0.96, dock: 0.92),
-  // The glass dock's first version reached 98.3 % and 95.1 %.
+  // The glass dock's first version reached 98.3 % and 95.1 %; with glass digits and shine 40, 98.2 % and 95.4 %.
   'glass': (whole: 0.97, dock: 0.94),
+  'glass-shine': (whole: 0.97, dock: 0.94),
 };
 
 void main() {
@@ -162,10 +172,16 @@ void main() {
       t.view.physicalSize = const Size(1920, 1080);
       t.view.devicePixelRatio = 2;
       addTearDown(t.view.reset);
-      final config = jsonDecode(File('assets/themes/$id/config.json').readAsStringSync()) as Map<String, Object?>;
-      final wallpaper = MemoryImage(File('assets/themes/$id/wallpaper.jpg').readAsBytesSync());
-      final strip = File('assets/themes/$id/scene/glass.jpg'), rim = File('assets/themes/$id/scene/glass-rim.png');
+      final dir = 'assets/themes/${themeOf[id] ?? id}';
+      final config = {
+        ...jsonDecode(File('$dir/config.json').readAsStringSync()) as Map<String, Object?>,
+        ...?changes[id],
+      };
+      final wallpaper = MemoryImage(File('$dir/wallpaper.jpg').readAsBytesSync());
+      final strip = File('$dir/scene/glass.jpg'), rim = File('$dir/scene/glass-rim.png');
       final glass = strip.existsSync() ? (strip: strip.readAsBytesSync(), rim: rim.readAsBytesSync()) : null;
+      final clockFile = File('$dir/scene/clock-glass.jpg');
+      final clockGlass = clockFile.existsSync() ? clockFile.readAsBytesSync() : null;
       final key = GlobalKey();
       await t.pumpWidget(
         MediaQuery(
@@ -182,6 +198,7 @@ void main() {
                 use24h: false,
                 frame: false,
                 glass: glass,
+                clockGlass: clockGlass,
                 docked: docked[id],
               ),
             ),

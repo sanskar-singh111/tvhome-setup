@@ -396,6 +396,19 @@ void main() {
     expect(cfg()['top_buttons'], isFalse);
     await t.tap(find.text('Dock'));
     await settle(t);
+    // Which apps sit before Settings: each row says, and the note under the list.
+    final scroller = find.byType(Scrollable).last;
+    await t.scrollUntilVisible(find.textContaining('Place 1, before Settings'), 200, scrollable: scroller);
+    await settle(t);
+    await t.scrollUntilVisible(find.textContaining('sit before Settings and More apps'), 200, scrollable: scroller);
+    await settle(t);
+    expect(
+      find.text('The first 5 apps on this list sit before Settings and More apps. Every other app is in More apps.'),
+      findsOneWidget,
+    );
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/14d-editor-glass-dock-places.png'));
+    await t.scrollUntilVisible(find.text('Glass dock'), -200, scrollable: find.byType(Scrollable).last);
+    await settle(t);
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/14c-editor-glass-dock.png'));
   });
@@ -896,6 +909,35 @@ void main() {
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16b-editor-clock-big.png'));
   });
 
+  testWidgets('16e the Clock page: glass digits, milkiness and shine, live on the mini TV', (t) async {
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the glass digits', compare: false);
+    await settle(t);
+    await t.tap(find.text('Clock').first);
+    await settle(t);
+    await tapCard(t, 'Big');
+    GlassSwitch toggle(String label) =>
+        t.widget<GlassSwitch>(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == label));
+    toggle('Glass digits').onChanged!(true);
+    await settle(t);
+    expect(tvConfig(t)['big_clock_glass'], 'scene/clock-glass.jpg');
+    expect(find.text('Milkiness'), findsOneWidget, reason: 'opacity is how milky the glass is');
+    expect(find.text('Shine'), findsOneWidget);
+    // The picture is made off the UI thread: real time for the isolate, then frames to take and decode it.
+    await t.pump(const Duration(milliseconds: 400));
+    for (var i = 0; i < 60 && t.widget<MiniTv>(find.byType(MiniTv)).clockGlass == null; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+    }
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).clockGlass, isNotNull);
+    for (var i = 0; i < 6; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await t.pump();
+    }
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/16e-editor-clock-glass.png'));
+  });
+
   testWidgets('17 the Screensaver page: on, what it shows, the remote\'s button, and Preview on TV', (t) async {
     final c = await dockTv(t);
     await shoot(t, c, 'editor before the Screensaver page', compare: false);
@@ -1189,6 +1231,7 @@ void main() {
           use24h: false,
           frame: false,
           glass: (strip: glass.files[GlassLook.stripFile]!, rim: glass.files[GlassLook.rimFile]!),
+          clockGlass: glass.files[ClockGlass.file],
         ),
       ),
     );

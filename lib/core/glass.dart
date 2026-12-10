@@ -21,6 +21,15 @@
 // icon_dock_size dp wide (corners 23 % of it), 30 % of a tile apart, the row left or centred (dock_align), the panel
 // reaching 18 dp past the icons at the sides and 15 dp above and below, its corners the icons' plus 21 dp. There is no
 // key for the panel's corners or edge: they follow the icons' size, glass_intensity and glass_shine.
+//
+// The big clock's glass (big_clock_glass, GlassDigits.java): the digits filled with a picture as big as the screen,
+// "the sky behind the digits shifted, blurred and brightened", so they read as thick glass. The launcher clips it to
+// the digits at 85 %, lays white over it (big_clock_opacity: how milky, a tenth at 30 to nearly solid at 100) and,
+// with glass_shine, a bright edge along the top left of each stroke and a soft dark one below. TV Studio makes the
+// picture (Glass.clockGlass): the wallpaper blurred by 14 px at 1920, moved 12 px right and 10 px down (what shows
+// through a digit comes from up and to the left), saturation 1.25, brightness +0.05, gamma 0.76, at half size. A
+// photo of TV Studio's with a sky mask has its land cut out first; a plain wallpaper, as here, has none. Empty, or a
+// file that isn't there, is plain white digits.
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -213,6 +222,27 @@ class GlassSource {
 /// glass_strip as a JPEG and glass_rim as a PNG.
 typedef GlassFiles = ({Uint8List strip, Uint8List rim});
 
+/// The big clock's glass: the key, the picture's path and the numbers GlassDigits draws it with.
+abstract final class ClockGlass {
+  static const key = 'big_clock_glass', file = 'scene/clock-glass.jpg';
+
+  /// How much of the picture covers the sky behind the digits: a little of the sharp one still shows.
+  static const fill = 0.85;
+
+  /// The edges glass_shine adds, in dp: the bright one, the dark one and its softness, the soft light and its softness.
+  static const brightDp = 1.25, darkDp = 2.25, darkSoftDp = 2.0, glowDp = 4.0, glowSoftDp = 4.0;
+
+  /// The white over the glass at big_clock_opacity: a tenth at 30, nearly solid at 100.
+  static double veil(int opacity) => 0.10 + 0.75 * math.pow((opacity.clamp(30, 100) - 30) / 70, 1.5);
+  static double glow(int shine) => 0.34 * shine / 100;
+  static double bright(int shine) => 0.80 * shine / 100;
+  static double dark(int shine) => 0.36 * shine / 100;
+
+  /// Whether a config asks for glass digits: the big clock, with a picture named.
+  static bool wanted(Map<String, Object?> c) =>
+      c['big_clock'] == true && c[key] is String && (c[key] as String).trim().isNotEmpty;
+}
+
 abstract final class GlassPictures {
   static const _w = 1920, _h = 1080;
 
@@ -236,6 +266,39 @@ abstract final class GlassPictures {
     final stripJpeg = img.encodeJpg(strip, quality: 93, chroma: img.JpegChroma.yuv444);
     final rim = _rim(flat, strip, look);
     return (strip: stripJpeg, rim: img.encodePng(rim, level: 9));
+  }
+
+  /// How the clock's picture is made (Glass.clockGlass): where what shows through a digit comes from, in pixels at
+  /// 1920, how much it is blurred, and how it is brightened.
+  static const clockShiftX = 12.0, clockShiftY = 10.0;
+  static const clockBlur = 14.0, clockSaturation = 1.25, clockGamma = 0.76, clockBrightness = 0.05;
+
+  /// big_clock_glass's picture for [source], a JPEG at half the screen's size. About a tenth of a second.
+  static Uint8List clock(GlassSource source) {
+    final flat = screen(source);
+    const w = _w ~/ 2, h = _h ~/ 2;
+    final work = _channels(flat, 0.5, 0, w, h);
+    for (final c in work) {
+      _gaussian(c, w, h, clockBlur / 2);
+    }
+    final out = img.Image(width: w, height: h);
+    // Moved right and down: each pixel shows the blurred sky from up and to the left, its edges repeated.
+    final dx = (clockShiftX / 2).round(), dy = (clockShiftY / 2).round();
+    final lift = 255 * clockBrightness;
+    for (var y = 0; y < h; y++) {
+      final sy = (y - dy).clamp(0, h - 1);
+      for (var x = 0; x < w; x++) {
+        final i = sy * w + (x - dx).clamp(0, w - 1);
+        var r = work[0][i], g = work[1][i], b = work[2][i];
+        // CIColorControls (saturation, then brightness added), then CIGammaAdjust, on the sRGB values.
+        final l = 0.2125 * r + 0.7154 * g + 0.0721 * b;
+        r = _gamma(l + (r - l) * clockSaturation + lift, clockGamma);
+        g = _gamma(l + (g - l) * clockSaturation + lift, clockGamma);
+        b = _gamma(l + (b - l) * clockSaturation + lift, clockGamma);
+        out.setPixelRgb(x, y, _byte(r), _byte(g), _byte(b));
+      }
+    }
+    return img.encodeJpg(out, quality: 92, chroma: img.JpegChroma.yuv444);
   }
 
   /// The screen-sized wallpaper as RGB.

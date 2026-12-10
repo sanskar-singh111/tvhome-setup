@@ -92,6 +92,8 @@ class _DockPageState extends State<DockPage> {
     final onTv = entries.where((d) => d.onTv).length;
     final others = e.notInDock;
     final themeId = e.theme.manifest.id;
+    final glassDock = e.glassLook.iconDock;
+    final docked = e.dockedCount;
 
     Widget row(int i) {
       final d = entries[i], a = d.app, p = a.package;
@@ -101,9 +103,10 @@ class _DockPageState extends State<DockPage> {
       // knows its index is new.
       final shown = _keep(
         'row/$p',
-        (i + 1, a.name, a.color, glow, art, d.onTv, d.inDock, p == picked, hold, i == 0, last),
+        (i + 1, a.name, a.color, glow, art, d.onTv, d.inDock, p == picked, hold, i == 0, last, glassDock),
         () => DockRow(
           entry: d,
+          glassDock: glassDock,
           place: i + 1,
           selected: p == picked,
           glow: glow,
@@ -197,7 +200,9 @@ class _DockPageState extends State<DockPage> {
                 child: Padding(
                   padding: const EdgeInsets.only(top: Space.xs),
                   child: Text(
-                    entries.isEmpty
+                    glassDock
+                        ? _glassNote(places, docked)
+                        : entries.isEmpty
                         ? 'The dock is empty: its $places places take the TV\'s apps by name.'
                         : onTv < places
                         ? 'The other ${places - onTv == 1 ? 'place takes' : '${places - onTv} places take'} the TV\'s '
@@ -241,6 +246,22 @@ class _DockPageState extends State<DockPage> {
     );
   }
 
+  /// Where the glass dock puts the TV's apps (AppAdapter.addDockActions): the first apps of this list that the TV has,
+  /// up to one per place, before Settings and More apps; the row's other places take the TV's next apps, small and
+  /// without a tile; every other app is in More apps.
+  static String _glassNote(int places, int docked) {
+    final before = docked.clamp(0, places);
+    final rest = places - before;
+    final first = before == 0
+        ? 'No app sits before Settings and More apps: add some here.'
+        : 'The first ${before == 1 ? 'app' : '$before apps'} on this list sit before Settings and More apps.';
+    final row = rest == 0
+        ? ''
+        : ' The other ${rest == 1 ? 'place in the row shows' : '$rest places in the row show'} the TV\'s next '
+              '${rest == 1 ? 'app' : 'apps'} after More apps, small.';
+    return '$first$row Every other app is in More apps.';
+  }
+
   /// A row being moved: lifted a touch, with a shadow under it.
   static Widget _lifted(Widget child, int index, Animation<double> animation) => AnimatedBuilder(
     animation: animation,
@@ -263,6 +284,7 @@ class DockRow extends StatelessWidget {
   const DockRow({
     super.key,
     required this.entry,
+    this.glassDock = false,
     required this.place,
     required this.selected,
     required this.glow,
@@ -274,6 +296,9 @@ class DockRow extends StatelessWidget {
     required this.canMoveRight,
   });
   final DockEntry entry;
+
+  /// With the glass dock the places are before Settings, and an app after them waits in More apps.
+  final bool glassDock;
   final int place;
   final bool selected, handle, canMoveLeft, canMoveRight;
   final Color glow;
@@ -284,8 +309,8 @@ class DockRow extends StatelessWidget {
   String get _where => !entry.onTv
       ? 'Not on this TV'
       : entry.inDock
-      ? 'Place $place'
-      : 'After the dock';
+      ? (glassDock ? 'Place $place, before Settings' : 'Place $place')
+      : (glassDock ? 'In More apps' : 'After the dock');
 
   @override
   Widget build(BuildContext context) {

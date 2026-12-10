@@ -463,6 +463,7 @@ class _Centre extends StatelessWidget {
                       use24h: e.use24h,
                       clockLimit: e.miniTvClockLimit,
                       glass: e.glassPictures,
+                      clockGlass: e.clockGlassPicture,
                       docked: e.dockedCount,
                       inputs: e.tvHasInputs,
                       // The other themes, so switching to one draws it at once.

@@ -14,6 +14,8 @@
   "plain_focus": true,
   "dock_bottom_room": 0,
   "dock_title": false,
+  "more_apps": true,
+  "library_button": true,
   "top_buttons": false,
   "show_inputs_pill": false,
   "show_network_pill": false,
@@ -21,6 +23,7 @@
   "big_clock_size": 32,
   "big_clock_top": 20,
   "big_clock_opacity": 55,
+  "big_clock_glass": "scene/clock-glass.jpg",
   "clock_only": true,
   "fonts": {
     "clock": {"file": "fonts/roboto_flex.ttf", "axes": {"opsz": 144, "wdth": 63, "wght": 510}}

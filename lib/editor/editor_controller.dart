@@ -53,6 +53,7 @@ import 'app_colour.dart';
 import 'clock_look.dart';
 import 'clock_room.dart';
 import 'font_look.dart';
+import 'glass_maker.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
 import 'wallpaper_photo.dart';
@@ -236,7 +237,8 @@ class EditorController extends ChangeNotifier {
     art.dispose();
     _prepareTimer?.cancel();
     _searchTimer?.cancel();
-    _glassTimer?.cancel();
+    _dockGlass.dispose();
+    _clockGlass.dispose();
     // The editor fades out with its last frame still showing the photo: let go of it once that's over.
     for (final p in _photos.values) {
       _releaseLater(p.source);
@@ -325,106 +327,104 @@ class EditorController extends ChangeNotifier {
   /// The glass dock's keys as edited.
   GlassLook get glassLook => HomeLook.fromConfig(config).glass;
 
-  /// The glass pictures (glass_strip and glass_rim) for the edited look and wallpaper, for the mini TV and Put on TV;
-  /// null while there is no panel or they're being made.
-  GlassFiles? glassPictures;
-  String? _glassKey, _glassWanted;
-  Timer? _glassTimer;
-  Future<void>? _glassJob;
+  /// The glass dock's pictures (glass_strip and glass_rim) and the big clock's (big_clock_glass), made for the edited
+  /// look and the wallpaper the TV will show (glass_maker.dart).
+  late final _dockGlass = GlassMaker<GlassFiles>(
+    what: 'glass pictures',
+    input: _dockGlassJob,
+    log: setup.log.add,
+    changed: super.notifyListeners,
+  );
+  late final _clockGlass = GlassMaker<Uint8List>(
+    what: 'clock glass',
+    input: _clockGlassJob,
+    log: setup.log.add,
+    changed: super.notifyListeners,
+  );
 
-  /// What the pictures are made from: the wallpaper the TV shows (a photo of the person's own once it's prepared),
-  /// the background and dim, and the look's keys that change them.
-  ({String key, GlassSource source, GlassLook look})? _glassInput() {
-    final look = HomeLook.fromConfig(config);
-    final g = look.glass;
-    if (!g.panel) return null;
-    final p = photo;
-    final jpeg = p?.prepared?.jpeg;
-    final bytes = !look.wallpaper && p == null
+  /// The dock's pictures for the mini TV: the latest made, null while there is no panel.
+  GlassFiles? get glassPictures => _dockGlass.shown;
+
+  /// The clock's picture for the mini TV: the latest made, null without glass digits.
+  Uint8List? get clockGlassPicture => _clockGlass.shown;
+
+  /// The wallpaper the pictures are made from and the part of their key that says which it is: the theme's, or the
+  /// person's own photo once it's prepared for its crop, none when the wallpaper is off; the background; the dim.
+  ({String key, GlassSource source}) _glassSourceOf(HomeLook look, {ThemePhoto? photo}) {
+    final jpeg = photo?.prepared?.jpeg;
+    final bytes = !look.wallpaper && photo == null
         ? null
         : jpeg ?? theme.files['wallpaper.jpg'] ?? theme.files['wallpaper.png'];
     final bg = look.background.toARGB32() & 0xFFFFFF;
     return (
       key:
-          '${theme.manifest.id}:${jpeg == null ? '-' : '${p!.id} ${p.preparedFor}'}:${bytes != null}:$bg:'
-          '${g.pictureKey(dim: look.wallpaperDim)}',
+          '${theme.manifest.id}:${jpeg == null ? '-' : _photoKey(photo!)}:${bytes != null}:$bg:'
+          '${look.wallpaperDim}',
       source: GlassSource(wallpaper: bytes, background: bg, dim: look.wallpaperDim),
-      look: g,
     );
   }
 
-  /// The theme's own pictures stand for its own look until something changes them: a shipped theme's are the same
-  /// bytes this app makes (test/glass_test.dart), and they're there at once.
-  bool _themeGlassFits(String key) {
-    final strip = theme.files[GlassLook.stripFile], rim = theme.files[GlassLook.rimFile];
-    if (strip == null || rim == null || photo != null) return false;
-    final look = HomeLook.fromConfig(theme.config);
-    final bg = look.background.toARGB32() & 0xFFFFFF;
-    final bytes = look.wallpaper ? theme.files['wallpaper.jpg'] ?? theme.files['wallpaper.png'] : null;
-    return key == '${theme.manifest.id}:-:${bytes != null}:$bg:${look.glass.pictureKey(dim: look.wallpaperDim)}';
+  /// Which photo, and the crop its picture was prepared for, exactly (its toString rounds).
+  static String _photoKey(ThemePhoto p) {
+    final c = p.preparedFor;
+    return '${p.id} ${c?.cx} ${c?.cy} ${c?.zoom}';
   }
+
+  /// The theme's own look's key, for its own pictures: they stand for it until something changes them (a shipped
+  /// theme's are the bytes this app makes, test/glass_test.dart).
+  String? _themeKey(String Function(HomeLook look) more) {
+    if (photo != null) return null;
+    final look = HomeLook.fromConfig(theme.config);
+    return '${_glassSourceOf(look).key}:${more(look)}';
+  }
+
+  GlassJob<GlassFiles>? _dockGlassJob() {
+    final look = HomeLook.fromConfig(config);
+    final g = look.glass;
+    if (!g.panel) return null;
+    final from = _glassSourceOf(look, photo: photo);
+    final key = '${from.key}:${g.pictureKey(dim: look.wallpaperDim)}';
+    final strip = theme.files[GlassLook.stripFile], rim = theme.files[GlassLook.rimFile];
+    final own = strip != null && rim != null && key == _themeKey((l) => l.glass.pictureKey(dim: l.wallpaperDim))
+        ? (strip: strip, rim: rim)
+        : null;
+    return (key: key, own: own, make: () => _makeDockGlass(from.source, g));
+  }
+
+  GlassJob<Uint8List>? _clockGlassJob() {
+    if (!ClockGlass.wanted(config)) return null;
+    final from = _glassSourceOf(HomeLook.fromConfig(config), photo: photo);
+    final key = '${from.key}:clock';
+    final mine = theme.files[ClockGlass.file];
+    final own = mine != null && key == _themeKey((_) => 'clock') ? mine : null;
+    return (key: key, own: own, make: () => _makeClockGlass(from.source));
+  }
+
+  // Static, so what runs on the other isolate holds only the source and the look.
+  static Future<GlassFiles> _makeDockGlass(GlassSource source, GlassLook look) =>
+      Isolate.run(() => GlassPictures.make(source, look));
+  static Future<Uint8List> _makeClockGlass(GlassSource source) => Isolate.run(() => GlassPictures.clock(source));
 
   @override
   void notifyListeners() {
-    if (!_disposed) _scheduleGlass();
+    if (!_disposed) {
+      _dockGlass.schedule();
+      _clockGlass.schedule();
+    }
     super.notifyListeners();
   }
 
-  /// Makes the pictures again a moment after the look stops changing (a slider being dragged makes them once).
-  void _scheduleGlass({Duration wait = const Duration(milliseconds: 350)}) {
-    final input = _glassInput();
-    final key = input?.key;
-    if (key == _glassWanted) return;
-    _glassWanted = key;
-    _glassTimer?.cancel();
-    if (input == null) {
-      glassPictures = null;
-      _glassKey = null;
-      return;
-    }
-    if (_themeGlassFits(input.key)) {
-      glassPictures = (strip: theme.files[GlassLook.stripFile]!, rim: theme.files[GlassLook.rimFile]!);
-      _glassKey = input.key;
-      return;
-    }
-    _glassTimer = Timer(wait, () => _glassJob = _makeGlass(input.key, input.source, input.look));
-  }
+  /// Whether the look has glass whose picture isn't made for it as it is now (being made, or it couldn't be).
+  bool get glassMissing =>
+      (_dockGlassJob() != null && _dockGlass.current == null) ||
+      (_clockGlassJob() != null && _clockGlass.current == null);
 
-  Future<void> _makeGlass(String key, GlassSource source, GlassLook look) async {
-    final sw = Stopwatch()..start();
-    try {
-      final files = await Isolate.run(() => GlassPictures.make(source, look));
-      if (_disposed || _glassWanted != key) return;
-      glassPictures = files;
-      _glassKey = key;
-      setup.log.add('editor: glass pictures made in ${sw.elapsedMilliseconds} ms');
-      super.notifyListeners();
-    } catch (e) {
-      setup.log.add('editor: the glass pictures couldn\'t be made: $e');
-    }
-  }
-
-  /// Waits for the pictures of the look as it is now, making them at once if they aren't being made: Put on TV.
-  Future<void> glassReady() async {
-    _scheduleGlass();
-    final input = _glassInput();
-    if (input == null || _glassKey == input.key) return;
-    if (_glassTimer?.isActive ?? false) {
-      _glassTimer!.cancel();
-      _glassJob = _makeGlass(input.key, input.source, input.look);
-    }
-    await _glassJob;
-    if (_glassKey != input.key && !_disposed) await _makeGlass(input.key, input.source, input.look);
-  }
-
-  /// The pictures when they are the look's as it is now.
-  GlassFiles? get _glassNow {
-    final input = _glassInput();
-    return input != null && _glassKey == input.key ? glassPictures : null;
-  }
+  /// Waits for every glass picture of the look as it is now: Put on TV.
+  Future<void> glassReady() => Future.wait([_dockGlass.ready(), _clockGlass.ready()]);
 
   /// The glass dock on or off: icon_dock with plain_focus (no band and no focus glass, which a glass panel replaces),
-  /// glass at full when the theme had none. Off brings the buttons at the top back, the way to Settings again.
+  /// glass at full when the theme had none, and more_apps with library_button. Off brings the buttons at the top
+  /// back, the way to Settings again, and the theme's own more_apps and library_button.
   void setGlassDock(bool on) {
     setup.log.mark('dock: glass dock ${on ? 'on' : 'off'}');
     final k = GlassLook.keys;
@@ -432,6 +432,11 @@ class EditorController extends ChangeNotifier {
     _put(k.plainFocus, on, theme.config[k.plainFocus] ?? false);
     if (on && glassLook.intensity == 0) _put(k.intensity, 100, theme.config[k.intensity] ?? 0);
     if (!on) _put(k.topButtons, true, theme.config[k.topButtons] ?? true);
+    // Home stops after the dock row and the TV's other apps wait in the More apps grid (more_apps), whose button goes
+    // to the top bar (library_button) rather than under the dock, where the More apps tile already is. Without them
+    // the other apps sit in rows below the screen, which scroll up past the glass panel when focus goes down.
+    _put('more_apps', on || (theme.config['more_apps'] ?? false), theme.config['more_apps'] ?? false);
+    _put('library_button', on || (theme.config['library_button'] ?? false), theme.config['library_button'] ?? false);
     _changedLocally();
   }
 
@@ -991,16 +996,16 @@ class EditorController extends ChangeNotifier {
     };
     // The glass pictures go with a panel, made for this look; a theme's own stay with its own look. Without either,
     // the keys go (the launcher draws no panel without its strip, as before).
+    // Only pictures made for the look as it is now are named: before they're made (Put on TV waits for them), or if
+    // they couldn't be, the keys go and the TV shows no panel or plain digits, never glass of an earlier wallpaper.
     final k = GlassLook.keys;
     c.remove(k.strip);
     c.remove(k.rim);
-    final input = _glassInput();
-    final made = input != null && _glassKey == input.key;
-    final own = theme.files.containsKey(GlassLook.stripFile) && theme.files.containsKey(GlassLook.rimFile);
-    if (input != null && (made || own)) {
+    if (_dockGlass.current != null) {
       c[k.strip] = GlassLook.stripFile;
       c[k.rim] = GlassLook.rimFile;
     }
+    if (ClockGlass.wanted(c)) c[ClockGlass.key] = _clockGlass.current != null ? ClockGlass.file : '';
     return c;
   }
 
@@ -1036,14 +1041,16 @@ class EditorController extends ChangeNotifier {
     final config = _sentConfig();
     final jpeg = photo?.prepared?.jpeg;
     final saver = _sentSaverPhoto?.prepared?.jpeg;
-    final glass = config.containsKey(GlassLook.keys.strip) ? _glassNow : null;
+    final glass = config.containsKey(GlassLook.keys.strip) ? _dockGlass.current : null;
+    final clockGlass = config[ClockGlass.key] == ClockGlass.file ? _clockGlass.current : null;
     return ThemePack(theme.manifest, {
       for (final e in theme.files.entries)
         if ((jpeg == null || e.key != 'wallpaper.png') &&
             (saver == null || e.key != SaverKeys.photoFile) &&
-            (glass == null || (e.key != GlassLook.stripFile && e.key != GlassLook.rimFile)))
+            !_glassFiles.contains(e.key))
           e.key: e.value,
       if (glass != null) ...{GlassLook.stripFile: glass.strip, GlassLook.rimFile: glass.rim},
+      ClockGlass.file: ?clockGlass,
       'config.json': Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(config))),
       'wallpaper.jpg': ?jpeg,
       SaverKeys.photoFile: ?saver,
@@ -1053,6 +1060,9 @@ class EditorController extends ChangeNotifier {
       ...watch.files,
     });
   }
+
+  /// The glass pictures: only those made for the look as it is now go, never the theme's own for another look.
+  static const _glassFiles = {GlassLook.stripFile, GlassLook.rimFile, ClockGlass.file};
 
   String _key() {
     final p = photo, sp = _sentSaverPhoto;
@@ -1099,13 +1109,21 @@ class EditorController extends ChangeNotifier {
         : const <String>{};
     final dropped = watch.dropRemoved(tvRemovals);
     if (dropped > 0) setup.log.add('editor: $dropped watchlist titles were taken off on the TV');
-    await glassReady();
     try {
       await loadFonts();
     } catch (e) {
       setup.log.add('editor: a font couldn\'t be read: $e');
       send = SendState.failed;
       sendMessage = 'A font couldn\'t be read. Choose it again on the Fonts page.';
+      notifyListeners();
+      return;
+    }
+    // Last, so nothing is awaited between them and the draft: the glass made for the wallpaper and look as they are.
+    await glassReady();
+    if (glassMissing) {
+      setup.log.add('editor: not sent, the glass pictures for this look couldn\'t be made');
+      send = SendState.failed;
+      sendMessage = 'The glass couldn\'t be made for this wallpaper. Try Put on TV again.';
       notifyListeners();
       return;
     }
@@ -1255,6 +1273,16 @@ class EditorController extends ChangeNotifier {
   }
 
   void setClockOpacity(int v) => _setInt(ClockKeys.opacity, v, _baseClock.opacity, 'opacity');
+
+  /// Whether the big clock's digits are glass (big_clock_glass): the wallpaper seen through them, blurred.
+  bool get clockGlass => ClockGlass.wanted(config);
+
+  /// Glass digits on or off: big_clock_glass names the picture this app makes (glass_maker.dart), or is empty.
+  void setClockGlass(bool on) {
+    setup.log.mark('clock: glass digits ${on ? 'on' : 'off'}');
+    _put(ClockGlass.key, on ? ClockGlass.file : '', theme.config[ClockGlass.key] ?? '');
+    _changedLocally();
+  }
 
   /// The big clock in the middle, or the small one at the top left. The clock's font stays the one shown, and a date
   /// line font chosen stays too: where the two clocks' defaults differ, fonts says it.

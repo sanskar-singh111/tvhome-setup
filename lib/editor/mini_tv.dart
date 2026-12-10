@@ -67,8 +67,13 @@ class MiniTv extends StatefulWidget {
     this.inputs = true,
     this.still,
     this.glass,
+    this.clockGlass,
     this.docked,
   });
+
+  /// big_clock_glass's picture as made for this wallpaper: the big clock's digits show it, as on the TV. Null while
+  /// it's being made, or without glass digits: the digits are plain.
+  final Uint8List? clockGlass;
 
   /// How many of [apps], from the first, are on the dock's list: the glass dock shows these before Settings and More
   /// apps. Null: as many as the dock has places.
@@ -173,6 +178,33 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   GlassFiles? _glassFor;
   ({ui.Image strip, ui.Image? rim})? _glass;
 
+  /// The clock's glass picture, decoded, and the bytes it was decoded from.
+  Uint8List? _clockGlassFor;
+  ui.Image? _clockGlass;
+
+  Future<void> _decodeClockGlass() async {
+    final bytes = widget.clockGlass;
+    if (identical(bytes, _clockGlassFor)) return;
+    _clockGlassFor = bytes;
+    if (bytes == null) return; // the last picture stays until the new one is made
+    ui.Image? image;
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      image = frame.image;
+    } catch (_) {
+      return;
+    }
+    if (!mounted || !identical(_clockGlassFor, bytes)) {
+      image.dispose();
+      return;
+    }
+    final old = _clockGlass;
+    setState(() => _clockGlass = image);
+    old?.dispose();
+  }
+
   Future<void> _decodeGlass() async {
     final files = widget.glass;
     if (identical(files, _glassFor)) return;
@@ -205,6 +237,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _decodeGlass();
+    _decodeClockGlass();
     _apply();
     _jumpTo(_home);
     _now = widget.now ?? DateTime.now();
@@ -285,6 +318,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     final before = _look;
     _apply();
     _decodeGlass();
+    _decodeClockGlass();
     if (oldWidget.wallpaper != widget.wallpaper) _resolve();
     if (widget.now != oldWidget.now) _now = widget.now ?? DateTime.now();
     if (widget.idle != oldWidget.idle) {
@@ -384,6 +418,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _bakery.dispose();
     _glass?.strip.dispose();
     _glass?.rim?.dispose();
+    _clockGlass?.dispose();
     super.dispose();
   }
 
@@ -520,7 +555,18 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                 ),
               ),
               if (text && _clock.big)
-                layer(_BigClockPainter(_clock, _now, _use24h, scale, weather: _weather, line: _fonts[FontPlace.line])),
+                layer(
+                  _BigClockPainter(
+                    _clock,
+                    _now,
+                    _use24h,
+                    scale,
+                    weather: _weather,
+                    line: _fonts[FontPlace.line],
+                    glass: ClockGlass.wanted(widget.config) ? _clockGlass : null,
+                    shine: look.glass.shine,
+                  ),
+                ),
               if (look.ambientGlow && !(profiling && Knobs.miniNoGlow))
                 fades(layer(_GlowPainter(_bakery, look, glowColor, dpr))),
               if (text)
@@ -1037,9 +1083,27 @@ String clockText(DateTime now, bool use24h) {
 /// big_clock_size percent of the screen's height whatever the font (the text size is that over the font's digit
 /// share), their top at big_clock_top percent, big_clock_opacity solid; the line starts 6.3 % of the height above
 /// them. Its soft shadow is left out, as every blur is here.
+///
+/// With big_clock_glass the digits are glass (GlassDigits.onDraw): the picture, which covers the screen, at 85 %
+/// inside them, white over it as milky as big_clock_opacity says, and with glass_shine a soft light and a thin bright
+/// edge on the far side of each stroke from the top left, and a soft dark one along its bottom: each the digits less
+/// the digits moved a little.
 class _BigClockPainter extends CustomPainter {
-  _BigClockPainter(this.clock, this.now, this.use24h, this.scale, {required this.weather, this.line});
+  _BigClockPainter(
+    this.clock,
+    this.now,
+    this.use24h,
+    this.scale, {
+    required this.weather,
+    this.line,
+    this.glass,
+    this.shine = 0,
+  });
   final ClockLook clock;
+
+  /// big_clock_glass's picture, decoded; null for plain digits.
+  final ui.Image? glass;
+  final int shine;
 
   /// fonts.line: the date line's font in place of Inter.
   final PlaceFont? line;
@@ -1060,7 +1124,20 @@ class _BigClockPainter extends CustomPainter {
     final textSize = h * clock.size / 100 / f.digitShare;
     final colour = Color.fromARGB((255 * clock.opacity / 100).round(), 255, 255, 255);
     final digits = _text(clockText(now, use24h), clockStyle(f, textSize, colour));
-    _atBaseline(canvas, digits, (w - digits.width) / 2, h * (clock.top + clock.size) / 100);
+    final baseline = h * (clock.top + clock.size) / 100;
+    final g = glass;
+    if (g == null) {
+      _atBaseline(canvas, digits, (w - digits.width) / 2, baseline);
+    } else {
+      _glassDigits(
+        canvas,
+        g,
+        clockText(now, use24h),
+        clockStyle(f, textSize, colour),
+        (w - digits.width) / 2,
+        baseline,
+      );
+    }
     final date = '${_weekdays[now.weekday - 1]} ${now.day} ${_months[now.month - 1]}';
     const lineColour = Color(0xF2FFFFFF);
     final lf = this.line;
@@ -1088,8 +1165,43 @@ class _BigClockPainter extends CustomPainter {
     reading.paint(canvas, Offset(x + 19 + 6, y));
   }
 
+  void _glassDigits(Canvas canvas, ui.Image glass, String time, TextStyle style, double x, double baseline) {
+    void draw(Paint p, [double dx = 0, double dy = 0]) =>
+        _atBaseline(canvas, _text(time, style.copyWith(foreground: p)), x + dx, baseline + dy);
+    final screen = Offset.zero & const Size(960, 540);
+    // The picture is laid over the whole screen, whatever its size.
+    final k = 960 / glass.width;
+    final matrix = Float64List.fromList([k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    draw(
+      Paint()
+        ..shader = ImageShader(glass, TileMode.clamp, TileMode.clamp, matrix)
+        ..color = Color.fromRGBO(0, 0, 0, ClockGlass.fill),
+    );
+    draw(Paint()..color = Color.fromRGBO(255, 255, 255, ClockGlass.veil(clock.opacity)));
+    if (shine == 0) return;
+    Paint cut({double soft = 0}) => Paint()
+      ..blendMode = BlendMode.dstOut
+      ..maskFilter = soft > 0 ? MaskFilter.blur(BlurStyle.normal, _blurSigma(soft)) : null;
+    void edge(Color color, double dx, double dy, {double soft = 0}) {
+      canvas.saveLayer(screen, Paint());
+      draw(Paint()..color = color);
+      draw(cut(soft: soft), dx, dy);
+      canvas.restore();
+    }
+
+    const glow = ClockGlass.glowDp, d = ClockGlass.brightDp;
+    edge(Color.fromRGBO(255, 255, 255, ClockGlass.glow(shine)), glow, glow, soft: ClockGlass.glowSoftDp);
+    edge(Color.fromRGBO(255, 255, 255, ClockGlass.bright(shine)), d, d);
+    edge(Color.fromRGBO(0, 0, 0, ClockGlass.dark(shine)), 0, -ClockGlass.darkDp, soft: ClockGlass.darkSoftDp);
+  }
+
+  /// BlurMaskFilter's radius (in dp here, px x 2 on the TV) as a Gaussian's sigma: 0.57735 x radius + 0.5 px.
+  static double _blurSigma(double dp) => (dp * 2 * 0.57735 + 0.5) / 2;
+
   @override
   bool shouldRepaint(_BigClockPainter o) =>
+      o.glass != glass ||
+      o.shine != shine ||
       o.clock != clock ||
       o.now.minute != now.minute ||
       o.now.hour != now.hour ||

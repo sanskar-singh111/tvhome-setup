@@ -2,12 +2,13 @@
   "format": 1,
   "id": "glass",
   "name": "Glass",
-  "description": "The Dusk Peaks wallpaper with a clear glass dock, Settings and More apps on frosted tiles, and a tall clock with the date above it.",
+  "description": "The Dusk Peaks wallpaper with a clear glass dock, Settings and More apps on frosted tiles, and a tall glass clock with the date above it.",
   "min_launcher": "2.9",
   "licences": {
     "wallpaper.jpg": "MIT. Dusk Peaks: shapes drawn in code by Manas Arora for CleanYourTV (tools/scenes_wallpapers.py, 01-dusk-peaks), Copyright (c) 2026 Gathin and contributors; recoloured in this repo by tool/wallpapers/dusk_peaks.py.",
     "scene/glass.jpg": "MIT. The wallpaper's bottom, blurred by lib/core/glass.dart (tool/glass_theme.dart).",
     "scene/glass-rim.png": "MIT. The wallpaper at the glass's rounded edge, made by lib/core/glass.dart (tool/glass_theme.dart).",
+    "scene/clock-glass.jpg": "MIT. The wallpaper blurred, moved and brightened for the clock's glass digits, made by lib/core/glass.dart (tool/glass_theme.dart).",
     "config.json": "MIT."
   }
 }

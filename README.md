@@ -3,8 +3,8 @@
 A Windows, macOS and Android app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
 installs the launcher, makes it Home, applies a theme, and can put everything back with Undo everything.
 
-Version 1.0.1: setup, the editor's nine pages with the glass dock, TV Monitor and Undo everything, on macOS, Windows
-and Android phones. Three themes ship: Dusk Peaks, Ruska and Glass.
+Version 1.0.2: setup, the editor's nine pages with the glass dock and glass clock, TV Monitor and Undo everything, on
+macOS, Windows and Android phones. Three themes ship: Dusk Peaks, Ruska and Glass.
 
 ## Install
 
@@ -201,7 +201,7 @@ change on an emulator, checks what arrived and that Undo everything leaves the e
 
 The look of the TV this app was made on: the apps as rounded icons on a clear glass bar, Settings and More apps on
 frosted tiles at the end of the row, a big tall clock with the date (and the weather, once a place is set) on one
-line above it, no buttons at the top and no app name above the dock. Launcher 2.9's own keys
+line above it, its digits glass, no buttons at the top and no app name above the dock. Launcher 2.9's own keys
 (`lib/core/glass.dart`, from `Config.java`, `AppAdapter.java`, `DockGlass.java` and `MainActivity.java`):
 
 - **Dock page, Glass dock:** `icon_dock` (the icon row, with Settings and More apps after the docked apps) written
@@ -209,8 +209,26 @@ line above it, no buttons at the top and no app name above the dock. Launcher 2.
   (`glass_intensity`, 0 is no panel), Clearness (one slider, 50 to 150, as TV Studio has it: `dock_transparency` up to
   100, then `dock_clear` for the sharp wallpaper mixed into the blur), Blur (`dock_blur`), Shine (`glass_shine`, which
   also glosses every tile), Icon size (`icon_dock_size`, 40 to 100 dp; the panel's corners follow it, there is no
-  corner key), In the middle (`dock_align` `center`) and Light sweep (`glass_sweep`). Turning the glass dock off
-  brings the buttons at the top back, so Settings stays in reach.
+  corner key), In the middle (`dock_align` `center`) and Light sweep (`glass_sweep`). The switch also turns on
+  `more_apps` and `library_button`, as on that TV: Home stops after the dock row and every other app waits in the
+  More apps grid, whose button goes to the top bar rather than under the dock, where the More apps tile already is.
+  Turning the glass dock off brings the buttons at the top back, so Settings stays in reach, and the theme's own
+  `more_apps` and `library_button`.
+- **Which apps sit before Settings** (`AppAdapter.reload` and `addDockActions`): the TV's apps on the dock's list come
+  first, in its order, and the first of them, one per place (Apps per row), sit before Settings and More apps. With
+  fewer, the row's other places show the TV's next apps after More apps, as small icons with no tile; every other app
+  is in More apps. The Dock page says so under the list, and each app there says "Place N, before Settings" or "In
+  More apps". `tool/emulator_many_apps_test.dart` checks this with 24 stand-in apps (`tool/dummy_apps.dart`).
+  Without `more_apps` (a theme from elsewhere with the icon dock), the other apps sit in rows below the screen: Down
+  scrolls them up while the glass panel stays put, and with `glass_shine` above 0 the top edge of the next row
+  shows at the screen's bottom, since the launcher lays its gloss over every tile it binds.
+- **Clock page, Glass digits** (`big_clock_glass`, `GlassDigits.java`): the digits filled with a picture as big as
+  the screen, the wallpaper blurred by 14 px, moved 12 px right and 10 px down and brightened (saturation 1.25,
+  brightness +0.05, gamma 0.76, at half size: TV Studio's `Glass.clockGlass`, within 1/255 on average of its Core
+  Image output for Dusk Peaks). The launcher lays it at 85 % inside the digits with white over it: Opacity becomes
+  Milkiness (`big_clock_opacity`, a tenth at 30 to nearly solid at 100). Shine (`glass_shine`, the glass dock's too)
+  adds a soft light and a bright edge on each stroke's top left and a soft dark one below; the Clock page has it
+  under the switch. Off writes an empty `big_clock_glass`, plain digits.
 - **Theme page, Adjust:** Buttons at the top (`top_buttons`; it can be turned off only with the glass dock on, whose
   Settings tile stands in for theirs) and App name above the dock (`dock_title`).
 - **The glass pictures.** The TV never blurs: the panel shows `glass_strip`, the wallpaper's bottom 34 % blurred, and
@@ -219,30 +237,43 @@ line above it, no buttons at the top and no app name above the dock. Launcher 2.
   the launcher's centre crop and dim, a Gaussian blur of 24 + 0.76 x glass intensity pixels as three box blurs,
   saturation 1.3, gamma 0.95, the clear mix, half size when it is all blur; the rim's 30 px band pulled out by up to
   34 px nearer the edge), off the UI thread, 0.35 s after the look stops changing, from the wallpaper the TV shows (a
-  photo of your own once it is prepared). Put on TV waits for them and sends them as `scene/glass.jpg` and
-  `scene/glass-rim.png`. A theme's own pictures stand for its own look until something changes them.
+  photo of your own once it is prepared). Put on TV waits for them and sends them as `scene/glass.jpg`,
+  `scene/glass-rim.png` and `scene/clock-glass.jpg`. A theme's own pictures stand for its own look until something
+  changes them.
+- **The glass follows the wallpaper** (`lib/editor/glass_maker.dart`). Each kind of picture has a key: the theme,
+  the photo and the exact crop it was prepared for, whether the wallpaper shows, the background, `wallpaper_dim`
+  and, for the dock, its keys. A change to any of them makes the pictures again; only pictures made for the key as
+  it is at that moment are ever named in config.json or sent. Until they are made, the keys go (no panel, plain
+  digits); Put on TV waits for them as its last step before sending, and if they can't be made it stops with "The
+  glass couldn't be made for this wallpaper" rather than send glass of another wallpaper or none.
 - **The mini TV** draws the panel from those pictures as `DockGlass.bake` does (the strip at the blur's alpha, the
   rim, the tint, the highlight, the gloss and the 1 px edge), the icons where the launcher puts them (`HomeLayout`:
   56 dp icons, centred, `dock_bottom_room` 0 give the icons' bottom at 970 px, as TV Studio measured on the emulator),
   the frosted Settings and More apps tiles, the glow and lift of the tile in focus, and, as on the TV, only the apps on
-  the dock's list before Settings, the TV's next apps after More apps. With `top_buttons` off it draws no top bar.
+  the dock's list before Settings, the TV's next apps after More apps, the gloss on every tile with Shine, and the
+  glass digits with their edges. With `top_buttons` off it draws no top bar.
 - **The big clock's limits** (`lib/editor/clock_room.dart`) keep the clock clear of the top bar only while its
   buttons are shown, and of the line above the dock only while the app's name or a tagline is shown. With both gone
   the clock can take any size and place the launcher allows (in the Glass theme, up to 50 % at 20 % from the top).
 
-**The Glass theme** (`assets/themes/glass/`) is that look with shippable things only: Dusk Peaks' wallpaper (MIT),
-6 apps, 56 dp icons, glass 100, clearness 150, no shine, the big clock at 32 % of the screen, 20 % from the top, 55 %
-opaque, in Roboto Flex Tall (below). Its glass pictures are made by `dart run tool/glass_theme.dart` from its
-wallpaper and config with the editor's own code; `test/glass_test.dart` checks they are what that makes. The theme's
-card carries a small glass bar so it reads apart from Dusk Peaks.
+**The Glass theme** (`assets/themes/glass/`) is that look with shippable things only: Dusk Peaks' wallpaper (MIT), 6
+apps, 56 dp icons, glass 100, clearness 150, no shine, More apps for the rest, the big clock at 32 % of the screen, 20 %
+from the top, in Roboto Flex Tall (below), its digits glass at milkiness 55. Its glass pictures are made by `dart run
+tool/glass_theme.dart` from its wallpaper and config with the editor's own code; `test/glass_test.dart` checks they are
+what that makes. The theme's card carries a small glass bar so it reads apart from Dusk Peaks.
 
 `test/glass_test.dart` covers the placement against TV Studio's numbers, the pictures, the clock's limits, Roboto
-Flex Tall's keys and what Put on TV sends; `test/mini_tv_match_test.dart` sets the mini TV against the launcher's
-own screenshot of the Glass theme on tv-preview (98.3 % of pixels close, 95.1 % in the dock); the screenshots are
-`10e-mini-tv-glass` and `14c-editor-glass-dock`. `tool/emulator_glass_test.dart` (tv-preview only) puts the Glass
-theme on through the editor, checks its config, pictures and font arrived byte for byte and that the launcher logged
-no glass panel or font it couldn't use, makes the glass clearer and shinier on the Dock page and checks the
-pictures made for that arrived, takes screenshots, then checks Undo everything brings every theme file back.
+Flex Tall's keys, what Put on TV sends, the clock's glass, and the glass following the dim, a photo, its crop and
+back to the theme's own, with no stale picture at any step; `test/mini_tv_match_test.dart` sets the mini TV against
+the launcher's own screenshots of the Glass theme on tv-preview, as shipped and with Shine 40 (98.2 % of pixels
+close, 95.1 % and 95.4 % in the dock); the screenshots are `10e-mini-tv-glass` and `14c-editor-glass-dock`.
+`tool/emulator_glass_test.dart` (tv-preview only) puts the Glass theme on through the editor, checks its config,
+pictures and font arrived byte for byte and that the launcher logged no glass panel or font it couldn't use, makes
+the glass clearer and shinier on the Dock page and checks the pictures made for that arrived, dims the wallpaper
+just before Put on TV and checks the dock's and the clock's glass made for the dimmed wallpaper arrived, takes
+screenshots, then checks Undo everything brings every theme file back. `tool/emulator_many_apps_test.dart` installs
+24 stand-in apps, puts the Glass theme on, takes screenshots of Home, with Shine, after Down and of More apps, then
+takes everything off again.
 
 ## The Wallpaper page
 
@@ -291,8 +322,9 @@ TV at once. The keys are launcher 2.9's own, with its defaults and ranges (`lib/
 - **Style:** Small (at the top left, the default) or Big (`big_clock`: the time large in the middle, behind the dock,
   with the date above it, as `BigClock.java` draws it). The big clock has Size (`big_clock_size`, 15 to 50 % of the
   screen's height, default 34), Position (`big_clock_top`, 5 to 40 %, default 16) and Opacity (`big_clock_opacity`,
-  30 to 100 %, default 80). The small clock has none of these in the launcher, so the page says they are for the big
-  clock. The launcher keeps its top bar with the big clock; so does the mini TV.
+  30 to 100 %, default 80; Milkiness with Glass digits, see the glass dock). The small clock has none of these in the
+  launcher, so the page says they are for the big clock. The launcher keeps its top bar with the big clock; so does
+  the mini TV.
 - **Kept clear of the top bar** (while its buttons are shown, see the glass dock): the big clock's date line sits
   6.3 % of the screen above the digits (`BigClock.java`), so at the launcher's default (16 %) a long date runs into
   Inputs, Wi-Fi and Settings.
