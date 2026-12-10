@@ -12,6 +12,7 @@ import 'core/host_services.dart';
 import 'core/launcher_info.dart';
 import 'editor/editor_controller.dart';
 import 'editor/editor_screen.dart';
+import 'editor/font_look.dart';
 import 'editor/wallpaper_glass.dart';
 import 'platform/android.dart';
 import 'platform/frame_stats.dart';
@@ -31,18 +32,28 @@ import 'ui/night_wave.dart';
 import 'ui/tokens.dart';
 import 'ui/wallpaper_tone.dart';
 
-const shippedThemes = ['dusk-peaks', 'ruska'];
+const shippedThemes = ['dusk-peaks', 'ruska', 'glass'];
 
 Future<ThemePack> loadShippedTheme(AssetBundle bundle, String id) async {
   final base = 'assets/themes/$id';
   final manifest = ThemeManifest.fromJson(
     jsonDecode(await bundle.loadString('$base/manifest.json')) as Map<String, dynamic>,
   );
-  Future<Uint8List> bytes(String name) async => (await bundle.load('$base/$name')).buffer.asUint8List();
-  return ThemePack(manifest, {
-    'config.json': await bytes('config.json'),
-    'wallpaper.jpg': await bytes('wallpaper.jpg'),
-  });
+  Future<Uint8List> load(String path) async {
+    final data = await bundle.load(path);
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  }
+
+  // Every file its manifest licenses (the config, the wallpaper, the glass dock's pictures), and the fonts this app
+  // carries that its config names, from the app's own assets rather than a second copy in the theme's folder.
+  final files = {
+    for (final name in {'config.json', 'wallpaper.jpg', ...manifest.licences.keys}) name: await load('$base/$name'),
+  };
+  final config = jsonDecode(utf8.decode(files['config.json']!)) as Map<String, Object?>;
+  for (final f in FontKeys.appFilesFor(config)) {
+    files[f] = await load(TvFont.files[f]!);
+  }
+  return ThemePack(manifest, files);
 }
 
 ImageProvider wallpaperOf(ThemePack t) => AssetImage('assets/themes/${t.manifest.id}/wallpaper.jpg');

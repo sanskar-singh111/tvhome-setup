@@ -102,6 +102,8 @@ class _PlaceFonts extends StatelessWidget {
     final fallback = FontKeys.fallback(place, big: look.big).font;
     final choices = [
       for (final f in TvFont.freeFor(place)) PlaceFont(f),
+      // Roboto Flex narrower or bolder, with its axes: for the clock, which is drawn large.
+      if (place == FontPlace.clock) shown.flexAxes ? shown : PlaceFont.flexTall,
       for (final path in e.ownFonts) shown.file == path ? shown : OwnFonts.pick(path),
       if (shown.font == TvFont.theme) shown,
     ];
@@ -134,6 +136,38 @@ class _PlaceFonts extends StatelessWidget {
               ),
           ],
         ),
+        if (shown.flexAxes) ...[
+          ControlRow(
+            label: 'Width',
+            detail: 'Narrower digits stand taller',
+            stacked: true,
+            control: GlassSlider(
+              value: (shown.axes['wdth'] ?? 100).round(),
+              min: RobotoFlexAxes.widthMin,
+              max: RobotoFlexAxes.widthMax,
+              step: 1,
+              label: '${place.title} width',
+              format: (v) => '$v',
+              width: width - 44 - Space.m,
+              onChanged: (v) => e.setFlexAxes(place, width: v.toDouble()),
+            ),
+          ),
+          ControlRow(
+            label: 'Weight',
+            detail: 'Thinner or bolder',
+            stacked: true,
+            control: GlassSlider(
+              value: (shown.axes['wght'] ?? 400).round(),
+              min: RobotoFlexAxes.weightMin,
+              max: RobotoFlexAxes.weightMax,
+              step: 10,
+              label: '${place.title} weight',
+              format: (v) => '$v',
+              width: width - 44 - Space.m,
+              onChanged: (v) => e.setFlexAxes(place, weight: v.toDouble()),
+            ),
+          ),
+        ],
         if (weight != null)
           ControlRow(
             label: 'Weight',
@@ -168,8 +202,8 @@ class _PlaceFonts extends StatelessWidget {
     );
   }
 
-  /// The same font, whatever its weight.
-  static bool _same(PlaceFont a, PlaceFont b) => a.font == b.font && a.file == b.file;
+  /// The same font, whatever its weight (Roboto Flex and Roboto Flex Tall are two).
+  static bool _same(PlaceFont a, PlaceFont b) => a.font == b.font && a.file == b.file && a.flexAxes == b.flexAxes;
 }
 
 /// The place's own words in its font, white on the dark the TV shows them on, following every change.
@@ -224,7 +258,9 @@ class _FontCard extends StatelessWidget {
     final title = font.title;
     final line =
         detail ??
-        (font.font == TvFont.own
+        (font.flexAxes
+            ? 'Roboto Flex'
+            : font.font == TvFont.own
             ? 'Yours'
             : font.font == TvFont.theme
             ? font.font.detail

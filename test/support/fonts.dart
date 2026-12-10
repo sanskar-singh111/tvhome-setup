@@ -9,6 +9,7 @@ Future<void> loadFonts() async {
   final outfit = FontLoader('Outfit')..addFont(rootBundle.load('assets/fonts/Outfit.ttf'));
   final flex = FontLoader('RobotoFlex')..addFont(rootBundle.load('assets/fonts/RobotoFlex.ttf'));
   final digits = FontLoader('ClockDigits')..addFont(rootBundle.load('assets/fonts/ClockDigits.ttf'));
+  final tall = FontLoader('RobotoFlexVariable')..addFont(rootBundle.load('assets/fonts/RobotoFlexVariable.ttf'));
   final flutterRoot = Platform.environment['FLUTTER_ROOT'] ?? '/opt/homebrew/share/flutter';
   final icons = FontLoader('MaterialIcons')
     ..addFont(
@@ -18,5 +19,5 @@ Future<void> loadFonts() async {
         ),
       ),
     );
-  await Future.wait([inter.load(), outfit.load(), flex.load(), digits.load(), icons.load()]);
+  await Future.wait([inter.load(), outfit.load(), flex.load(), digits.load(), tall.load(), icons.load()]);
 }

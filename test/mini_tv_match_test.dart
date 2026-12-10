@@ -1,4 +1,4 @@
-// Compares the mini TV with the real launcher: for both shipped themes, the mini TV is drawn at the TV's size
+// Compares the mini TV with the real launcher: for every shipped theme, the mini TV is drawn at the TV's size
 // (1920 x 1080) with the same time and the same apps tv-preview had, and set against a screenshot of the launcher
 // (test/launcher_shots). It reports how close they are, overall and by part of the screen, and fails if either
 // theme falls below the floors set here. The renders and difference pictures go to build/mini_tv_match/.
@@ -44,13 +44,28 @@ const regions = {
 /// the Android robot on an emulator app's icon in the row under the dock. Each row of a box takes the colour that row
 /// has at x = sampleX. The mini TV's render is painted the same way before the comparison, so neither side shows a
 /// mark there.
-const paintedOut = [
+/// On the Glass theme's shot, YouTube's logo on its icon tile (the tile's white at x = 400).
+const paintedOut = {
+  'dusk-peaks': _classicMarks,
+  'ruska': _classicMarks,
+  'glass': [(left: 408, top: 876, right: 490, bottom: 934, sampleX: 400)],
+};
+const _classicMarks = [
   (left: 175, top: 805, right: 420, bottom: 882, sampleX: 165),
   (left: 913, top: 1040, right: 1006, bottom: 1080, sampleX: 914),
 ];
 
-void paintOutMarks(Uint8List rgba, int width) {
-  for (final box in paintedOut) {
+/// When each screenshot was taken (the launcher's clock shows it), and how many of tv-preview's apps are on the dock's
+/// list (the glass dock puts only those before Settings and More apps).
+final shotAt = {
+  'dusk-peaks': DateTime(2026, 11, 9, 10, 55),
+  'ruska': DateTime(2026, 11, 9, 10, 55),
+  'glass': DateTime(2026, 11, 18, 19, 17),
+};
+const docked = {'glass': 5};
+
+void paintOutMarks(Uint8List rgba, int width, String id) {
+  for (final box in paintedOut[id]!) {
     for (var y = box.top; y < box.bottom; y++) {
       final ref = (y * width + box.sampleX) * 4;
       for (var x = box.left; x < box.right; x++) {
@@ -123,7 +138,12 @@ Future<void> savePng(String path, Uint8List rgba, int w, int h) async {
 /// What each theme must keep: the share of close pixels, overall and in the dock, where the Adjust settings show.
 /// Set just under what the first version reached (96.8 % and 92.8 %); what's left is the wallpaper's 16-bit decode on
 /// the TV, the edges of text, and app artwork the mini TV can't have.
-const floors = {'dusk-peaks': (whole: 0.96, dock: 0.92), 'ruska': (whole: 0.96, dock: 0.92)};
+const floors = {
+  'dusk-peaks': (whole: 0.96, dock: 0.92),
+  'ruska': (whole: 0.96, dock: 0.92),
+  // The glass dock's first version reached 98.3 % and 95.1 %.
+  'glass': (whole: 0.97, dock: 0.94),
+};
 
 void main() {
   setUpAll(loadFonts);
@@ -144,6 +164,8 @@ void main() {
       addTearDown(t.view.reset);
       final config = jsonDecode(File('assets/themes/$id/config.json').readAsStringSync()) as Map<String, Object?>;
       final wallpaper = MemoryImage(File('assets/themes/$id/wallpaper.jpg').readAsBytesSync());
+      final strip = File('assets/themes/$id/scene/glass.jpg'), rim = File('assets/themes/$id/scene/glass-rim.png');
+      final glass = strip.existsSync() ? (strip: strip.readAsBytesSync(), rim: rim.readAsBytesSync()) : null;
       final key = GlobalKey();
       await t.pumpWidget(
         MediaQuery(
@@ -156,15 +178,24 @@ void main() {
                 config: config,
                 wallpaper: wallpaper,
                 apps: tvPreviewApps,
-                now: DateTime(2026, 11, 9, 10, 55),
+                now: shotAt[id],
                 use24h: false,
                 frame: false,
+                glass: glass,
+                docked: docked[id],
               ),
             ),
           ),
         ),
       );
-      await t.runAsync(() => precacheImage(wallpaper, key.currentContext!));
+      await t.runAsync(() async {
+        await precacheImage(wallpaper, key.currentContext!);
+      });
+      // The glass pictures are decoded by the engine: each step needs real time, then a frame to go on.
+      for (var i = 0; glass != null && i < 6; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+        await t.pump();
+      }
       await t.pump();
       await t.pump(const Duration(seconds: 1));
 
@@ -176,7 +207,7 @@ void main() {
         )).getNextFrame()).image;
         expect([mine.width, mine.height], [shot.width, shot.height]);
         final a = await mine.rgba(), b = await shot.rgba();
-        paintOutMarks(a, mine.width);
+        paintOutMarks(a, mine.width, id);
         final diff = Uint8List(a.length);
         final out = {
           for (final e in regions.entries)

@@ -102,6 +102,7 @@ class HomeLayout {
   static double cornerRadiusDp(double cardWidthDp) => 16 * math.min(1, cardWidthDp / 180);
 
   factory HomeLayout.of(HomeLook look, {required int appCount}) {
+    if (look.glass.iconDock) return HomeLayout._icons(look);
     final cols = look.columns;
     const rootPad = 56 * 2, gridPad = 10 * 2;
     const gridTop = headerBottomPx + 10 * 2; // the grid's frame: 10 dp under the header
@@ -174,6 +175,27 @@ class HomeLayout {
       heroLeft: 68,
       cardRadius: cornerRadiusDp(tileW / density),
       gridTop: gridTop / density,
+    );
+  }
+
+  /// icon_dock: the dock row's tiles, the apps then Settings and More apps, where GlassLook says the launcher puts them
+  /// (core/glass.dart). The rest of the TV's apps are in rows below the screen, as with rows_below_dock 0; nothing
+  /// here draws them. No band (the glass dock is drawn by itself) and no names under the icons (bindIconTile).
+  factory HomeLayout._icons(HomeLook look) {
+    final g = look.glass;
+    final icon = g.iconPx / density, pitch = g.pitchPx / density;
+    final left = g.iconLeftPx / density, top = g.iconTopPx / density;
+    final cards = [for (var i = 0; i < g.tiles; i++) Rect.fromLTWH(left + i * pitch, top, icon, icon)];
+    return HomeLayout._(
+      columns: g.tiles,
+      cards: cards,
+      names: [for (final c in cards) Rect.fromLTWH(c.left, c.bottom + 7, c.width, 22)],
+      band: null,
+      bandRadius: 0,
+      heroTop: (lineH) => top - 14 - 26 - lineH,
+      heroLeft: 68,
+      cardRadius: icon * 0.23,
+      gridTop: (headerBottomPx + 10 * 2) / density,
     );
   }
 

@@ -11,3 +11,9 @@ On 10 December 2026 two brand marks were painted out of both pictures, so none i
 banner (pixels 175,805 to 420,882; each row takes the banner's own colour at x = 165) and the top of the Android
 robot on an emulator app's icon in the row under the dock (913,1040 to 1006,1080; colour at x = 914). The test
 paints the same boxes on the mini TV's render before comparing. Nothing else in the pictures was changed.
+
+`glass.png` was taken on tv-preview on 10 December 2026 (its clock showed Wednesday 18 November, 19:17), with launcher 2.9 showing the
+Glass theme as `tool/emulator_glass_test.dart` put it on through the editor, focus on the first dock app. Only five of
+tv-preview's apps are on the launcher's own dock list, so a sixth follows More apps as a small icon. YouTube's logo on
+its icon tile was painted out (pixels 408,876 to 490,934, each row taking the tile's white at x = 400); the test
+paints the same box on the mini TV's render. Nothing else in the picture was changed.

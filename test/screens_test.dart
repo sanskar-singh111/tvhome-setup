@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:tvsetup/app.dart';
 import 'package:tvsetup/editor/privacy.dart';
+import 'package:tvsetup/core/glass.dart';
 import 'package:tvsetup/core/adb/tv_link.dart';
 import 'package:tvsetup/core/device_profile.dart';
 import 'package:tvsetup/core/discovery.dart';
@@ -360,6 +361,44 @@ void main() {
     final tv = t.widget<MiniTv>(find.byType(MiniTv));
     return [for (final a in tv.apps.take(5)) a.name];
   }
+
+  testWidgets('14c the Dock page: the glass dock on, with no buttons at the top, live on the mini TV', (t) async {
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the glass dock', compare: false);
+    await settle(t);
+    await t.tap(find.text('Dock'));
+    await settle(t);
+    Map<String, Object?> cfg() => t.widget<MiniTv>(find.byType(MiniTv)).config;
+    GlassSwitch toggle(String label) =>
+        t.widget<GlassSwitch>(find.byWidgetPredicate((w) => w is GlassSwitch && w.label == label));
+    toggle('Glass dock').onChanged!(true);
+    await settle(t);
+    expect(cfg()['icon_dock'], isTrue);
+    expect(cfg()['plain_focus'], isTrue);
+    expect(cfg()['glass_intensity'], 100);
+    expect(find.text('Clearness'), findsOneWidget);
+    // The pictures are made off the UI thread: real time for the isolate, then a frame to take them.
+    await t.pump(const Duration(milliseconds: 400));
+    for (var i = 0; i < 60 && t.widget<MiniTv>(find.byType(MiniTv)).glass == null; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await t.pump();
+    }
+    expect(t.widget<MiniTv>(find.byType(MiniTv)).glass, isNotNull);
+    for (var i = 0; i < 6; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await t.pump();
+    }
+    // The buttons at the top go too, on the Theme page's Adjust.
+    await t.tap(find.text('Theme').first);
+    await settle(t);
+    toggle('Buttons at the top').onChanged!(false);
+    await settle(t);
+    expect(cfg()['top_buttons'], isFalse);
+    await t.tap(find.text('Dock'));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/14c-editor-glass-dock.png'));
+  });
 
   testWidgets('14 the Dock page: drag to reorder, glow colour and a line, all on the mini TV at once', (t) async {
     final c = await dockTv(t);
@@ -1135,6 +1174,34 @@ void main() {
     expect(e.clockNotClear, isFalse);
   });
 
+  testWidgets('10e the Glass theme: a glass dock, a tall clock, no buttons at the top', (t) async {
+    final glass = env.themes.firstWhere((x) => x.manifest.id == 'glass');
+    await t.binding.setSurfaceSize(const Size(960, 540));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: MiniTv(
+          config: glass.config,
+          wallpaper: wallpaperOf(glass),
+          apps: MiniApps.forTv(null),
+          now: DateTime(2026, 11, 18, 18, 40),
+          use24h: false,
+          frame: false,
+          glass: (strip: glass.files[GlassLook.stripFile]!, rim: glass.files[GlassLook.rimFile]!),
+        ),
+      ),
+    );
+    await t.runAsync(() => precacheImage(wallpaperOf(glass), t.element(find.byType(MiniTv))));
+    // The glass pictures are decoded by the engine: each step needs real time, then a frame to go on.
+    for (var i = 0; i < 6; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+      await t.pump();
+    }
+    await t.pump(const Duration(milliseconds: 500));
+    await expectLater(find.byType(MiniTv), matchesGoldenFile('goldens/10e-mini-tv-glass.png'));
+  });
+
   testWidgets('18e a long date with the weather on ends in "…" before the top bar, as on the TV', (t) async {
     // Wednesday 18 November with the weather beside the clock: the launcher's left block stops 16 dp before the top
     // bar, so the date is cut (seen on tv-preview with Ruska).
@@ -1207,8 +1274,9 @@ void main() {
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/19-editor-fonts.png'));
 
     // Roboto Flex for the app names, and a font of my own (Outfit's file, as a stand-in) above the dock.
-    await t.ensureVisible(find.text('Roboto Flex').at(2));
-    await t.tap(find.text('Roboto Flex').at(2));
+    // The clock's place has Roboto Flex twice: its own card and Tall's note.
+    await t.ensureVisible(find.text('Roboto Flex').at(3));
+    await t.tap(find.text('Roboto Flex').at(3));
     await settle(t);
     await useOwnFont(t, 3, outfitFile);
     final fonts = tvConfig(t)['fonts'] as Map;

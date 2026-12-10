@@ -139,11 +139,12 @@ class ThemePack {
     }
   }
 
-  /// config.json, wallpaper.jpg/.png, pictures in lower-case folders, as the launcher's theme tools allow, the two
-  /// free fonts this app carries, and fonts of the person's own (FontFile.ownPath).
+  /// config.json, wallpaper.jpg/.png, pictures in lower-case folders, as the launcher's theme tools allow (the glass
+  /// dock's scene/glass.jpg and scene/glass-rim.png among them), the free fonts this app carries, and fonts of the
+  /// person's own (FontFile.ownPath).
   static final allowedPath = RegExp(
     r'^(config\.json|wallpaper\.(jpg|png)|[a-z0-9_-]+/[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)|wallpapers/captions\.txt|'
-    r'fonts/(outfit|clock_digits)\.ttf|fonts/own-[0-9a-f]{12}\.(ttf|otf))$',
+    r'fonts/(outfit|clock_digits|roboto_flex)\.ttf|fonts/own-[0-9a-f]{12}\.(ttf|otf))$',
   );
 
   /// The config keys a shared theme may set: the look and the dock, not the TV's own wiring (inputs, Live TV, vendor
@@ -181,6 +182,21 @@ class ThemePack {
     'app_library',
     'greeting_name',
     'shamsi_date',
+    // The glass dock (core/glass.dart): the Dock and Adjust pages.
+    'icon_dock',
+    'icon_dock_size',
+    'dock_align',
+    'glass_intensity',
+    'dock_transparency',
+    'glass_shine',
+    'glass_sweep',
+    'glass_strip',
+    'glass_rim',
+    'dock_clear',
+    'dock_blur',
+    'top_buttons',
+    'plain_focus',
+    'dock_bottom_room',
     // The Clock page.
     'big_clock',
     'big_clock_size',

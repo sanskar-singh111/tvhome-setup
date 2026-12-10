@@ -32,6 +32,7 @@ import 'package:flutter/widgets.dart';
 
 import '../ui/tokens.dart';
 import '../core/app_art.dart';
+import '../core/glass.dart';
 import 'clock_look.dart';
 import 'clock_room.dart';
 import 'font_look.dart';
@@ -65,7 +66,17 @@ class MiniTv extends StatefulWidget {
     this.clockLimit = false,
     this.inputs = true,
     this.still,
+    this.glass,
+    this.docked,
   });
+
+  /// How many of [apps], from the first, are on the dock's list: the glass dock shows these before Settings and More
+  /// apps. Null: as many as the dock has places.
+  final int? docked;
+
+  /// The glass dock's pictures (glass_strip and glass_rim) as made for this look and wallpaper: the panel shows the
+  /// wallpaper blurred through them, as on the TV. Null while they're being made: the panel is drawn frosted.
+  final GlassFiles? glass;
 
   /// Whether the TV has inputs for the Inputs pill to list (DeviceInfo.hasInputs): without any the launcher hides it.
   final bool inputs;
@@ -158,9 +169,42 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   bool _coming = true, _spring = false;
   Timer? _sleepAgain;
 
+  /// The glass pictures, decoded, and the files they were decoded from.
+  GlassFiles? _glassFor;
+  ({ui.Image strip, ui.Image? rim})? _glass;
+
+  Future<void> _decodeGlass() async {
+    final files = widget.glass;
+    if (identical(files, _glassFor)) return;
+    _glassFor = files;
+    if (files == null) return; // the last pictures stay until the new ones are made
+    Future<ui.Image?> decode(Uint8List bytes) async {
+      try {
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        codec.dispose();
+        return frame.image;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final strip = await decode(files.strip), rim = await decode(files.rim);
+    if (!mounted || !identical(_glassFor, files) || strip == null) {
+      strip?.dispose();
+      rim?.dispose();
+      return;
+    }
+    final old = _glass;
+    setState(() => _glass = (strip: strip, rim: rim));
+    old?.strip.dispose();
+    old?.rim?.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    _decodeGlass();
     _apply();
     _jumpTo(_home);
     _now = widget.now ?? DateTime.now();
@@ -240,6 +284,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     super.didUpdateWidget(oldWidget);
     final before = _look;
     _apply();
+    _decodeGlass();
     if (oldWidget.wallpaper != widget.wallpaper) _resolve();
     if (widget.now != oldWidget.now) _now = widget.now ?? DateTime.now();
     if (widget.idle != oldWidget.idle) {
@@ -337,6 +382,8 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _wakeClock.dispose();
     _wake.dispose();
     _bakery.dispose();
+    _glass?.strip.dispose();
+    _glass?.rim?.dispose();
     super.dispose();
   }
 
@@ -386,7 +433,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
         await breathe();
       }
       final layout = HomeLayout.of(look, appCount: widget.apps.length);
-      if (layout.cards.isEmpty) continue;
+      if (layout.cards.isEmpty || look.glass.plainFocus) continue;
       final g = _GlassPainter.geometry(look, layout, scale, dpr);
       final accents = look.appGlow ? {for (final a in widget.apps) a.glowColor} : const <Color>{};
       for (final accent in <Color?>[null, ...accents]) {
@@ -495,6 +542,8 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                     ),
                   ),
                 ),
+              if (look.glass.panel)
+                fades(layer(_PanelPainter(look.glass, _glass?.strip, _glass?.rim, scale)), slides: true),
               if (!(profiling && Knobs.miniNoDock))
                 fades(
                   layer(
@@ -502,6 +551,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                       look,
                       layout,
                       widget.apps,
+                      widget.docked,
                       widget.art,
                       _focus,
                       _from,
@@ -512,7 +562,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                   ),
                   slides: true,
                 ),
-              if (widget.apps.isNotEmpty && !(profiling && Knobs.miniNoSlab))
+              if (widget.apps.isNotEmpty && !look.glass.plainFocus && !(profiling && Knobs.miniNoSlab))
                 fades(
                   layer(_GlassPainter(_bakery, look, layout, _glide, glowColor, look.appGlow, scale, dpr)),
                   slides: true,
@@ -1063,7 +1113,7 @@ class _ClockLimitPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     _counted('clock limit');
     canvas.scale(scale);
-    canvas.drawRect(keepOut, Paint()..color = const Color(0x1AFFFFFF));
+    if (!keepOut.isEmpty) canvas.drawRect(keepOut, Paint()..color = const Color(0x1AFFFFFF));
     final line = Paint()
       ..color = const Color(0xCCFFFFFF)
       ..strokeWidth = 1.5 / scale.clamp(0.25, 4);
@@ -1074,8 +1124,10 @@ class _ClockLimitPainter extends CustomPainter {
       }
     }
 
-    dashed(keepOut.topLeft, keepOut.bottomLeft);
-    dashed(keepOut.bottomLeft, keepOut.bottomRight);
+    if (!keepOut.isEmpty) {
+      dashed(keepOut.topLeft, keepOut.bottomLeft);
+      dashed(keepOut.bottomLeft, keepOut.bottomRight);
+    }
     final h = heroOut;
     if (h != null) {
       canvas.drawRect(h, Paint()..color = const Color(0x1AFFFFFF));
@@ -1274,6 +1326,8 @@ class _HeaderPainter extends CustomPainter {
 
   /// Draws the top bar and gives its left edge.
   double _paintPills(Canvas canvas) {
+    // top_buttons false: the launcher hides the whole bar (its buttons are GONE), so the date may run to the padding.
+    if (!look.topButtons) return HomeLayout.screen.width - 56;
     // The pills, right to left from the right padding: Settings, [reorder], Wi-Fi, Inputs.
     final pills = <(String?, String)>[
       if (look.showInputsPill) (look.iconOnlyButtons ? null : 'Inputs', LauncherIcons.input),
@@ -1325,6 +1379,7 @@ class _HeaderPainter extends CustomPainter {
       o.look.showNetworkPill != look.showNetworkPill ||
       o.look.reorderButton != look.reorderButton ||
       o.look.iconOnlyButtons != look.iconOnlyButtons ||
+      o.look.topButtons != look.topButtons ||
       o.weather != weather ||
       o.line != line;
 }
@@ -1389,8 +1444,21 @@ class _HeroPainter extends CustomPainter {
 /// The TV's own pictures are drawn when there are some ([art]), each app's initial in its colour otherwise. They're
 /// drawn straight from the decoded pictures: no decode, bake or text layout for them inside a frame.
 class _DockPainter extends CustomPainter {
-  _DockPainter(this.look, this.layout, this.apps, this.art, this.focus, this.from, this.zoom, this.scale, this.labels)
-    : super(repaint: zoom);
+  _DockPainter(
+    this.look,
+    this.layout,
+    this.apps,
+    this.docked,
+    this.art,
+    this.focus,
+    this.from,
+    this.zoom,
+    this.scale,
+    this.labels,
+  ) : super(repaint: zoom);
+
+  /// The glass dock's apps before Settings and More apps (MiniTv.docked).
+  final int? docked;
 
   /// fonts.labels: the names under the tiles and on letter tiles, in place of Outfit.
   final PlaceFont? labels;
@@ -1416,8 +1484,12 @@ class _DockPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     _counted('dock');
     canvas.scale(scale);
+    if (look.glass.iconDock) {
+      _paintIcons(canvas);
+      return;
+    }
     canvas.clipRect(Rect.fromLTRB(0, layout.gridTop, HomeLayout.screen.width, HomeLayout.screen.height));
-    final band = layout.band;
+    final band = look.glass.plainFocus ? null : layout.band;
     if (band != null) {
       final rr = RRect.fromRectAndRadius(band, Radius.circular(layout.bandRadius));
       final fill = Paint();
@@ -1465,6 +1537,191 @@ class _DockPainter extends CustomPainter {
         n.paint(canvas, Offset(r.left + (r.width - n.width) / 2, r.top + (r.height - n.height) / 2));
       }
     }
+  }
+
+  /// icon_dock (AppAdapter.bindIconTile): the apps that fit, then Settings and More apps on frosted squares; no
+  /// names. The tile in focus grows by 1.08 and rises 4 dp with a soft white glow round it (the glow view's
+  /// 0x8CFFFFFF, drawn here as rings since nothing here blurs live).
+  void _paintIcons(Canvas canvas) {
+    final shown = math.min(math.min(docked ?? apps.length, apps.length), look.columns);
+    final t = zoom.value;
+    const grow = 1.08, lift = 4.0;
+    // The app on tile i: the docked apps, Settings and More apps, then the TV's next apps in the rest of the row.
+    int? appOn(int i) => i < shown ? i : (i >= shown + 2 && i - 2 < apps.length ? i - 2 : null);
+    for (var i = 0; i < layout.cards.length; i++) {
+      final a = appOn(i);
+      if (i >= shown + 2 && a == null) break;
+      final up = a != null && a == focus
+          ? _ease(t)
+          : a != null && a == from && from != focus
+          ? 1 - t
+          : 0.0;
+      final card = layout.cards[i];
+      final s = 1 + (grow - 1) * up;
+      final r = Rect.fromCenter(
+        center: card.center.translate(0, -lift * up),
+        width: card.width * s,
+        height: card.height * s,
+      );
+      final radius = layout.cardRadius * s;
+      if (up > 0) _iconGlow(canvas, r, radius, up);
+      final rr = RRect.fromRectAndRadius(r, Radius.circular(radius));
+      if (i < shown) {
+        _iconArt(canvas, rr, apps[i]);
+      } else if (a != null) {
+        // An app that isn't docked: its icon alone, 42 % of the tile, in the middle (no picture made for it).
+        final mark = Rect.fromCenter(center: r.center, width: r.width * 0.42, height: r.width * 0.42);
+        final img = art[apps[a].package];
+        if (img != null) {
+          final k = math.min(mark.width / img.width, mark.height / img.height);
+          canvas.drawImageRect(
+            img,
+            Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+            Rect.fromCenter(center: mark.center, width: img.width * k, height: img.height * k),
+            Paint()..filterQuality = FilterQuality.medium,
+          );
+        } else {
+          _icon(canvas, mark, apps[a]);
+        }
+      } else {
+        canvas.drawRRect(
+          rr,
+          Paint()
+            ..shader = ui.Gradient.linear(r.topCenter, r.bottomCenter, const [Color(0x42FFFFFF), Color(0x24FFFFFF)]),
+        );
+        canvas.drawRRect(
+          rr.deflate(0.25),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.5
+            ..color = const Color(0x38FFFFFF),
+        );
+        final mark = Rect.fromCenter(center: r.center, width: r.width * 0.42, height: r.width * 0.42);
+        if (i == shown) {
+          LauncherIcons.paint(canvas, LauncherIcons.settings, mark, const Color(0xFFFFFFFF));
+        } else {
+          // ic_more_dots: three dots of radius 2 at x 5, 12 and 19 of 24, across the middle.
+          final u = mark.width / 24, white = Paint()..color = const Color(0xFFFFFFFF);
+          for (final x in const [5.0, 12.0, 19.0]) {
+            canvas.drawCircle(Offset(mark.left + x * u, mark.center.dy), 2 * u, white);
+          }
+        }
+      }
+      if (look.glass.shine > 0) _tileGloss(canvas, rr, look.glass.shine);
+    }
+  }
+
+  double _ease(double t) => 1 - math.pow(1 - t, 3).toDouble();
+
+  /// DockIcon.gloss, over every tile with glass_shine: white from the top to 56 % down along a slight curve, a faint
+  /// shade below it, and a thin light along the top rim.
+  static void _tileGloss(Canvas c, RRect rr, int shine) {
+    final r = rr.outerRect, k = shine / 100;
+    c.save();
+    c.clipRRect(rr);
+    final curve = Path()
+      ..moveTo(r.left, r.top)
+      ..lineTo(r.right, r.top)
+      ..lineTo(r.right, r.top + r.height * 0.51)
+      ..quadraticBezierTo(r.center.dx, r.top + r.height * 0.61, r.left, r.top + r.height * 0.51)
+      ..close();
+    c.drawPath(
+      curve,
+      Paint()
+        ..shader = ui.Gradient.linear(r.topCenter, Offset(r.center.dx, r.top + r.height * 0.56), [
+          Color.fromRGBO(255, 255, 255, 0.34 * k),
+          const Color(0x00FFFFFF),
+        ]),
+    );
+    c.drawRect(
+      Rect.fromLTRB(r.left, r.top + r.height * 0.56, r.right, r.bottom),
+      Paint()
+        ..shader = ui.Gradient.linear(Offset(r.center.dx, r.top + r.height * 0.56), r.bottomCenter, [
+          const Color(0x00000000),
+          Color.fromRGBO(0, 0, 0, 0.16 * k),
+        ]),
+    );
+    c.restore();
+    c.drawRRect(
+      rr.deflate(0.5),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..shader = ui.Gradient.linear(r.topCenter, Offset(r.center.dx, r.top + r.height * 0.3), [
+          Color.fromRGBO(255, 255, 255, 0.60 * k),
+          const Color(0x00FFFFFF),
+        ]),
+    );
+  }
+
+  /// DockIcon.glow: 0x8CFFFFFF round the tile, blurred by a third of a tile times 0.62 (BlurMaskFilter's radius, a
+  /// Gaussian of sigma 0.57735 x radius + 0.5 px), outside the tile only; drawn as thin rings of the blur's falloff.
+  static void _iconGlow(Canvas c, Rect r, double radius, double a) {
+    final pad = r.width / 3;
+    final sigma = (pad * 2 * 0.62 * 0.57735 + 0.5) / 2; // in dp
+    const rings = 20;
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = pad / rings + 0.25;
+    for (var i = 0; i < rings; i++) {
+      final o = pad / rings * (i + 0.5);
+      // A blurred edge: half the colour at the edge, falling off as the normal distribution's tail.
+      final tail = 0.5 * _erfc(o / (sigma * math.sqrt2));
+      ring.color = Color.fromRGBO(255, 255, 255, 0.55 * tail * a);
+      c.drawRRect(RRect.fromRectAndRadius(r.inflate(o), Radius.circular(radius + o)), ring);
+    }
+  }
+
+  /// The complementary error function (Abramowitz and Stegun 7.1.26), enough for a glow.
+  static double _erfc(double x) {
+    final t = 1 / (1 + 0.3275911 * x);
+    final y = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+    return y * math.exp(-x * x);
+  }
+
+  /// DockIcon: the app's picture covering the rounded square (its icon or banner), else its colour and letter.
+  void _iconArt(Canvas c, RRect rr, MiniApp app) {
+    final r = rr.outerRect;
+    final img = art[app.package];
+    if (img != null) {
+      final src = _WallpaperPainter.centerCrop(img.width.toDouble(), img.height.toDouble(), 1);
+      final k = r.width / src.width;
+      final m = Matrix4.identity()
+        ..translateByDouble(r.left, r.top, 0, 1)
+        ..scaleByDouble(k, k, 1, 1)
+        ..translateByDouble(-src.left, -src.top, 0, 1);
+      c.drawRRect(rr, Paint()..color = app.banner ?? const Color(0xFF1C1C1E));
+      c.drawRRect(
+        rr,
+        Paint()
+          ..shader = ui.ImageShader(
+            img,
+            TileMode.clamp,
+            TileMode.clamp,
+            m.storage,
+            filterQuality: FilterQuality.medium,
+          ),
+      );
+      return;
+    }
+    c.drawRRect(rr, Paint()..color = app.banner ?? app.color);
+    if (app.mark == MiniMark.ring && app.banner == null) {
+      // tv-preview's stand-in apps: their adaptive icon's white ring, full bleed.
+      c.drawCircle(
+        r.center,
+        r.width * 0.235,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = r.width * 0.065
+          ..color = const Color(0xFFFFFFFF),
+      );
+      return;
+    }
+    final letter = _text(
+      app.name.characters.first.toUpperCase(),
+      outfit(r.width * 0.42, 600, app.banner == null ? const Color(0xFFFFFFFF) : const Color(0xFF282828)),
+    );
+    letter.paint(c, r.center - Offset(letter.width / 2, letter.height / 2));
   }
 
   void _tile(Canvas canvas, Rect card, MiniApp app, double s) {
@@ -1577,7 +1834,142 @@ class _DockPainter extends CustomPainter {
       o.look.focusScale != look.focusScale ||
       o.look.focusOvershoot != look.focusOvershoot ||
       o.look.dockRow != look.dockRow ||
+      o.look.glass.iconDock != look.glass.iconDock ||
+      o.look.glass.shine != look.glass.shine ||
+      o.docked != docked ||
+      o.look.glass.plainFocus != look.glass.plainFocus ||
+      o.look.columns != look.columns ||
+      o.layout.cards.first != layout.cards.first ||
       o.labels != labels;
+}
+
+/// The glass dock's panel (DockGlass.bake): a soft shadow outside it; inside, glass_strip (the wallpaper's bottom,
+/// blurred by this app when the theme was made) lined up with the screen at the blur's alpha, glass_rim over it, a cool
+/// grey tint for what isn't clear, a highlight along the top, the shine's gloss, and a 1 px edge, bright at the top.
+/// Without the pictures yet, the panel is drawn frosted, a light fill in their place.
+class _PanelPainter extends CustomPainter {
+  _PanelPainter(this.glass, this.strip, this.rim, this.scale);
+  final GlassLook glass;
+  final ui.Image? strip, rim;
+  final double scale;
+
+  static const _tint = 0xB4BCCC;
+  static const _edgeMiddle = 0.34, _edgeBottom = 0.24;
+  static const _glossMiddle = 0.36, _glossBody = 0.34, _glossEnd = 0.52;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    _counted('panel');
+    canvas.scale(scale);
+    const d = HomeLayout.density;
+    final p = glass.panelPx;
+    final rect = Rect.fromLTWH(p.left / d, p.top / d, p.width / d, p.height / d);
+    final radius = glass.radiusPx / d;
+    final rr = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    // The shadow, 16 dp soft and 6 dp down, outside the panel only: rings stand in for the blur.
+    final shadow = GlassLook.shadowAlpha(glass.intensity);
+    final under = rect.translate(0, 3);
+    const rings = 8, reach = 8.0;
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = reach / rings + 0.25;
+    canvas.save();
+    canvas.clipPath(
+      Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRect(rect.inflate(20))
+        ..addRRect(rr),
+    );
+    for (var i = 0; i < rings; i++) {
+      final o = reach / rings * (i + 0.5) - 2;
+      final k = 1 - (i + 0.5) / rings;
+      ring.color = Color.fromRGBO(0, 0, 0, shadow * 0.45 * k);
+      canvas.drawRRect(RRect.fromRectAndRadius(under.inflate(o), Radius.circular(radius + o)), ring);
+    }
+    canvas.restore();
+    final blur = GlassLook.blurAlpha(glass.transparency);
+    final s = strip;
+    if (s != null) {
+      final k = HomeLayout.screen.width / s.width;
+      final m = Matrix4.identity()
+        ..translateByDouble(0, HomeLayout.screen.height - s.height * k, 0, 1)
+        ..scaleByDouble(k, k, 1, 1);
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..color = Color.fromRGBO(255, 255, 255, blur)
+          ..shader = ui.ImageShader(s, TileMode.clamp, TileMode.clamp, m.storage, filterQuality: FilterQuality.medium),
+      );
+      final b = rim;
+      if (b != null) {
+        canvas.drawImageRect(
+          b,
+          Rect.fromLTWH(0, 0, b.width.toDouble(), b.height.toDouble()),
+          rect,
+          Paint()
+            ..color = Color.fromRGBO(255, 255, 255, blur)
+            ..filterQuality = FilterQuality.medium,
+        );
+      }
+    } else {
+      canvas.drawRRect(rr, Paint()..color = const Color(0x33DDE2EA));
+    }
+    canvas.drawRRect(
+      rr,
+      Paint()..color = Color(((GlassLook.tintAlpha(glass.transparency) * 255).round() << 24) | _tint),
+    );
+    canvas.drawRRect(
+      rr,
+      Paint()
+        ..shader = ui.Gradient.linear(rect.topCenter, Offset(rect.center.dx, rect.top + rect.height * 0.42), [
+          Color.fromRGBO(255, 255, 255, GlassLook.highlightAlpha(glass.intensity)),
+          const Color(0x00FFFFFF),
+        ]),
+    );
+    if (glass.shine > 0) {
+      final g = GlassLook.glossAlpha(glass.shine);
+      canvas.drawRRect(
+        rr,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            rect.topCenter,
+            Offset(rect.center.dx, rect.top + rect.height * _glossEnd),
+            [
+              Color.fromRGBO(255, 255, 255, g),
+              Color.fromRGBO(255, 255, 255, g * _glossMiddle),
+              const Color(0x00FFFFFF),
+            ],
+            const [0, _glossBody / _glossEnd, 1],
+          ),
+      );
+    }
+    final e = GlassLook.edgeAlpha(glass.intensity, glass.shine);
+    canvas.drawRRect(
+      rr.deflate(0.25),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.5
+        ..shader = ui.Gradient.linear(
+          rect.topCenter,
+          rect.bottomCenter,
+          [
+            Color.fromRGBO(255, 255, 255, e),
+            Color.fromRGBO(255, 255, 255, e * _edgeMiddle),
+            Color.fromRGBO(255, 255, 255, e * _edgeBottom),
+          ],
+          const [0, 0.3, 1],
+        ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PanelPainter o) =>
+      o.glass.pictureKey(dim: 0) != glass.pictureKey(dim: 0) ||
+      o.glass.transparency != glass.transparency ||
+      o.glass.shine != glass.shine ||
+      o.strip != strip ||
+      o.rim != rim ||
+      o.scale != scale;
 }
 
 /// The launcher's pill icons (res/drawable, 24 x 24 vector paths), drawn with a minimal path reader.
@@ -1597,6 +1989,7 @@ abstract final class LauncherIcons {
       '0 0.44,-0.17 0.47,-0.41l0.36,-2.54c0.59,-0.24 1.13,-0.56 1.62,-0.94l2.39,0.96c0.22,0.08 0.47,0 0.59,-0.22l1.92,'
       '-3.32c0.12,-0.22 0.07,-0.47 -0.12,-0.61L19.14,12.94zM12,15.6c-1.98,0 -3.6,-1.62 -3.6,-3.6s1.62,-3.6 3.6,-3.6s'
       '3.6,1.62 3.6,3.6S13.98,15.6 12,15.6z';
+
   static const swapVert = 'M16,17.01V10h-2v7.01h-3L15,21l4,-3.99h-3zM9,3L5,6.99h3V14h2V6.99h3L9,3z';
 
   static final _cache = <String, Path>{};

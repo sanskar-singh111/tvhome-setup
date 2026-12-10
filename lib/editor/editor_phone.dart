@@ -492,6 +492,8 @@ class _Content extends StatelessWidget {
               wakeShown: e.wakeShown,
               use24h: e.use24h,
               clockLimit: e.miniTvClockLimit,
+              glass: e.glassPictures,
+              docked: e.dockedCount,
               inputs: e.tvHasInputs,
               still: still,
               preload: [

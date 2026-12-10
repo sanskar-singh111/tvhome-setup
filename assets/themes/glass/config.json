@@ -1,0 +1,30 @@
+{
+  "background_color": "#07080D",
+  "wallpaper": true,
+  "ambient_glow": false,
+  "focus_overshoot": false,
+  "columns": 6,
+  "icon_dock": true,
+  "icon_dock_size": 56,
+  "dock_align": "center",
+  "glass_intensity": 100,
+  "dock_transparency": 100,
+  "dock_clear": 50,
+  "glass_shine": 0,
+  "plain_focus": true,
+  "dock_bottom_room": 0,
+  "dock_title": false,
+  "top_buttons": false,
+  "show_inputs_pill": false,
+  "show_network_pill": false,
+  "big_clock": true,
+  "big_clock_size": 32,
+  "big_clock_top": 20,
+  "big_clock_opacity": 55,
+  "clock_only": true,
+  "fonts": {
+    "clock": {"file": "fonts/roboto_flex.ttf", "axes": {"opsz": 144, "wdth": 63, "wght": 510}}
+  },
+  "glass_strip": "scene/glass.jpg",
+  "glass_rim": "scene/glass-rim.png"
+}

@@ -3,6 +3,8 @@
 // launcher's range, is ignored and the default stays (it isn't clamped), and background_color is always opaque.
 import 'dart:ui' show Color;
 
+import '../core/glass.dart';
+
 class HomeLook {
   const HomeLook({
     this.background = const Color(0xFF000000),
@@ -29,6 +31,7 @@ class HomeLook {
     this.greetingName = '',
     this.animations = true,
     this.advancedEffects = false,
+    this.glass = const GlassLook(),
   });
 
   final Color background;
@@ -50,6 +53,12 @@ class HomeLook {
   final bool showInputsPill, showNetworkPill, reorderButton, iconOnlyButtons;
   final String greetingName;
   final bool animations, advancedEffects;
+
+  /// The glass dock (icon_dock and its panel) and top_buttons, read as the launcher reads them (core/glass.dart).
+  final GlassLook glass;
+
+  /// The buttons at the top right (top_buttons).
+  bool get topButtons => glass.topButtons;
 
   /// The launcher's own focus zoom (AppAdapter.focusScale).
   double get focusScale => !animations ? 1 : (advancedEffects ? 1.12 : 1.10);
@@ -92,6 +101,7 @@ class HomeLook {
       greetingName: s('greeting_name', d.greetingName),
       animations: b('animations', d.animations),
       advancedEffects: b('advanced_effects', d.advancedEffects),
+      glass: GlassLook.fromConfig(c),
     );
   }
 

@@ -32,6 +32,7 @@
 // clock, the weather can show under it too (screensaver "clock_weather").
 import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:ui' as ui show Image, Rect, instantiateImageCodec;
 import 'dart:ui' show Color;
@@ -42,6 +43,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart' show AssetBundle, FontLoader, rootBundle;
 
 import '../core/font_file.dart';
+import '../core/glass.dart';
 import '../core/theme_pack.dart';
 import '../core/watchlist.dart';
 import '../core/weather_places.dart';
@@ -123,6 +125,13 @@ const adjustments = [
     inverted: true,
   ),
   Adjustment.toggle('always_show_names', 'Names under every app', null, fallback: false),
+  Adjustment.toggle('dock_title', 'App name above the dock', 'The app in focus, over the dock', fallback: true),
+  Adjustment.toggle(
+    'top_buttons',
+    'Buttons at the top',
+    'Off only with the glass dock, which has Settings',
+    fallback: true,
+  ),
 ];
 
 enum SendState { idle, sending, sent, failed }
@@ -227,6 +236,7 @@ class EditorController extends ChangeNotifier {
     art.dispose();
     _prepareTimer?.cancel();
     _searchTimer?.cancel();
+    _glassTimer?.cancel();
     // The editor fades out with its last frame still showing the photo: let go of it once that's over.
     for (final p in _photos.values) {
       _releaseLater(p.source);
@@ -309,6 +319,162 @@ class EditorController extends ChangeNotifier {
   }
 
   ThemePack get theme => setup.selectedTheme;
+
+  // ---- the glass dock (core/glass.dart) -------------------------------------------------------------------------
+
+  /// The glass dock's keys as edited.
+  GlassLook get glassLook => HomeLook.fromConfig(config).glass;
+
+  /// The glass pictures (glass_strip and glass_rim) for the edited look and wallpaper, for the mini TV and Put on TV;
+  /// null while there is no panel or they're being made.
+  GlassFiles? glassPictures;
+  String? _glassKey, _glassWanted;
+  Timer? _glassTimer;
+  Future<void>? _glassJob;
+
+  /// What the pictures are made from: the wallpaper the TV shows (a photo of the person's own once it's prepared),
+  /// the background and dim, and the look's keys that change them.
+  ({String key, GlassSource source, GlassLook look})? _glassInput() {
+    final look = HomeLook.fromConfig(config);
+    final g = look.glass;
+    if (!g.panel) return null;
+    final p = photo;
+    final jpeg = p?.prepared?.jpeg;
+    final bytes = !look.wallpaper && p == null
+        ? null
+        : jpeg ?? theme.files['wallpaper.jpg'] ?? theme.files['wallpaper.png'];
+    final bg = look.background.toARGB32() & 0xFFFFFF;
+    return (
+      key:
+          '${theme.manifest.id}:${jpeg == null ? '-' : '${p!.id} ${p.preparedFor}'}:${bytes != null}:$bg:'
+          '${g.pictureKey(dim: look.wallpaperDim)}',
+      source: GlassSource(wallpaper: bytes, background: bg, dim: look.wallpaperDim),
+      look: g,
+    );
+  }
+
+  /// The theme's own pictures stand for its own look until something changes them: a shipped theme's are the same
+  /// bytes this app makes (test/glass_test.dart), and they're there at once.
+  bool _themeGlassFits(String key) {
+    final strip = theme.files[GlassLook.stripFile], rim = theme.files[GlassLook.rimFile];
+    if (strip == null || rim == null || photo != null) return false;
+    final look = HomeLook.fromConfig(theme.config);
+    final bg = look.background.toARGB32() & 0xFFFFFF;
+    final bytes = look.wallpaper ? theme.files['wallpaper.jpg'] ?? theme.files['wallpaper.png'] : null;
+    return key == '${theme.manifest.id}:-:${bytes != null}:$bg:${look.glass.pictureKey(dim: look.wallpaperDim)}';
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) _scheduleGlass();
+    super.notifyListeners();
+  }
+
+  /// Makes the pictures again a moment after the look stops changing (a slider being dragged makes them once).
+  void _scheduleGlass({Duration wait = const Duration(milliseconds: 350)}) {
+    final input = _glassInput();
+    final key = input?.key;
+    if (key == _glassWanted) return;
+    _glassWanted = key;
+    _glassTimer?.cancel();
+    if (input == null) {
+      glassPictures = null;
+      _glassKey = null;
+      return;
+    }
+    if (_themeGlassFits(input.key)) {
+      glassPictures = (strip: theme.files[GlassLook.stripFile]!, rim: theme.files[GlassLook.rimFile]!);
+      _glassKey = input.key;
+      return;
+    }
+    _glassTimer = Timer(wait, () => _glassJob = _makeGlass(input.key, input.source, input.look));
+  }
+
+  Future<void> _makeGlass(String key, GlassSource source, GlassLook look) async {
+    final sw = Stopwatch()..start();
+    try {
+      final files = await Isolate.run(() => GlassPictures.make(source, look));
+      if (_disposed || _glassWanted != key) return;
+      glassPictures = files;
+      _glassKey = key;
+      setup.log.add('editor: glass pictures made in ${sw.elapsedMilliseconds} ms');
+      super.notifyListeners();
+    } catch (e) {
+      setup.log.add('editor: the glass pictures couldn\'t be made: $e');
+    }
+  }
+
+  /// Waits for the pictures of the look as it is now, making them at once if they aren't being made: Put on TV.
+  Future<void> glassReady() async {
+    _scheduleGlass();
+    final input = _glassInput();
+    if (input == null || _glassKey == input.key) return;
+    if (_glassTimer?.isActive ?? false) {
+      _glassTimer!.cancel();
+      _glassJob = _makeGlass(input.key, input.source, input.look);
+    }
+    await _glassJob;
+    if (_glassKey != input.key && !_disposed) await _makeGlass(input.key, input.source, input.look);
+  }
+
+  /// The pictures when they are the look's as it is now.
+  GlassFiles? get _glassNow {
+    final input = _glassInput();
+    return input != null && _glassKey == input.key ? glassPictures : null;
+  }
+
+  /// The glass dock on or off: icon_dock with plain_focus (no band and no focus glass, which a glass panel replaces),
+  /// glass at full when the theme had none. Off brings the buttons at the top back, the way to Settings again.
+  void setGlassDock(bool on) {
+    setup.log.mark('dock: glass dock ${on ? 'on' : 'off'}');
+    final k = GlassLook.keys;
+    _put(k.iconDock, on, theme.config[k.iconDock] ?? false);
+    _put(k.plainFocus, on, theme.config[k.plainFocus] ?? false);
+    if (on && glassLook.intensity == 0) _put(k.intensity, 100, theme.config[k.intensity] ?? 0);
+    if (!on) _put(k.topButtons, true, theme.config[k.topButtons] ?? true);
+    _changedLocally();
+  }
+
+  /// One of the glass dock's numbers: glass_intensity, icon_dock_size, dock_blur or glass_shine.
+  void setGlassNumber(String key, int value) {
+    final k = GlassLook.keys;
+    final base = switch (key) {
+      _ when key == k.intensity => 0,
+      _ when key == k.iconSize => 62,
+      _ when key == k.blur => 100,
+      _ => 0,
+    };
+    setup.log.mark('dock: $key $value');
+    _put(key, value, theme.config[key] ?? base);
+    _changedLocally();
+  }
+
+  /// How clear the glass is, 50 to 150: dock_transparency up to 100, then dock_clear for the sharp wallpaper mixed
+  /// into the strip, as TV Studio's one Clearness slider.
+  int get glassClearness => math.min(glassLook.transparency, 100) + glassLook.clear;
+
+  void setGlassClearness(int value) {
+    final k = GlassLook.keys;
+    final v = value.clamp(50, 150);
+    setup.log.mark('dock: clearness $v');
+    _put(k.transparency, math.min(v, 100), theme.config[k.transparency] ?? 88);
+    _put(k.clear, math.max(0, v - 100), theme.config[k.clear] ?? 0);
+    _changedLocally();
+  }
+
+  void setDockCentered(bool centered) {
+    final k = GlassLook.keys;
+    setup.log.mark('dock: ${centered ? 'centred' : 'left'}');
+    _put(k.align, centered ? 'center' : 'left', theme.config[k.align] ?? 'left');
+    _changedLocally();
+  }
+
+  void setGlassSweep(bool on) {
+    final k = GlassLook.keys;
+    _put(k.sweep, on, theme.config[k.sweep] ?? false);
+    _changedLocally();
+  }
+
   Map<String, Object> get _mine => _overrides.putIfAbsent(theme.manifest.id, () => {});
 
   Object _raw(Adjustment a) => _mine[a.key] ?? theme.config[a.key] ?? a.fallback;
@@ -318,6 +484,10 @@ class EditorController extends ChangeNotifier {
     final v = _raw(a);
     return a.inverted && v is bool ? !v : v;
   }
+
+  /// Whether the control can be changed: the buttons at the top go only with the glass dock, whose Settings tile
+  /// stands in for theirs (without either, the TV's own Settings would be out of reach from Home).
+  bool canSet(Adjustment a) => a.key != GlassLook.keys.topButtons || glassLook.iconDock || valueOf(a) == false;
 
   void set(Adjustment a, Object shown) {
     final value = a.inverted && shown is bool ? !shown : shown;
@@ -451,6 +621,18 @@ class EditorController extends ChangeNotifier {
 
   /// How many places the dock has: one per column.
   int get dockPlaces => _derived.places;
+
+  /// The apps at the start of the order that are on the dock's list: the glass dock puts only these before Settings
+  /// and More apps (AppAdapter: docked counts the leading apps that are docked), the TV's next apps after them.
+  int get dockedCount {
+    final list = dock.toSet();
+    var n = 0;
+    for (final a in apps) {
+      if (!list.contains(a.package)) break;
+      n++;
+    }
+    return n;
+  }
 
   /// The dock list for the Dock page: each app in dock_apps, whether the TV has it, and whether it's within the
   /// dock's places (apps the TV doesn't have take no place).
@@ -800,12 +982,27 @@ class EditorController extends ChangeNotifier {
   }
 
   /// The config.json Put on TV sends. A photo is always shown, even by a theme that had its wallpaper off.
-  Map<String, Object?> _sentConfig() => {
-    ...theme.config,
-    ..._mine,
-    ...watch.config,
-    if (_photos.containsKey(theme.manifest.id)) 'wallpaper': true,
-  };
+  Map<String, Object?> _sentConfig() {
+    final c = <String, Object?>{
+      ...theme.config,
+      ..._mine,
+      ...watch.config,
+      if (_photos.containsKey(theme.manifest.id)) 'wallpaper': true,
+    };
+    // The glass pictures go with a panel, made for this look; a theme's own stay with its own look. Without either,
+    // the keys go (the launcher draws no panel without its strip, as before).
+    final k = GlassLook.keys;
+    c.remove(k.strip);
+    c.remove(k.rim);
+    final input = _glassInput();
+    final made = input != null && _glassKey == input.key;
+    final own = theme.files.containsKey(GlassLook.stripFile) && theme.files.containsKey(GlassLook.rimFile);
+    if (input != null && (made || own)) {
+      c[k.strip] = GlassLook.stripFile;
+      c[k.rim] = GlassLook.rimFile;
+    }
+    return c;
+  }
 
   /// The screensaver's photo when it's to be sent: the screensaver shows the slideshow and there is one.
   ThemePhoto? get _sentSaverPhoto => saverLook.mode == 'slideshow' ? photoIn(PhotoSlot.screensaver) : null;
@@ -839,10 +1036,14 @@ class EditorController extends ChangeNotifier {
     final config = _sentConfig();
     final jpeg = photo?.prepared?.jpeg;
     final saver = _sentSaverPhoto?.prepared?.jpeg;
+    final glass = config.containsKey(GlassLook.keys.strip) ? _glassNow : null;
     return ThemePack(theme.manifest, {
       for (final e in theme.files.entries)
-        if ((jpeg == null || e.key != 'wallpaper.png') && (saver == null || e.key != SaverKeys.photoFile))
+        if ((jpeg == null || e.key != 'wallpaper.png') &&
+            (saver == null || e.key != SaverKeys.photoFile) &&
+            (glass == null || (e.key != GlassLook.stripFile && e.key != GlassLook.rimFile)))
           e.key: e.value,
+      if (glass != null) ...{GlassLook.stripFile: glass.strip, GlassLook.rimFile: glass.rim},
       'config.json': Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(config))),
       'wallpaper.jpg': ?jpeg,
       SaverKeys.photoFile: ?saver,
@@ -898,6 +1099,7 @@ class EditorController extends ChangeNotifier {
         : const <String>{};
     final dropped = watch.dropRemoved(tvRemovals);
     if (dropped > 0) setup.log.add('editor: $dropped watchlist titles were taken off on the TV');
+    await glassReady();
     try {
       await loadFonts();
     } catch (e) {
@@ -1222,6 +1424,17 @@ class EditorController extends ChangeNotifier {
       PlaceFont(TvFont.own, file: f.file, axes: {...f.axes, 'wght': v}),
       big: clockLook.big,
     );
+    _changedLocally();
+  }
+
+  /// Roboto Flex Tall's width or weight for [place]: always at the clock's optical size, sent as a file with its axes.
+  void setFlexAxes(FontPlace place, {double? width, double? weight}) {
+    final f = fontLook[place];
+    if (f == null || !f.flexAxes) return;
+    final axes = RobotoFlexAxes.of(width ?? f.axes['wdth'] ?? 100, weight ?? f.axes['wght'] ?? 400);
+    setup.log.mark('fonts: ${place.key} Roboto Flex width ${axes['wdth']!.round()} weight ${axes['wght']!.round()}');
+    _choseFont(place);
+    _putFont(place, PlaceFont(TvFont.robotoFlex, axes: axes), big: clockLook.big);
     _changedLocally();
   }
 

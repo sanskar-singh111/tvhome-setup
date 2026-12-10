@@ -1,7 +1,7 @@
 name: tvsetup
 description: "Sets up a calm Home screen on an Android TV over the home network."
 publish_to: 'none'
-version: 1.0.0+2
+version: 1.0.1+3
 
 environment:
   sdk: ^3.13.7
@@ -43,9 +43,16 @@ flutter:
     - family: ClockDigits
       fonts:
         - asset: assets/fonts/ClockDigits.ttf
+    # Roboto Flex with all its axes (unchanged, SIL OFL 1.1): the clock drawn narrower or bolder, sent as a file in a
+    # theme's fonts/ folder with its axes, since the launcher's own Roboto Flex is one fixed instance.
+    - family: RobotoFlexVariable
+      fonts:
+        - asset: assets/fonts/RobotoFlexVariable.ttf
   assets:
     - assets/themes/ruska/
     - assets/themes/dusk-peaks/
+    - assets/themes/glass/
+    - assets/themes/glass/scene/
     - assets/launcher/
     # TMDB's own logo, unmodified, from themoviedb.org/about/logos-attribution (Primary short, blue).
     - assets/credits/

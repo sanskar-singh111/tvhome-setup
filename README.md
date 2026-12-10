@@ -3,7 +3,8 @@
 A Windows, macOS and Android app that sets up a calm Home screen on an Android TV over the home network: it finds the TV,
 installs the launcher, makes it Home, applies a theme, and can put everything back with Undo everything.
 
-Version 1.0.0: setup, the editor's nine pages, TV Monitor and Undo everything, on macOS, Windows and Android phones.
+Version 1.0.1: setup, the editor's nine pages with the glass dock, TV Monitor and Undo everything, on macOS, Windows
+and Android phones. Three themes ship: Dusk Peaks, Ruska and Glass.
 
 ## Install
 
@@ -196,6 +197,53 @@ are `14-editor-dock`, `14b-editor-dock-changed` and `p14-editor-dock`, and `tool
 change on an emulator, checks what arrived and that Undo everything leaves the emulator as it was.
 `tool/dock_frames_test.dart` times dock edits against Adjust changes on both layouts.
 
+## The glass dock and the Glass theme
+
+The look of the TV this app was made on: the apps as rounded icons on a clear glass bar, Settings and More apps on
+frosted tiles at the end of the row, a big tall clock with the date (and the weather, once a place is set) on one
+line above it, no buttons at the top and no app name above the dock. Launcher 2.9's own keys
+(`lib/core/glass.dart`, from `Config.java`, `AppAdapter.java`, `DockGlass.java` and `MainActivity.java`):
+
+- **Dock page, Glass dock:** `icon_dock` (the icon row, with Settings and More apps after the docked apps) written
+  together with `plain_focus` (no dock band and no focus glass, which the panel replaces). Under it: Glass
+  (`glass_intensity`, 0 is no panel), Clearness (one slider, 50 to 150, as TV Studio has it: `dock_transparency` up to
+  100, then `dock_clear` for the sharp wallpaper mixed into the blur), Blur (`dock_blur`), Shine (`glass_shine`, which
+  also glosses every tile), Icon size (`icon_dock_size`, 40 to 100 dp; the panel's corners follow it, there is no
+  corner key), In the middle (`dock_align` `center`) and Light sweep (`glass_sweep`). Turning the glass dock off
+  brings the buttons at the top back, so Settings stays in reach.
+- **Theme page, Adjust:** Buttons at the top (`top_buttons`; it can be turned off only with the glass dock on, whose
+  Settings tile stands in for theirs) and App name above the dock (`dock_title`).
+- **The glass pictures.** The TV never blurs: the panel shows `glass_strip`, the wallpaper's bottom 34 % blurred, and
+  `glass_rim`, the wallpaper bent at the panel's rounded edge; without the strip the launcher draws no panel at all.
+  TV Studio makes them on a Mac with Core Image; this app makes them the same way in plain Dart (`GlassPictures`:
+  the launcher's centre crop and dim, a Gaussian blur of 24 + 0.76 x glass intensity pixels as three box blurs,
+  saturation 1.3, gamma 0.95, the clear mix, half size when it is all blur; the rim's 30 px band pulled out by up to
+  34 px nearer the edge), off the UI thread, 0.35 s after the look stops changing, from the wallpaper the TV shows (a
+  photo of your own once it is prepared). Put on TV waits for them and sends them as `scene/glass.jpg` and
+  `scene/glass-rim.png`. A theme's own pictures stand for its own look until something changes them.
+- **The mini TV** draws the panel from those pictures as `DockGlass.bake` does (the strip at the blur's alpha, the
+  rim, the tint, the highlight, the gloss and the 1 px edge), the icons where the launcher puts them (`HomeLayout`:
+  56 dp icons, centred, `dock_bottom_room` 0 give the icons' bottom at 970 px, as TV Studio measured on the emulator),
+  the frosted Settings and More apps tiles, the glow and lift of the tile in focus, and, as on the TV, only the apps on
+  the dock's list before Settings, the TV's next apps after More apps. With `top_buttons` off it draws no top bar.
+- **The big clock's limits** (`lib/editor/clock_room.dart`) keep the clock clear of the top bar only while its
+  buttons are shown, and of the line above the dock only while the app's name or a tagline is shown. With both gone
+  the clock can take any size and place the launcher allows (in the Glass theme, up to 50 % at 20 % from the top).
+
+**The Glass theme** (`assets/themes/glass/`) is that look with shippable things only: Dusk Peaks' wallpaper (MIT),
+6 apps, 56 dp icons, glass 100, clearness 150, no shine, the big clock at 32 % of the screen, 20 % from the top, 55 %
+opaque, in Roboto Flex Tall (below). Its glass pictures are made by `dart run tool/glass_theme.dart` from its
+wallpaper and config with the editor's own code; `test/glass_test.dart` checks they are what that makes. The theme's
+card carries a small glass bar so it reads apart from Dusk Peaks.
+
+`test/glass_test.dart` covers the placement against TV Studio's numbers, the pictures, the clock's limits, Roboto
+Flex Tall's keys and what Put on TV sends; `test/mini_tv_match_test.dart` sets the mini TV against the launcher's
+own screenshot of the Glass theme on tv-preview (98.3 % of pixels close, 95.1 % in the dock); the screenshots are
+`10e-mini-tv-glass` and `14c-editor-glass-dock`. `tool/emulator_glass_test.dart` (tv-preview only) puts the Glass
+theme on through the editor, checks its config, pictures and font arrived byte for byte and that the launcher logged
+no glass panel or font it couldn't use, makes the glass clearer and shinier on the Dock page and checks the
+pictures made for that arrived, takes screenshots, then checks Undo everything brings every theme file back.
+
 ## The Wallpaper page
 
 The editor's third page (Wallpaper in the side bar on a computer, the Wallpaper tab of the sheet on a phone) puts a
@@ -245,13 +293,14 @@ TV at once. The keys are launcher 2.9's own, with its defaults and ranges (`lib/
   screen's height, default 34), Position (`big_clock_top`, 5 to 40 %, default 16) and Opacity (`big_clock_opacity`,
   30 to 100 %, default 80). The small clock has none of these in the launcher, so the page says they are for the big
   clock. The launcher keeps its top bar with the big clock; so does the mini TV.
-- **Kept clear of the top bar:** the big clock's date line sits 6.3 % of the screen above the digits
-  (`BigClock.java`), so at the launcher's default (16 %) a long date runs into Inputs, Wi-Fi and Settings.
+- **Kept clear of the top bar** (while its buttons are shown, see the glass dock): the big clock's date line sits
+  6.3 % of the screen above the digits (`BigClock.java`), so at the launcher's default (16 %) a long date runs into
+  Inputs, Wi-Fi and Settings.
   `lib/editor/clock_room.dart` works out, with the launcher's own layout numbers, where the top bar is (pill sizes,
   the Wi-Fi pill at its widest, 180 dp, since it shows the network's name; `top_menu`, `library_button` and
   icon-only buttons), how wide the date line can get (the widest weekday and month, and the weather when it is on),
   and how big the digits are in each font. The Size and Position sliders stop there: the part beyond is drawn faint,
-  with a mark at the limit, and the mini TV shades the area to keep clear. With the shipped themes the line reaches
+  with a mark at the limit, and the mini TV shades the area to keep clear. With Dusk Peaks and Ruska the line reaches
   the bar's side at any size, so Position starts at 27 %; with icon-only buttons the limit is on Size instead.
   Choosing Big moves the clock clear if it has to; a theme whose own values reach the bar shows "The clock reaches
   the top bar" with a button to move it.
@@ -278,12 +327,19 @@ and the pills are never themed. `lib/editor/font_look.dart` has the places, what
 - **Line above the dock** (`fonts.taglines`): the app's name or its tagline above the dock (48 sp, 30 sp for a
   tagline).
 
-Each place offers the free fonts this app bundles, never another: Outfit (the launcher's own), Inter, Roboto Flex,
-and for the clock only, Roboto Flex's clock digits (they have no letters). They are written as the launcher reads
-them: Inter and Roboto Flex as `{"bundled": ...}`; Outfit (at the weight the launcher draws that place) and the clock
-digits as a file in the theme's `fonts/` folder, sent from this app's own copy (`assets/fonts/`); nothing at all where
-the font is the place's default. A theme with a font of its own keeps it until another is chosen. The mini TV draws
-every place in its font at the launcher's exact sizes, and a sample on the page shows each one.
+Each place offers the free fonts this app bundles, never another: Outfit (the launcher's own), Inter, Roboto Flex, and
+for the clock only, Roboto Flex's clock digits (they have no letters) and **Tall**: Roboto Flex with its width and
+weight axes, at its largest optical size (144), where the digits narrow (at its default, 14, the narrowest width takes
+only a tenth off them). Its Width (25 to 151) and Weight (100 to 1000) sliders show under it; it starts at width 63,
+weight 510, which measures within 2 % of a narrow display face such as SF Pro at width 35, weight 485 in the digits'
+width, stroke and colon against their height. The launcher's own Roboto Flex is one fixed instance and `{"bundled":
+...}` takes no axes (`ThemeFonts.java`), so Tall goes as the full variable font (`assets/fonts/RobotoFlexVariable.ttf`,
+1.7 MB, unchanged from Google Fonts) in the theme's `fonts/` folder as `fonts/roboto_flex.ttf`, with `"axes": {"opsz":
+144, "wdth": ..., "wght": ...}`. The others are written as the launcher reads them: Inter and Roboto Flex as
+`{"bundled": ...}`; Outfit (at the weight the launcher draws that place) and the clock digits as a file in the theme's
+`fonts/` folder, sent from this app's own copy (`assets/fonts/`); nothing at all where the font is the place's default.
+A theme with a font of its own keeps it until another is chosen. The mini TV draws every place in its font at the
+launcher's exact sizes, and a sample on the page shows each one.
 
 **Use my own font** picks a .ttf or .otf file (Android's document picker, or a file dialog on a computer), checked
 before anything else happens (`lib/core/font_file.dart`, plain Dart): at most 32 MB (the launcher's own limit,
@@ -706,7 +762,7 @@ new launcher becomes Home in its place, setup can copy its theme across, and Und
   (`tool/wallpapers/`).
 - ADB client: flutter_adb by Pepe Tiebosch, BSD-3-Clause, modified.
 - Fonts: Inter, Outfit, Roboto Flex and its clock digits (the launcher's, for the mini TV and a theme's `fonts/`
-  folder), all SIL Open Font License 1.1.
+  folder), and Roboto Flex 3.200 with all its axes (Google Fonts, unchanged), all SIL Open Font License 1.1.
 - Titles and pictures: [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or
   certified by TMDB. TMDB's logo (`assets/credits/tmdb-blue-short.svg`, their Primary short blue logo, unchanged) is in
   the app's Credits and at the foot of the Watchlist and Moods pages, smaller than the app's name. Where a title

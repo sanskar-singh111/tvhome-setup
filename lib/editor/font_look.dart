@@ -19,6 +19,12 @@
 // Outfit and the clock digits aren't "bundled" choices in the launcher, so where they aren't a place's own default
 // they go as files from this app (assets/fonts/), as the Clock page always did. Nothing is written where the font
 // chosen is the place's own default.
+//
+// Roboto Flex Tall, for the clock: the launcher's own Roboto Flex is one fixed instance and {"bundled": ...} takes no
+// axes (ThemeFonts.java), so a narrower or bolder clock goes as Roboto Flex with all its axes in the theme's fonts/
+// folder (fonts/roboto_flex.ttf, from assets/fonts/RobotoFlexVariable.ttf) with "axes": its width and weight, and its
+// optical size at 144, the size it's drawn for: only there do the digits narrow much (at 14, its default, wdth 25
+// takes a tenth off them).
 import 'dart:ui' show FontVariation;
 
 import '../core/font_file.dart';
@@ -86,6 +92,30 @@ enum TvFont {
   static const files = {
     'fonts/outfit.ttf': 'assets/fonts/Outfit.ttf',
     'fonts/clock_digits.ttf': 'assets/fonts/ClockDigits.ttf',
+    RobotoFlexAxes.file: 'assets/fonts/RobotoFlexVariable.ttf',
+  };
+}
+
+/// Roboto Flex with its axes, for the clock (Tall on the Fonts page): the ranges of its width and weight, its optical
+/// size for a clock, and the tall instance that stands in for a narrow display face such as the clock on the TV the
+/// Glass theme's look comes from (SF Pro at wdth 35, wght 485, which no theme may carry): measured side by side, its
+/// digits' width, stroke and colon against their height land within 2 % of that one's.
+abstract final class RobotoFlexAxes {
+  static const file = 'fonts/roboto_flex.ttf';
+  static const family = 'RobotoFlexVariable';
+  static const widthMin = 25, widthMax = 151, weightMin = 100, weightMax = 1000;
+  static const opsz = 144.0;
+  static const tall = {'opsz': opsz, 'wdth': 63.0, 'wght': 510.0};
+
+  /// '0' against the text size at opsz 144: 0.715 to 0.735 across every width and weight (BigClock.digitShare
+  /// measures the font itself), so one value keeps the big clock's size within 2 %.
+  static const digitShare = 0.73;
+
+  /// The axes for [width] and [weight], always at the clock's optical size.
+  static Map<String, double> of(double width, double weight) => {
+    'opsz': opsz,
+    'wdth': width.clamp(widthMin, widthMax).roundToDouble(),
+    'wght': weight.clamp(weightMin, weightMax).roundToDouble(),
   };
 }
 
@@ -123,22 +153,37 @@ class PlaceFont {
 
   static const outfit = PlaceFont(TvFont.outfit);
 
+  /// Roboto Flex with axes: Roboto Flex Tall, sent as a file.
+  bool get flexAxes => font == TvFont.robotoFlex && axes.isNotEmpty;
+
+  static const flexTall = PlaceFont(TvFont.robotoFlex, axes: RobotoFlexAxes.tall);
+
   /// The family the mini TV draws it with.
-  String get family => font == TvFont.own && file != null ? OwnFonts.familyOf(file!) : font.family;
+  String get family => font == TvFont.own && file != null
+      ? OwnFonts.familyOf(file!)
+      : flexAxes
+      ? RobotoFlexAxes.family
+      : font.family;
 
   /// The weight and other axes it's drawn with in [place]: Outfit at its weight there, the bundled fonts at their
   /// regular instance, an own font at its axes (its own default when it has none).
   List<FontVariation> variationsIn(FontPlace place) => switch (font) {
     TvFont.outfit || TvFont.theme => [FontVariation('wght', place.outfitWeight)],
     TvFont.own => [for (final e in axes.entries) FontVariation(e.key, e.value)],
+    TvFont.robotoFlex when axes.isNotEmpty => [for (final e in axes.entries) FontVariation(e.key, e.value)],
     _ => const [FontVariation('wght', 400)],
   };
 
-  double get digitShare =>
-      font == TvFont.own && file != null ? OwnFonts.infoOf(file!)?.digitShare ?? font.digitShare : font.digitShare;
+  double get digitShare => font == TvFont.own && file != null
+      ? OwnFonts.infoOf(file!)?.digitShare ?? font.digitShare
+      : flexAxes
+      ? RobotoFlexAxes.digitShare
+      : font.digitShare;
 
   /// Its name, as the page shows it.
-  String get title => font == TvFont.own && file != null
+  String get title => flexAxes
+      ? 'Tall'
+      : font == TvFont.own && file != null
       ? (OwnFonts.infoOf(file!)?.family.isNotEmpty ?? false)
             ? OwnFonts.infoOf(file!)!.family
             : 'My own font'
@@ -175,19 +220,21 @@ abstract final class FontKeys {
     final path = file.trim();
     if (path == 'fonts/outfit.ttf') return PlaceFont.outfit;
     if (path == 'fonts/clock_digits.ttf') return const PlaceFont(TvFont.clockDigits);
-    if (FontFile.ownPath.hasMatch(path)) {
-      final axes = o['axes'];
+    final axes = o['axes'];
+    final read = {
+      if (axes is Map)
+        for (final e in axes.entries)
+          if (e.key is String && (e.key as String).length == 4 && e.value is num)
+            e.key as String: (e.value as num).toDouble(),
+    };
+    if (path == RobotoFlexAxes.file) {
+      // Without axes the launcher draws the variable font's own default, as Roboto Flex at opsz 14.
       return PlaceFont(
-        TvFont.own,
-        file: path,
-        axes: {
-          if (axes is Map)
-            for (final e in axes.entries)
-              if (e.key is String && (e.key as String).length == 4 && e.value is num)
-                e.key as String: (e.value as num).toDouble(),
-        },
+        TvFont.robotoFlex,
+        axes: read.isEmpty ? const {'opsz': 14.0, 'wdth': 100.0, 'wght': 400.0} : read,
       );
     }
+    if (FontFile.ownPath.hasMatch(path)) return PlaceFont(TvFont.own, file: path, axes: read);
     return PlaceFont(TvFont.theme, file: path);
   }
 
@@ -205,6 +252,10 @@ abstract final class FontKeys {
     if (f.font != TvFont.own && f.font == fallback(place, big: big).font) return null;
     return switch (f.font) {
       TvFont.inter => {'bundled': 'inter'},
+      TvFont.robotoFlex when f.axes.isNotEmpty => {
+        'file': RobotoFlexAxes.file,
+        'axes': {for (final e in f.axes.entries) e.key: _number(e.value)},
+      },
       TvFont.robotoFlex => {'bundled': 'roboto_flex'},
       TvFont.outfit => {
         'file': 'fonts/outfit.ttf',

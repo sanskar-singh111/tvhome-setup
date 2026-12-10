@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../core/app_art.dart';
+import '../core/glass.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
 import '../ui/field.dart';
@@ -168,6 +169,15 @@ class _DockPageState extends State<DockPage> {
           padding: widget.padding,
           sliver: SliverMainAxisGroup(
             slivers: [
+              SliverToBoxAdapter(
+                child: _keep('glass', (
+                  themeId,
+                  e.glassLook.pictureKey(dim: 0),
+                  e.glassLook.transparency,
+                  e.glassLook.shine,
+                  e.glassLook.sweep,
+                ), () => GlassDockSection(e: e)),
+              ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.only(bottom: Space.s),
@@ -450,6 +460,108 @@ class GlowDot extends StatelessWidget {
 }
 
 /// The picked dock app's name and glow colour: from its picture, or one chosen by hand (a swatch or a colour code).
+/// The glass dock (core/glass.dart): the apps as rounded icons on a clear glass panel, with Settings and More apps
+/// at the end of the row, and how the glass looks. The panel's corners follow the icons' size.
+class GlassDockSection extends StatelessWidget {
+  const GlassDockSection({super.key, required this.e});
+  final EditorController e;
+
+  @override
+  Widget build(BuildContext context) {
+    final g = e.glassLook, k = GlassLook.keys;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = box.maxWidth - 44 - Space.m;
+        Widget slider(String label, String detail, int value, int min, int max, ValueChanged<int> on, {int step = 5}) =>
+            ControlRow(
+              label: label,
+              detail: detail,
+              stacked: true,
+              control: GlassSlider(
+                value: value,
+                min: min,
+                max: max,
+                step: step,
+                label: 'Glass dock ${label.toLowerCase()}',
+                format: (v) => '$v',
+                width: width,
+                onChanged: on,
+              ),
+            );
+        return Padding(
+          padding: const EdgeInsets.only(bottom: Space.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ControlRow(
+                label: 'Glass dock',
+                detail: 'Icons on clear glass, with Settings and More apps at the end',
+                control: GlassSwitch(value: g.iconDock, label: 'Glass dock', onChanged: e.setGlassDock),
+              ),
+              if (g.iconDock) ...[
+                slider(
+                  'Glass',
+                  'How much glass is behind the icons. 0 is none',
+                  g.intensity,
+                  0,
+                  100,
+                  (v) => e.setGlassNumber(k.intensity, v),
+                ),
+                if (g.intensity > 0) ...[
+                  slider(
+                    'Clearness',
+                    'Above 100 the wallpaper shows through sharper',
+                    e.glassClearness,
+                    50,
+                    150,
+                    e.setGlassClearness,
+                  ),
+                  slider(
+                    'Blur',
+                    'How soft the wallpaper is through the glass',
+                    g.blur,
+                    0,
+                    100,
+                    (v) => e.setGlassNumber(k.blur, v),
+                  ),
+                  slider(
+                    'Shine',
+                    'Light along the top of the glass',
+                    g.shine,
+                    0,
+                    100,
+                    (v) => e.setGlassNumber(k.shine, v),
+                  ),
+                ],
+                slider(
+                  'Icon size',
+                  'The glass\'s corners follow it',
+                  g.iconSize,
+                  GlassLook.iconSizeMin,
+                  GlassLook.iconSizeMax,
+                  (v) => e.setGlassNumber(k.iconSize, v),
+                  step: 2,
+                ),
+                ControlRow(
+                  label: 'In the middle',
+                  detail: 'Off starts the row at the left',
+                  control: GlassSwitch(value: g.centered, label: 'Dock in the middle', onChanged: e.setDockCentered),
+                ),
+                if (g.intensity > 0)
+                  ControlRow(
+                    label: 'Light sweep',
+                    detail: 'A slow light across the glass now and then',
+                    control: GlassSwitch(value: g.sweep, label: 'Light sweep', onChanged: e.setGlassSweep),
+                  ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _GlowSection extends StatefulWidget {
   const _GlowSection({
     super.key,

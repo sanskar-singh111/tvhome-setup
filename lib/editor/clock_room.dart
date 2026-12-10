@@ -25,6 +25,10 @@
 //
 // The line or the digits may only be level with the bar, or the digits with the line above the dock, where they are
 // narrow enough to stay clear of it.
+//
+// Each limit is there only while what it keeps clear is: with top_buttons false the launcher has no top bar (the
+// header's buttons are GONE), so nothing keeps the clock from the top; with dock_title off and no taglines there is no
+// line above the dock. With both gone the big clock can take any size and place the launcher allows.
 import 'dart:math' as math;
 
 import 'package:flutter/painting.dart';
@@ -39,7 +43,11 @@ class ClockRoom {
   ClockRoom._(this.keepOut, this.heroOut, this.lineWidth, this._digitsPerSize);
 
   /// The top bar and the room it keeps around it, from the screen's top: nothing of the big clock may be in here.
+  /// Empty (Rect.zero, which overlaps nothing) when the theme has no top bar.
   final Rect keepOut;
+
+  /// Whether there is a top bar to keep clear of.
+  bool get hasBar => !keepOut.isEmpty;
 
   /// The line above the dock at its widest and the room it keeps around it, or null when there's none.
   final Rect? heroOut;
@@ -65,11 +73,11 @@ class ClockRoom {
     final look = HomeLook.fromConfig(config, inputs: inputs);
     final clock = ClockLook.fromConfig(config);
     final weather = WeatherLook.fromConfig(config).on;
-    final bar = topBar(look, config);
+    final bar = look.topButtons ? topBar(look, config) : null;
     final line = FontKeys.pickOf(config[FontKeys.fonts], FontPlace.line);
     final hero = heroLine(look, config, appNames.toList());
     return ClockRoom._(
-      Rect.fromLTRB(bar.left - gap, 0, _screen.width, bar.bottom + gap),
+      bar == null ? Rect.zero : Rect.fromLTRB(bar.left - gap, 0, _screen.width, bar.bottom + gap),
       hero?.inflate(gap).intersect(Offset.zero & _screen),
       _lineWidth(weather, line),
       _digitsUnit(clock.font) * _screen.height / 100 / clock.font.digitShare,

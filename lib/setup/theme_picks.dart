@@ -38,7 +38,15 @@ class ThemePicks extends StatelessWidget {
                     borderRadius: BorderRadius.circular(Radii.card - 6),
                     child: AspectRatio(
                       aspectRatio: 16 / 9,
-                      child: Image(image: wallpaperOf(t), fit: BoxFit.cover, excludeFromSemantics: true),
+                      child: t.config['icon_dock'] == true
+                          ? Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                Image(image: wallpaperOf(t), fit: BoxFit.cover, excludeFromSemantics: true),
+                                const _GlassDockMark(),
+                              ],
+                            )
+                          : Image(image: wallpaperOf(t), fit: BoxFit.cover, excludeFromSemantics: true),
                     ),
                   ),
                   Padding(
@@ -51,6 +59,48 @@ class ThemePicks extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// A theme with the glass dock: its rounded glass bar along the picture's bottom, as on the TV, so it reads apart from
+/// a theme with the same wallpaper.
+class _GlassDockMark extends StatelessWidget {
+  const _GlassDockMark();
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, box) {
+        final w = box.maxWidth * 0.63, h = box.maxHeight * 0.16;
+        return Align(
+          alignment: const Alignment(0, 0.82),
+          child: Container(
+            width: w,
+            height: h,
+            padding: EdgeInsets.symmetric(horizontal: h * 0.22),
+            decoration: BoxDecoration(
+              color: const Color(0x38DDE2EA),
+              borderRadius: BorderRadius.circular(h * 0.42),
+              border: Border.all(color: const Color(0x66FFFFFF), width: 0.75),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                for (var i = 0; i < 6; i++)
+                  Container(
+                    width: h * 0.6,
+                    height: h * 0.6,
+                    decoration: BoxDecoration(
+                      color: Color(i < 4 ? 0xCCFFFFFF : 0x4DFFFFFF),
+                      borderRadius: BorderRadius.circular(h * 0.15),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
