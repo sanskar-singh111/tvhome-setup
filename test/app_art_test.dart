@@ -183,9 +183,9 @@ void main() {
         packageName=com.android.tv.settings
         labelRes=0x7f1004e0 nonLocalizedLabel=null icon=0x7f08020e banner=0x7f0800ea
       name=pub.Show
-      packageName=app.netmirror.newtv
+      packageName=com.spotify.tv.android
       labelRes=0x0 nonLocalizedLabel=App Five icon=0x0 banner=0x0
-        packageName=app.netmirror.newtv
+        packageName=com.spotify.tv.android
         labelRes=0x0 nonLocalizedLabel=Other icon=0x7f010000 banner=0x0
       name=com.google.android.apps.youtube.tv.activity.ShellActivity
       packageName=com.google.android.youtube.tv
@@ -198,7 +198,10 @@ void main() {
         packageName=com.mitv.tvhome.mitvplus
         labelRes=0x0 nonLocalizedLabel=Mi TV+ icon=0x0 banner=0x0
 ''';
-    expect(AppLabels.parsePackageInfo(out), {'app.netmirror.newtv': 'App Five', 'com.mitv.tvhome.mitvplus': 'Mi TV+'});
+    expect(AppLabels.parsePackageInfo(out), {
+      'com.spotify.tv.android': 'App Five',
+      'com.mitv.tvhome.mitvplus': 'Mi TV+',
+    });
   });
 
   test('pictures are decoded once, and a broken one is left out', () async {

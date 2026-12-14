@@ -36,7 +36,6 @@ abstract final class MiniApps {
     'com.netflix.ninja',
     'in.startv.hotstar',
     'com.amazon.amazonvideo.livingroom',
-    'app.netmirror.newtv',
   ];
 
   static const known = <String, (String, Color)>{
@@ -44,7 +43,6 @@ abstract final class MiniApps {
     'com.netflix.ninja': ('Netflix', Color(0xFFE50914)),
     'in.startv.hotstar': ('JioHotstar', Color(0xFF1F6FE0)),
     'com.amazon.amazonvideo.livingroom': ('Prime Video', Color(0xFF1A98FF)),
-    'app.netmirror.newtv': ('NetMirror', Color(0xFFD81F26)),
     'com.spotify.tv.android': ('Spotify', Color(0xFF1DB954)),
     'com.sonyliv': ('Sony LIV', Color(0xFFE8A33D)),
     'com.apple.atve.androidtv.appletv': ('Apple TV', Color(0xFF8E8E93)),

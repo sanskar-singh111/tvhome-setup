@@ -31,12 +31,12 @@ void main() {
     addTearDown(t.view.reset);
     final themes = [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)];
     final walls = {for (final th in themes) th.manifest.id: MemoryImage(th.files['wallpaper.jpg']!)};
-    // tv-preview's thirteen apps, as the editor lists them.
+    // Thirteen apps like tv-preview's, as the editor lists them.
     final apps = MiniApps.forTv(const [
       'com.android.tv.settings',
       'com.android.vending',
       'com.google.android.youtube.tv',
-      'app.netmirror.newtv',
+      'com.disney.disneyplus',
       'com.amazon.amazonvideo.livingroom',
       'com.apple.atve.androidtv.appletv',
       'com.mitv.tvhome.mitvplus',

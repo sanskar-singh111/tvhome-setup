@@ -403,7 +403,10 @@ void main() {
     await t.scrollUntilVisible(find.textContaining('sit before Settings and More apps'), 200, scrollable: scroller);
     await settle(t);
     expect(
-      find.text('The first 5 apps on this list sit before Settings and More apps. Every other app is in More apps.'),
+      find.text(
+        'The first 4 apps on this list sit before Settings and More apps. The other place in the row shows the TV\'s '
+        'next app after More apps, small. Every other app is in More apps.',
+      ),
       findsOneWidget,
     );
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/14d-editor-glass-dock-places.png'));
@@ -420,7 +423,7 @@ void main() {
     await t.tap(find.text('Dock'));
     await settle(t);
     expect(find.text('Drag an app to move it.'), findsOneWidget);
-    expect(dockShown(t), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+    expect(dockShown(t), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'Disney+']);
 
     // Picking Netflix focuses it on the mini TV.
     await t.tap(find.widgetWithText(DockRow, 'Netflix'));
@@ -438,7 +441,7 @@ void main() {
     }
     await g.up();
     await settle(t);
-    expect(dockShown(t), ['Netflix', 'JioHotstar', 'Prime Video', 'YouTube', 'NetMirror']);
+    expect(dockShown(t), ['Netflix', 'JioHotstar', 'Prime Video', 'YouTube', 'Disney+']);
     expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
 
     // A colour by hand: the switch off, then a swatch. The glow is off in Dusk Peaks: it can be turned on here.
@@ -564,7 +567,7 @@ void main() {
     final tv = t.widget<MiniTv>(find.byType(MiniTv));
     expect(tv.config['always_show_names'], isTrue);
     expect(tv.config['dock_opacity'], 70, reason: 'Ruska\'s own value');
-    expect(tv.apps.map((a) => a.name).take(5), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+    expect(tv.apps.map((a) => a.name).take(5), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'Disney+']);
     expect(tv.art, isEmpty, reason: 'letter tiles without a TV');
     expect(find.text('Put on TV'), findsNothing, reason: 'still nothing to send to');
     expect(find.text('Connect a TV to apply this'), findsOneWidget);
@@ -1648,7 +1651,7 @@ void main() {
       ..appLabels = const {
         'com.netflix.ninja': 'Netflix',
         'in.startv.hotstar': 'JioHotstar',
-        'app.netmirror.newtv': 'NetMirror',
+        'com.spotify.tv.android': 'Spotify',
       };
     return (c, m);
   }

@@ -20,7 +20,13 @@ class MonitorTv implements TvShell {
     List<MonitorProcess>? processes,
   }) : installed =
            installed ??
-           {'com.netflix.ninja', 'in.startv.hotstar', 'app.netmirror.newtv', 'com.gathin.tvhome', 'com.xiaomi.mitv.x'},
+           {
+             'com.netflix.ninja',
+             'in.startv.hotstar',
+             'com.spotify.tv.android',
+             'com.gathin.tvhome',
+             'com.xiaomi.mitv.x',
+           },
        processes =
            processes ??
            [
@@ -30,7 +36,7 @@ class MonitorTv implements TvShell {
              MonitorProcess('com.gathin.tvhome', 150, user: 'u0_a82'),
              MonitorProcess('in.startv.hotstar', 156, user: 'u0_a91'),
              MonitorProcess('com.xiaomi.mitv.x', 98, user: 'u0_a93'),
-             MonitorProcess('app.netmirror.newtv', 64, user: 'u0_a92'),
+             MonitorProcess('com.spotify.tv.android', 64, user: 'u0_a92'),
            ];
 
   /// The app in front, or null when the TV doesn't say.

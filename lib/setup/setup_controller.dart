@@ -43,7 +43,7 @@ enum TaskStatus { waiting, running, done, failed }
 
 /// What the app needs from its surroundings: where to keep files, and the launcher it installs.
 /// This app's version, as in pubspec.yaml (a test checks they match); the exported log starts with it.
-const tvSetupVersion = '1.0.2';
+const tvSetupVersion = '1.0.3';
 
 class SetupEnvironment {
   const SetupEnvironment({

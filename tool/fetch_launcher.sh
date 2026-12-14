@@ -10,8 +10,10 @@ AAPT="$(ls -d /opt/homebrew/share/android-commandlinetools/build-tools/*/ 2>/dev
 BADGING="$("$AAPT" dump badging "$SRC")"
 PKG=$(printf '%s' "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
 VER=$(printf '%s' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
-MIN=$(printf '%s' "$BADGING" | sed -n "s/^sdkVersion:'\([0-9]*\)'.*/\1/p")
+# aapt2 34 prints sdkVersion:'26', aapt2 36 minSdkVersion:'26'.
+MIN=$(printf '%s' "$BADGING" | sed -nE "s/^(min)?[sS]dkVersion:'([0-9]+)'.*/\2/p" | head -1)
 ACT=$(printf '%s' "$BADGING" | sed -n "s/^leanback-launchable-activity: name='\([^']*\)'.*/\1/p" | head -1)
+for v in PKG VER MIN ACT; do [ -n "${!v}" ] || { echo "couldn't read $v from $SRC" >&2; exit 1; }; done
 mkdir -p assets/launcher
 cp "$SRC" assets/launcher/launcher.apk
 printf '{\n  "package": "%s",\n  "versionName": "%s",\n  "minSdk": %s,\n  "activity": "%s"\n}\n' "$PKG" "$VER" "$MIN" "$ACT" > assets/launcher/launcher.json

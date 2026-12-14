@@ -94,8 +94,15 @@ void main() {
     final c = SetupController(env)..openDemo();
     expect([c.demo, c.editing, c.connected, c.scanning], [true, true, false, false]);
     final e = EditorController(c);
-    expect(e.apps.map((a) => a.package).take(5), MiniApps.dockApps, reason: 'the launcher\'s own dock apps');
-    expect(e.apps.map((a) => a.package).skip(5), containsAll(['com.spotify.tv.android', 'org.xbmc.kodi']));
+    expect(
+      e.apps.map((a) => a.package).take(MiniApps.dockApps.length),
+      MiniApps.dockApps,
+      reason: 'the launcher\'s own dock apps',
+    );
+    expect(
+      e.apps.map((a) => a.package).skip(MiniApps.dockApps.length),
+      containsAll(['com.spotify.tv.android', 'org.xbmc.kodi']),
+    );
     e.set(adj('columns'), 6);
     e.chooseTheme(env.themes[1]);
     expect(e.config['dock_opacity'], 70);
@@ -151,7 +158,7 @@ void main() {
     ]);
     // dock_apps first in their order, then the rest by name; never the launcher or the Live TV app.
     expect(MiniApps.forTv(info.tvApps).map((a) => a.name), ['YouTube', 'Netflix', 'Settings', 'Videolan']);
-    expect(MiniApps.forTv(null).map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror']);
+    expect(MiniApps.forTv(null).map((a) => a.name), ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video']);
     // The TV's own labels name the tiles and set the second row's order, ignoring case; the dock keeps its order.
     final labels = {
       'com.android.tv.settings': 'zettings',
@@ -284,7 +291,7 @@ void main() {
     final images = AppArtImages();
     addTearDown(images.dispose);
     await t.runAsync(() async => images.update(await appPictures(MiniApps.forTv(null))));
-    expect(images.images.length, 5);
+    expect(images.images.length, MiniApps.dockApps.length);
 
     var before = Map.of(miniTvPaints);
     Map<String, int> since() => {

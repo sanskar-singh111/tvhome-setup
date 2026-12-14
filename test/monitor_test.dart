@@ -29,7 +29,7 @@ class MonitorSetup extends SetupController {
 
 /// Every name an app could be told by: none of them may reach the log.
 const appNames = [
-  'com.netflix.ninja', 'Netflix', 'in.startv.hotstar', 'JioHotstar', 'app.netmirror.newtv', 'NetMirror',
+  'com.netflix.ninja', 'Netflix', 'in.startv.hotstar', 'JioHotstar', 'com.spotify.tv.android', 'Spotify',
   'com.google.android.youtube.tv', 'YouTube', 'com.xiaomi.mitv.x', 'netflix', 'hotstar', 'youtube', //
 ];
 
@@ -53,7 +53,7 @@ void main() {
       ..appLabels = const {
         'com.netflix.ninja': 'Netflix',
         'in.startv.hotstar': 'JioHotstar',
-        'app.netmirror.newtv': 'NetMirror',
+        'com.spotify.tv.android': 'Spotify',
       };
     return (c: c, tv: t, m: MonitorController(setup: c, busy: busy));
   }

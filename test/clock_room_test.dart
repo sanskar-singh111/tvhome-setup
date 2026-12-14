@@ -171,7 +171,7 @@ void main() {
     );
 
     test('the widest dock app\'s name in 48 sp Outfit Light, 68 dp in, 40 dp over the dock\'s tiles', () {
-      const names = ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'NetMirror', 'Google Play Store'];
+      const names = ['YouTube', 'Netflix', 'JioHotstar', 'Prime Video', 'Spotify', 'Google Play Store'];
       final look = HomeLook.fromConfig(const {'dock_title': true});
       final hero = ClockRoom.heroLine(look, const {}, names)!;
       final layout = HomeLayout.of(look, appCount: names.length);

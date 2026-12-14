@@ -119,17 +119,17 @@ void main() {
       expect(e.dock.take(2), ['com.netflix.ninja', 'com.google.android.youtube.tv']);
       expect(sent(e)['dock_apps'], e.dock);
       expect(dockOnTv(e).first, 'com.netflix.ninja');
-      e.removeFromDock('app.netmirror.newtv');
-      expect(e.dock, isNot(contains('app.netmirror.newtv')));
-      // The free place takes the TV's first other app by name (fill_dock).
-      expect(dockOnTv(e).last, 'com.disney.disneyplus');
+      e.removeFromDock('com.amazon.amazonvideo.livingroom');
+      expect(e.dock, isNot(contains('com.amazon.amazonvideo.livingroom')));
+      // The free places take the TV's first other apps by name (fill_dock): Disney+, then Google Play Store.
+      expect(dockOnTv(e).last, 'com.android.vending');
       e.addToDock('org.xbmc.kodi');
       expect(e.dock.last, 'org.xbmc.kodi');
       expect(e.picked, 'org.xbmc.kodi', reason: 'an added app is picked');
       expect(e.unsent, isTrue);
       // Back to the launcher's own list: no change left.
       e.removeFromDock('org.xbmc.kodi');
-      e.addToDock('app.netmirror.newtv');
+      e.addToDock('com.amazon.amazonvideo.livingroom');
       e.moveInDock(0, 1);
       expect(e.dock, MiniApps.dockApps);
       expect(e.hasOverrides, isFalse);
@@ -201,7 +201,7 @@ void main() {
     test('each theme keeps its own dock', () {
       final c = SetupController(env)..openDemo();
       final e = EditorController(c);
-      e.moveInDock(0, 4);
+      e.moveInDock(0, 3);
       e.chooseTheme(env.themes[1]);
       expect(e.dock, MiniApps.dockApps);
       e.chooseTheme(env.themes[0]);
