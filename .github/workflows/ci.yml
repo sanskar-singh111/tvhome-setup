@@ -1,11 +1,17 @@
-# Analyzer and tests on Linux, and the Android app (also built on Linux, the cheapest runner), for every push to main;
-# unsigned macOS and Windows builds only when run by hand (Actions > CI > Run workflow). The repository is private, so
-# minutes count: the builds only start after the Linux checks pass, a newer run cancels the one before it, and the
-# Flutter SDK, pub packages and Gradle's downloads are cached.
+# Analyzer and tests on Linux, and the Android app (also built on Linux), for every push to main and every pull
+# request; unsigned macOS and Windows builds only when run by hand (Actions > CI > Run workflow). The builds only start
+# after the Linux checks pass, a newer run cancels the one before it, and the Flutter SDK, pub packages and Gradle's
+# downloads are cached.
+#
+# Safe for a public repository: pull requests use `pull_request`, never `pull_request_target`, so a fork's code runs
+# with a read-only token and no secrets (this workflow uses none: signing happens on the maintainer's machine). The
+# token can only read contents, and every action is pinned to a full commit SHA.
 name: CI
 
 on:
   push:
+    branches: [main]
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -13,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:

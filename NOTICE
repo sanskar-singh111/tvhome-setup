@@ -1,0 +1,53 @@
+TV Setup
+Copyright (c) 2026 Sanskar Singh. MIT License (see LICENSE).
+
+This repository and the apps built from it include the following third-party
+parts. Each keeps its own licence; the full texts are in licences/.
+
+Launcher (bundled in release builds as assets/launcher/launcher.apk)
+  A build of the CleanYourTV launcher, from the fork at
+  https://github.com/sanskar-singh111/cleanyourtv (upstream:
+  https://github.com/Gathin23/cleanyourtv). Copyright (c) 2026 Gathin.
+  MIT License: licences/CleanYourTV-MIT.txt. The APK itself is not in the
+  repository; it is attached to the launcher-* releases.
+
+flutter_adb 1.0.0, modified (third_party/flutter_adb/)
+  Copyright (c) 2026, Pepe Tiebosch (byme.dev). BSD 3-Clause License:
+  licences/flutter_adb-BSD-3-Clause.txt. Changes are listed in
+  third_party/flutter_adb/LOCAL-CHANGES.md.
+
+Fonts (assets/fonts/), SIL Open Font License 1.1
+  Inter: Copyright 2020 The Inter Project Authors. licences/Inter-OFL.txt
+  Outfit: Copyright 2021 The Outfit Project Authors. licences/Outfit-OFL.txt
+    (also inside the launcher APK)
+  Roboto Flex: Copyright 2017 The Roboto Flex Project Authors.
+    licences/RobotoFlex-OFL.txt. RobotoFlex.ttf and ClockDigits.ttf are
+    subsets; RobotoFlexVariable.ttf is unchanged.
+  The fonts stay under the OFL, not the MIT License, and may not be sold on
+  their own.
+
+Wallpapers (assets/themes/)
+  Ruska and Dusk Peaks were drawn in code for CleanYourTV (Ruska by Riku
+  Pirttinokka, Dusk Peaks by Manas Arora). Copyright (c) 2026 Gathin and
+  contributors, MIT License. Dusk Peaks is recoloured here by
+  tool/wallpapers/dusk_peaks.py. Each theme's manifest.json gives the details.
+
+TMDB logo (assets/credits/tmdb-blue-short.svg)
+  The TMDB logo is a trademark of The Movie Database (TMDB). It is used, as
+  TMDB asks, to credit TMDB as the source of the watchlist's data and images,
+  and is NOT covered by this repository's MIT License. This product uses the
+  TMDB API but is not endorsed or certified by TMDB. Anyone reusing this code
+  must follow TMDB's own terms and logo rules: https://www.themoviedb.org/about/logos-attribution
+
+Weather
+  Place search uses Open-Meteo's geocoding API (https://open-meteo.com/),
+  CC BY 4.0 data.
+
+Dart and Flutter packages
+  Packages from pub.dev (listed in pubspec.yaml and pubspec.lock) keep their
+  own licences, shown on each package's pub.dev page.
+
+Trademarks
+  Android, Android TV, YouTube and Google Play are trademarks of Google LLC.
+  Other app and brand names shown in the app or its tests belong to their
+  owners. This project is not affiliated with or endorsed by any of them.

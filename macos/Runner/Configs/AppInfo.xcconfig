@@ -11,4 +11,4 @@ PRODUCT_NAME = TV Setup
 PRODUCT_BUNDLE_IDENTIFIER = io.github.sanskar-singh111.tvsetup
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 Sanskar Singh. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Sanskar Singh. MIT License.
