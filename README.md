@@ -58,7 +58,7 @@ Use the `arm64` APK. Only a 32-bit phone from before about 2017 needs the `armv7
 
 The app isn't notarized by Apple, so macOS blocks it the first time.
 
-1. Unzip `TV-Setup-macos.zip` and drag **TV Setup** into Applications.
+1. Unzip `TV-Setup-<version>-macos.zip` and drag **TV Setup** into Applications.
 2. On macOS 14 or older: right-click (or Control-click) TV Setup, choose **Open**, then **Open** again.
 3. On macOS 15 or newer: open TV Setup once and close the warning. Then go to **System Settings > Privacy & Security**,
    scroll down to "TV Setup was blocked", click **Open Anyway**, enter your password and click **Open**.
@@ -67,7 +67,7 @@ If it asks to let TV Setup find devices on your local network, click **Allow**.
 
 ### Windows
 
-1. Unzip `TV-Setup-windows.zip` somewhere you keep apps, and keep the whole folder together.
+1. Unzip `TV-Setup-<version>-windows.zip` somewhere you keep apps, and keep the whole folder together.
 2. Open `tvsetup.exe`. If SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**.
 3. If Windows Firewall asks, allow TV Setup on **Private networks** (your home Wi-Fi), so it can find the TV.
 
