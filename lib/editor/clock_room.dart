@@ -120,7 +120,7 @@ class ClockRoom {
     final pick = FontKeys.pickOf(config[FontKeys.fonts], FontPlace.taglines);
     final fonts = pick == null
         ? null
-        : pick.font == TvFont.theme
+        : pick.font == TvFont.theme && !pick.drawnTheme
         ? [for (final f in TvFont.freeFor(FontPlace.taglines)) PlaceFont(f)]
         : [pick];
     final styles = fonts == null
@@ -269,7 +269,7 @@ class ClockRoom {
   /// The line at its widest, in Inter or in fonts.line (a theme's own font, which can't be measured here, as the
   /// widest of the free ones).
   static double _lineWidth(bool weather, PlaceFont? line) {
-    if (line != null && line.font == TvFont.theme) {
+    if (line != null && line.font == TvFont.theme && !line.drawnTheme) {
       return [for (final f in TvFont.freeFor(FontPlace.line)) _lineWidth(weather, PlaceFont(f))].reduce(math.max);
     }
     final style = line == null
@@ -295,7 +295,7 @@ class ClockRoom {
 
   /// The widest "h:mm" of [font] at a text size of 1: four widest digits and the colon.
   static double _digitsUnit(PlaceFont font) {
-    if (font.font == TvFont.theme) {
+    if (font.font == TvFont.theme && !font.drawnTheme) {
       // A font of the theme's own can't be measured here: the widest of the ones that can.
       return [for (final f in TvFont.freeFor(FontPlace.clock)) _digitsUnit(PlaceFont(f)) / f.digitShare]
               .reduce(math.max) *

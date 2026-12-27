@@ -2,7 +2,10 @@
 // the watchlist; Right or OK spins a reel of the card's posters and opens one at random, or with mood posters opens a
 // row of them to browse, with "Surprise me" and "I've watched it". The cards are made from the watchlist: each title
 // is in the moods its TMDB genres give (or those chosen on the Watchlist page) and in "Anything at all"; a title with
-// no app to open it is left out. Needs a TMDB key and the watchlist, as the launcher needs the watchlist.
+// no app to open it is left out. Cards that came from the TV are kept as they are, posters and all; each opens to show
+// its titles, to take one off. Needs the watchlist, as the launcher does, and a TMDB key unless the TV had cards.
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 
 import '../core/watchlist.dart';
@@ -10,9 +13,11 @@ import '../setup/step_card.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
 import '../ui/field.dart';
+import '../ui/icons.dart';
 import '../ui/tokens.dart';
 import 'credits.dart';
 import 'editor_controller.dart';
+import 'home_look.dart';
 
 class MoodsPage extends StatefulWidget {
   const MoodsPage({
@@ -51,6 +56,9 @@ class _MoodsPageState extends State<MoodsPage> {
     super.dispose();
   }
 
+  /// The card whose titles are listed.
+  String? _open;
+
   void _turn(bool on) {
     final w = widget.e.watch;
     // The first time, the cards get TV Studio's line above them; it can be changed or cleared below.
@@ -86,11 +94,7 @@ class _MoodsPageState extends State<MoodsPage> {
         ),
       ]);
     } else {
-      final openable = [
-        for (final t in w.titles)
-          if (WatchlistKeys.linkOf(t) != null) t,
-      ];
-      final shown = w.moodsShown;
+      final cards = w.cards;
       children.addAll([
         ControlRow(
           label: 'Mood cards',
@@ -98,7 +102,7 @@ class _MoodsPageState extends State<MoodsPage> {
           control: GlassSwitch(value: on, label: 'Mood cards', onChanged: _turn),
         ),
         if (on) ...[
-          if (openable.isEmpty)
+          if (cards.every((c) => c.titles.isEmpty))
             Padding(
               padding: const EdgeInsets.only(top: Space.xs),
               child: Text(
@@ -121,21 +125,32 @@ class _MoodsPageState extends State<MoodsPage> {
           Semantics(header: true, child: Text('Cards', style: Type.label)),
           const SizedBox(height: Space.xs),
           Text(
-            'A card shows up to ${Moods.perCard} of its titles, in your watchlist\'s order. A card with none is left out.',
+            '${w.data.tv == null ? 'A card shows up to ${Moods.perCard} of its titles, in your watchlist\'s order. ' : ''}'
+            'A card with none is left out. Tap one to see its titles.',
             style: Type.bodySmall,
           ),
           const SizedBox(height: Space.s),
-          for (final m in Moods.all)
+          for (final m in cards) ...[
             _MoodRow(
               name: m.name,
-              color: _colour(m.color),
-              count: [
-                for (final t in openable)
-                  if (m.name == Moods.anything || t.moodsShown.contains(m.name)) t,
-              ].length,
-              shown: shown.contains(m.name),
+              color: HomeLook.parseColor(m.color) ?? Palette.white,
+              count: m.titles.length,
+              shown: m.shown,
+              open: _open == m.name,
+              onTap: m.titles.isEmpty ? null : () => setState(() => _open = _open == m.name ? null : m.name),
               onChanged: (v) => w.showMood(m.name, v),
             ),
+            if (_open == m.name)
+              for (final k in m.titles)
+                _CardTitle(
+                  title: w.nameOf(k),
+                  poster: w.pictureOf(k),
+                  // Every title added here is in Anything at all; it leaves that card with the watchlist.
+                  onRemove: m.name == Moods.anything && w.data.tv?.deckTitle(k) == null
+                      ? null
+                      : () => w.takeOffCard(k, m.name),
+                ),
+          ],
           const SizedBox(height: Space.xl),
           ControlRow(
             label: 'Mood posters',
@@ -174,7 +189,7 @@ class _MoodsPageState extends State<MoodsPage> {
               label: 'I\'ve watched it',
               detail:
                   'Hold OK on a poster for ${w.setting<int>(WatchlistKeys.removeHold, 5)} seconds to take it off '
-                  'every card and the watchlist; the next Put on TV takes it off here too',
+                  'every card and the watchlist; it comes off here the next time this app reads the TV',
               control: GlassSwitch(
                 value: w.setting<bool>(WatchlistKeys.watched, false),
                 label: 'I\'ve watched it',
@@ -201,46 +216,67 @@ class _MoodsPageState extends State<MoodsPage> {
   }
 }
 
-Color _colour(String hex) => Color(0xFF000000 | int.parse(hex.substring(1), radix: 16));
-
-/// A mood: its colour, name and how many titles its card has, and whether it has a card.
+/// A mood: its colour, name and how many titles its card has, and whether it has a card. Tapped, its titles show.
 class _MoodRow extends StatelessWidget {
   const _MoodRow({
     required this.name,
     required this.color,
     required this.count,
     required this.shown,
+    required this.open,
+    required this.onTap,
     required this.onChanged,
   });
   final String name;
   final Color color;
   final int count;
-  final bool shown;
+  final bool shown, open;
+  final VoidCallback? onTap;
   final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final n = count > Moods.perCard ? Moods.perCard : count;
+    final titles = count == 0
+        ? 'No titles yet'
+        : '$count ${count == 1 ? 'title' : 'titles'}${shown ? '' : ', no card'}';
     return Padding(
       padding: const EdgeInsets.only(bottom: Space.xs),
       child: Row(
         children: [
-          Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-          ),
-          const SizedBox(width: Space.m),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name, style: Type.label),
-                Text(
-                  n == 0 ? 'No titles yet' : '$n ${n == 1 ? 'title' : 'titles'}${shown ? '' : ', no card'}',
-                  style: Type.bodySmall,
+            child: Semantics(
+              button: onTap != null,
+              label: '$name, $titles',
+              value: onTap == null ? null : (open ? 'Titles shown' : 'Titles hidden'),
+              onTap: onTap,
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: Space.m),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(name, style: Type.label),
+                          Text(titles, style: Type.bodySmall),
+                        ],
+                      ),
+                    ),
+                    if (onTap != null) ...[
+                      Icon(open ? AppIcons.chevronUp : AppIcons.chevronDown, color: Palette.white, size: 16),
+                      const SizedBox(width: Space.m),
+                    ],
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
           GlassSwitch(value: shown, label: '$name card', onChanged: onChanged),
@@ -248,4 +284,42 @@ class _MoodRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A title on an open card, with its poster and a way off the card.
+class _CardTitle extends StatelessWidget {
+  const _CardTitle({required this.title, required this.poster, required this.onRemove});
+  final String title;
+  final Uint8List? poster;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.xl, 0, 0, Space.xs),
+    child: Row(
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: SizedBox(
+            width: 24,
+            height: 36,
+            child: poster == null
+                ? const DecoratedBox(decoration: BoxDecoration(color: Color(0x22FFFFFF)))
+                : Image.memory(poster!, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: 72),
+          ),
+        ),
+        const SizedBox(width: Space.m),
+        Expanded(
+          child: Text(title, style: Type.body, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        if (onRemove != null)
+          AppButton.secondary(
+            label: 'Take $title off this card',
+            icon: AppIcons.close,
+            iconOnly: true,
+            onPressed: onRemove,
+          ),
+      ],
+    ),
+  );
 }

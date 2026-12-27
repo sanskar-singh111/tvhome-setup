@@ -1,4 +1,5 @@
 // The app shell: the wallpaper of the chosen theme behind everything, then the current screen.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -56,7 +57,9 @@ Future<ThemePack> loadShippedTheme(AssetBundle bundle, String id) async {
   return ThemePack(manifest, files);
 }
 
-ImageProvider wallpaperOf(ThemePack t) => AssetImage('assets/themes/${t.manifest.id}/wallpaper.jpg');
+ImageProvider wallpaperOf(ThemePack t) => t.fromTv && t.wallpaper != null
+    ? MemoryImage(t.wallpaper!)
+    : AssetImage('assets/themes/${t.manifest.id}/wallpaper.jpg');
 
 /// Everything the controller needs, read once at start.
 Future<SetupEnvironment> loadEnvironment() async {
@@ -118,7 +121,11 @@ class _TvSetupAppState extends State<TvSetupApp> {
   /// The brightness of the photo the editor shows in place of the theme's wallpaper, when it shows one.
   final _photoLuminance = ValueNotifier<double?>(null);
 
-  double get _luminance => _photoLuminance.value ?? widget.env.wallpaperLuminance[c.selectedTheme.manifest.id] ?? 0.5;
+  double get _luminance =>
+      _photoLuminance.value ??
+      (c.selectedTheme.fromTv ? c.tvLuminance : null) ??
+      widget.env.wallpaperLuminance[c.selectedTheme.manifest.id] ??
+      0.5;
 
   void _restart() {
     final old = c;
@@ -360,6 +367,8 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     if (_editor?.setup != c) {
       _editor?.dispose();
       _editor = EditorController(c);
+      // The editor starts from what the TV has now.
+      if (c.canReadTvTheme) unawaited(_editor!.loadFromTv());
     }
     return _editor;
   }

@@ -23,6 +23,7 @@ import 'setup_log.dart';
 import 'theme_choice.dart';
 import 'theme_pack.dart';
 import 'tv_shell.dart';
+import 'tv_theme.dart';
 import 'watchlist.dart';
 
 /// A step that stopped. [message] is shown to the person: plain words, never file names, packages or commands.
@@ -250,16 +251,21 @@ class Installer {
         PlannedChange(
           'copytheme',
           'Bring your current theme to the new launcher',
-          'A copy of its ${keeping.count} ${keeping.count == 1 ? 'picture' : 'pictures'} and its settings. '
-              'Your current launcher keeps its own.',
+          keeping.count == 0
+              ? 'A copy of its settings. Your current launcher keeps its own.'
+              : 'A copy of its ${keeping.count} ${keeping.count == 1 ? 'picture' : 'pictures'} and its settings. '
+                    'Your current launcher keeps its own.',
         )
       else if (theme == null && keeping != null)
         PlannedChange(
           'keeptheme',
           'Keep your current theme',
-          keeping.readable
-              ? 'Its ${keeping.count} ${keeping.count == 1 ? 'picture stays' : 'pictures stay'} as ${keeping.count == 1 ? 'it is' : 'they are'}. You can replace it later in the editor.'
-              : 'It stays as it is. You can replace it later in the editor.',
+          !keeping.readable
+              ? 'It stays as it is. You can replace it later in the editor.'
+              : keeping.count == 0
+              ? 'Its settings stay as they are, and the editor starts from them.'
+              : 'Its settings and its ${keeping.count} ${keeping.count == 1 ? 'picture stay' : 'pictures stay'} as they '
+                    'are, and the editor starts from them.',
         ),
       if (!profile.launcherOnly)
         const PlannedChange(
@@ -581,6 +587,20 @@ class Installer {
       for (final n in now.keys)
         if (managed(n) && !files.containsKey(n)) n,
     ];
+    if (theirs.containsKey(TvTheme.removedFile)) {
+      // Titles taken off on the TV are still in their config, hidden by the launcher's own list, which the new launcher
+      // must write itself: they stay off by leaving them out of the copy.
+      final look = await TvThemeReader.look(tv, other);
+      if (look != null && look.removed.isNotEmpty && look.configBytes != null) {
+        final less = Uint8List.fromList(
+          utf8.encode(const JsonEncoder.withIndent('  ').convert(WatchlistKeys.without(look.config, look.removed))),
+        );
+        await tv.push(less, '$stage/config.json');
+        files['config.json'] = md5.convert(less).toString();
+        if (!write.contains('config.json')) write.add('config.json');
+        log.add('copy theme: ${look.removed.length} titles taken off on the TV stay off');
+      }
+    }
     log.add('copy theme from $other: ${files.length} files, ${write.length} to write, ${extra.length} to remove');
     final rev = await _stageRevision(stage);
     await _writeThemeFiles(stage, [...write, 'theme_revision'], {...files, 'theme_revision': rev}, 'copy theme');
@@ -1005,11 +1025,25 @@ class Installer {
     }
   }
 
+  /// The TV's files as [applyTheme] left them; null when they can't be read.
+  Map<String, String>? sumsAfterApply;
+
   /// Puts [theme] on the TV. With [keepOwnFontsIn] (fonts' place keys the person didn't change), the fonts of their
   /// own the TV's theme already uses there are kept (keepOwnFonts); returns those places with what each says.
-  Future<Map<String, Object?>> applyTheme(ThemePack theme, {Set<String> keepOwnFontsIn = const {}}) async {
+  ///
+  /// With [expect] (TvTheme.mark of what the TV had when it was last read), nothing is written when the TV has
+  /// something else by now: [ThemeChangedOnTv].
+  Future<Map<String, Object?>> applyTheme(
+    ThemePack theme, {
+    Set<String> keepOwnFontsIn = const {},
+    Map<String, String>? expect,
+  }) async {
     var t = theme;
     final remote = await remoteSums();
+    if (expect != null && (remote == null || !TvTheme.sameMark(TvTheme.mark(remote), expect))) {
+      log.add('theme: not sent, the TV\'s theme changed since it was read');
+      throw const ThemeChangedOnTv();
+    }
     var kept = const <String, Object?>{};
     if (keepOwnFontsIn.isNotEmpty && remote != null && remote.containsKey('config.json')) {
       final r = keepOwnFonts(t, await tvConfig(), remote, keepOwnFontsIn);
@@ -1042,6 +1076,7 @@ class Installer {
     await tv.run('rm -rf $sendStage');
     if (p.delete.isNotEmpty) await _deleteAll(p.delete);
     final after = await remoteSums();
+    sumsAfterApply = after;
     if (after != null) {
       final wrong = [
         for (final n in p.send)

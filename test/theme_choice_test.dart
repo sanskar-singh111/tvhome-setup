@@ -66,15 +66,6 @@ void main() {
     });
   });
 
-  test('the answer is remembered per TV, across runs', () {
-    final a = ThemeChoices(env.supportFolder)..remember('tv-a', ThemeChoice.keep);
-    a.remember('tv-b', ThemeChoice.replace);
-    final again = ThemeChoices(env.supportFolder);
-    expect(again.of('tv-a'), ThemeChoice.keep);
-    expect(again.of('tv-b'), ThemeChoice.replace);
-    expect(again.of('tv-c'), isNull);
-  });
-
   test('the TV id is the same on every run', () {
     final info = DeviceInfo.parse(deviceDump());
     expect(Installer.tvIdOf(info), Installer.tvIdOf(DeviceInfo.parse(deviceDump())));
@@ -84,18 +75,15 @@ void main() {
   SetupController controllerWithPictures() {
     final c = SetupController(env)
       ..profile = DeviceProfile(DeviceInfo.parse(deviceDump(launcherLine: '    versionName=2.5')), launcher)
-      ..existingPictures = const ExistingPictures(count: 281, kinds: ['mood cards', 'watchlist', 'logos'])
+      ..existingPictures = const ExistingPictures(count: 0, kinds: [], readable: false)
       ..step = SetupStep.done; // a page that doesn't start a network scan
     return c;
   }
 
   test('keeping the theme takes it out of the plan; replacing puts it back', () {
     final c = controllerWithPictures();
-    expect(c.needsThemeQuestion, isTrue);
     c.answerTheme(ThemeChoice.keep);
-    expect(c.needsThemeQuestion, isFalse);
     expect(c.keepingTheme, isTrue);
-    expect(ThemeChoices(env.supportFolder).of(Installer.tvIdOf(c.profile!.info)), ThemeChoice.keep);
     final i = Installer(
       tv: _NoTv(),
       profile: c.profile!,
@@ -128,19 +116,18 @@ void main() {
     return result;
   }
 
-  testWidgets('Keep my current theme says no and is remembered', (t) async {
+  testWidgets('Keep my current theme says no', (t) async {
     final c = controllerWithPictures();
     final r = await ask(t, c, () => t.tap(find.text('Keep my current theme')));
     expect(r, isFalse);
     expect(c.themeChoice, ThemeChoice.keep);
   });
 
-  testWidgets('Replace it says yes and is remembered', (t) async {
+  testWidgets('Replace it says yes', (t) async {
     final c = controllerWithPictures();
     final r = await ask(t, c, () => t.tap(find.text('Replace it')));
     expect(r, isTrue);
     expect(c.themeChoice, ThemeChoice.replace);
-    expect(c.needsThemeQuestion, isFalse);
   });
 
   testWidgets('Keep is the default: Enter keeps', (t) async {
@@ -155,7 +142,6 @@ void main() {
     final r = await ask(t, c, () => t.sendKeyEvent(LogicalKeyboardKey.escape));
     expect(r, isFalse);
     expect(c.themeChoice, isNull);
-    expect(c.needsThemeQuestion, isTrue);
   });
 }
 

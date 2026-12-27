@@ -105,7 +105,7 @@ class _PlaceFonts extends StatelessWidget {
       // Roboto Flex narrower or bolder, with its axes: for the clock, which is drawn large.
       if (place == FontPlace.clock) shown.flexAxes ? shown : PlaceFont.flexTall,
       for (final path in e.ownFonts) shown.file == path ? shown : OwnFonts.pick(path),
-      if (shown.font == TvFont.theme) shown,
+      if (shown.font == TvFont.theme) shown else ?e.themeFontIn(place),
     ];
     final busy = e.openingFont && e.fontPlace == place;
     final cardWidth = (width - Space.s) / 2;
@@ -131,7 +131,7 @@ class _PlaceFonts extends StatelessWidget {
                   font: f,
                   detail: f.font == fallback ? 'Default' : null,
                   selected: _same(f, shown),
-                  onTap: f.font == TvFont.theme ? null : () => e.setPlaceFont(place, f),
+                  onTap: () => e.setPlaceFont(place, f),
                 ),
               ),
           ],
@@ -275,7 +275,7 @@ class _FontCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              font.font == TvFont.theme ? '--' : (place == FontPlace.clock ? '10:08' : 'Aa'),
+              font.font == TvFont.theme && !font.drawnTheme ? '--' : (place == FontPlace.clock ? '10:08' : 'Aa'),
               style: placeStyle(font, place, 24, Palette.white),
               maxLines: 1,
             ),

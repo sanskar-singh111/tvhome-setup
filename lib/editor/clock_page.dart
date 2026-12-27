@@ -252,7 +252,7 @@ class _FontLink extends StatelessWidget {
           SizedBox(
             width: 84,
             child: Text(
-              font.font == TvFont.theme ? '--:--' : '10:08',
+              font.font == TvFont.theme && !font.drawnTheme ? '--:--' : '10:08',
               style: clockStyle(font, 30, Palette.white, em: -0.02),
               maxLines: 1,
             ),

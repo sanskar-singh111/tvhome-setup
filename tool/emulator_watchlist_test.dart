@@ -185,7 +185,8 @@ void main() {
     say('launcher errors: ${errors.trim().isEmpty ? 'none' : errors.trim()}');
     await check.run('input keyevent KEYCODE_HOME');
 
-    // A title taken off on the TV (as the launcher records it) comes off the list here at the next Put on TV.
+    // A title taken off on the TV (as the launcher records it) is said before the next Put on TV, and
+    // comes off the list here on Reload.
     final gone = e.watch.titles[1];
     final removal = jsonEncode({
       'removed': [
@@ -195,11 +196,14 @@ void main() {
     await check.run("echo '$removal' > '${launcher.themeDir}/watchlist_removed.json'");
     if ((await check.run("cat '${launcher.themeDir}/watchlist_removed.json' 2>/dev/null")).contains(gone.key)) {
       e.watch.set(WatchlistKeys.heading, 'My list, changed'); // a change, so Put on TV sends
+      await e.putOnTv();
+      expect(e.changedOnTv, ['1 title taken off on the TV']);
+      expect(await e.loadFromTv(), isTrue, reason: e.loadProblem);
+      expect(e.watch.data.settings[WatchlistKeys.heading], 'My list, changed');
       t0 = sw.elapsedMilliseconds;
       await e.putOnTv();
       say('put on TV: ${e.send.name} in ${sw.elapsedMilliseconds - t0} ms ${e.sendMessage ?? ''}');
       expect(e.send, SendState.sent, reason: e.sendMessage);
-      expect(e.sendMessage, EditorController.removedLine(1));
       expect(e.watch.contains(gone.key), isFalse);
       final cfg2 = await tvConfig();
       expect((cfg2[WatchlistKeys.items] as List).map((i) => i['key']), isNot(contains(gone.key)));

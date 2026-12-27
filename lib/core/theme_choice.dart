@@ -1,11 +1,8 @@
 // Whether the TV already has a theme of its own, and what the person chose to do about it.
 //
-// A theme apply replaces the launcher's pictures (logos, watchlist, wallpapers...). When the TV holds pictures that
-// aren't from one of our shipped themes, the app asks once, before the first apply: keep the current theme, or replace
-// it (after a copy is saved). The answer is remembered per TV.
-import 'dart:convert';
-import 'dart:io';
-
+// A theme apply replaces the launcher's pictures (logos, watchlist, wallpapers...). When the TV has a theme of its own,
+// keeping it is the default every time a TV is connected; starting fresh is only ever chosen for the setup at hand,
+// never remembered, so going through setup again can't replace a theme by an answer given long ago.
 import 'installer.dart';
 import 'theme_pack.dart';
 
@@ -67,31 +64,3 @@ class ExistingPictures {
 }
 
 enum ThemeChoice { keep, replace }
-
-/// The answers, one per TV, in theme-choices.json in the app's support folder.
-class ThemeChoices {
-  ThemeChoices(this.folder);
-  final Directory folder;
-
-  File get _file => File('${folder.path}/theme-choices.json');
-
-  Map<String, String> _read() {
-    try {
-      return Map<String, String>.from(jsonDecode(_file.readAsStringSync()) as Map);
-    } catch (_) {
-      return {};
-    }
-  }
-
-  ThemeChoice? of(String tvId) => switch (_read()[tvId]) {
-    'keep' => ThemeChoice.keep,
-    'replace' => ThemeChoice.replace,
-    _ => null,
-  };
-
-  void remember(String tvId, ThemeChoice choice) {
-    final all = _read()..[tvId] = choice.name;
-    folder.createSync(recursive: true);
-    _file.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(all));
-  }
-}

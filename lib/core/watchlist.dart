@@ -21,6 +21,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 import 'tmdb.dart';
+import 'watchlist_tv.dart';
 
 /// A streaming app the TV may have, and how its TV app opens a search for a title. From TV Studio (helper/tmdb.py,
 /// APPS), each tested on a TV: the component that takes a link, TMDB's provider ids for it, and Netflix's start
@@ -176,8 +177,12 @@ abstract final class Moods {
 
 /// A title on the watchlist: TMDB's facts, the app it opens in, and its moods when chosen by hand.
 class WatchTitle {
-  const WatchTitle(this.tmdb, {this.app, this.moods});
+  const WatchTitle(this.tmdb, {this.app, this.moods, this.tvKey});
   final TmdbTitle tmdb;
+
+  /// The key the TV had this title under when it came from there (watchlist_tv.dart): its picture, place and link are
+  /// the TV's own. Null for a title added here.
+  final String? tvKey;
 
   /// The streaming app's package; null when the TV has none of them.
   final String? app;
@@ -185,7 +190,7 @@ class WatchTitle {
   /// Chosen by hand; null means from its genres (Moods.automatic).
   final List<String>? moods;
 
-  String get key => tmdb.key;
+  String get key => tvKey ?? tmdb.key;
 
   List<String> get moodsShown {
     final own = moods;
@@ -197,9 +202,12 @@ class WatchTitle {
   }
 
   WatchTitle copyWith({String? app, List<String>? moods, bool autoMoods = false}) =>
-      WatchTitle(tmdb, app: app ?? this.app, moods: autoMoods ? null : moods ?? this.moods);
+      WatchTitle(tmdb, app: app ?? this.app, moods: autoMoods ? null : moods ?? this.moods, tvKey: tvKey);
 
-  Map<String, Object?> toJson() => {...tmdb.toJson(), 'app': ?app, 'moods': ?moods};
+  /// The same title with what TMDB says about it.
+  WatchTitle withFacts(TmdbTitle facts) => WatchTitle(facts, app: app, moods: moods, tvKey: tvKey);
+
+  Map<String, Object?> toJson() => {...tmdb.toJson(), 'app': ?app, 'moods': ?moods, 'tv': ?tvKey};
 
   static WatchTitle? fromJson(Object? j) {
     final t = TmdbTitle.fromJson(j);
@@ -213,6 +221,7 @@ class WatchTitle {
                 if (m is String) m,
             ]
           : null,
+      tvKey: j['tv'] is String ? j['tv'] as String : null,
     );
   }
 }
@@ -220,9 +229,15 @@ class WatchTitle {
 /// The person's watchlist and its settings: the same on every theme, kept in this app's support folder
 /// (watchlist.json: titles, their apps and moods, and the switches; never the TMDB key).
 class WatchlistData {
-  WatchlistData({List<WatchTitle>? titles, Map<String, Object>? settings})
-    : titles = titles ?? [],
-      settings = settings ?? {};
+  WatchlistData({
+    List<WatchTitle>? titles,
+    Map<String, Object>? settings,
+    this.tv,
+    List<WatchTitle>? aside,
+    this.synced,
+  }) : titles = titles ?? [],
+       settings = settings ?? {},
+       aside = aside ?? [];
 
   final List<WatchTitle> titles;
 
@@ -230,7 +245,80 @@ class WatchlistData {
   /// launcher's default.
   final Map<String, Object> settings;
 
+  /// The TV's own lists, when they came from one (Start from this TV); null when every title was added here.
+  final TvLists? tv;
+
+  /// Titles this device had that aren't on the TV the list came from: offered on the Watchlist page.
+  final List<WatchTitle> aside;
+
+  /// What the TV last had, as read or sent.
+  SyncedLists? synced;
+
   static const maxTitles = 140;
+
+  /// The lists in a TV's config, less the titles taken off on the TV.
+  static WatchlistData fromTv(
+    Map<String, Object?> config, {
+    Map<String, String> sums = const {},
+    Set<String> removed = const {},
+  }) {
+    final items = TvLists.maps(config[WatchlistKeys.items]);
+    final deck = TvLists.maps(config[WatchlistKeys.deckTitles])..removeWhere((r) => removed.contains(TvLists.keyOf(r)));
+    final moods = [
+      for (final m in TvLists.maps(config[WatchlistKeys.deckMoods]))
+        TvMood(m, [
+          for (final k in TvLists.strings(m['titles']))
+            if (!removed.contains(k)) k,
+        ]),
+    ];
+    final settings = {for (final k in WatchlistKeys.settingKeys) k: ?config[k]};
+    if (items.isEmpty && deck.isEmpty && moods.isEmpty) return WatchlistData(settings: settings);
+    final tv = TvLists(
+      items: items,
+      deck: deck,
+      moods: moods,
+      files: {for (final p in WatchlistKeys.pathsIn(config)) p: ?sums[p]},
+    );
+    final byDeck = {for (final d in deck) TvLists.keyOf(d): d};
+    final titles = <String, WatchTitle>{};
+    for (final r in tv.inOrder) {
+      final k = TvLists.keyOf(r);
+      if (!removed.contains(k)) titles.putIfAbsent(k, () => TvLists.titleOf(r, deck: byDeck[k]));
+    }
+    return WatchlistData(titles: [...titles.values], settings: settings, tv: tv);
+  }
+
+  /// Takes [key] off the list and every mood card.
+  void removeTitle(String key) {
+    titles.removeWhere((t) => t.key == key);
+    removeFromDeck(key);
+  }
+
+  /// Takes [key] off every mood card, leaving the lineup as it is.
+  void removeFromDeck(String key) {
+    tv?.deck.removeWhere((r) => TvLists.keyOf(r) == key);
+    for (final m in tv?.moods ?? const <TvMood>[]) {
+      m.titles.remove(key);
+    }
+  }
+
+  /// The mood cards [t] is on, "Anything at all" left out.
+  List<String> moodsOf(WatchTitle t) {
+    final lists = tv;
+    if (lists == null || (t.tvKey == null && lists.deckTitle(t.key) == null)) return t.moodsShown;
+    return [
+      for (final m in lists.moods)
+        if (m.name != Moods.anything && m.titles.contains(t.key)) m.name,
+    ];
+  }
+
+  /// Whether [t] can go on mood cards: they show its poster, so a cut-out from the TV without one can't.
+  bool canHaveMoods(WatchTitle t) {
+    final lists = tv;
+    if (lists == null || t.tvKey == null || lists.deckTitle(t.key) != null) return true;
+    final item = lists.item(t.key);
+    return item != null && TvLayout.deckFromItem(item, t) != null;
+  }
 
   /// Importing a TMDB watchlist into [have]: the titles not on it yet, in [incoming]'s order, as many as fit under
   /// [maxTitles]. The list's own titles keep their places (the person may have ordered them); new ones go at the end.
@@ -265,6 +353,9 @@ class WatchlistData {
   Map<String, Object?> toJson() => {
     'titles': [for (final t in titles) t.toJson()],
     'settings': settings,
+    'tv': ?tv?.toJson(),
+    if (aside.isNotEmpty) 'aside': [for (final t in aside) t.toJson()],
+    'synced': ?synced?.toJson(),
   };
 
   static WatchlistData fromJson(Object? j) {
@@ -285,7 +376,16 @@ class WatchlistData {
         }
       }
     }
-    return WatchlistData(titles: titles, settings: settings);
+    return WatchlistData(
+      titles: titles,
+      settings: settings,
+      tv: TvLists.fromJson(j['tv']),
+      aside: [
+        if (j['aside'] is List)
+          for (final t in j['aside'] as List) ?WatchTitle.fromJson(t),
+      ],
+      synced: SyncedLists.fromJson(j['synced']),
+    );
   }
 
   /// Read from [file]; empty when there is none or it doesn't parse.
@@ -326,6 +426,9 @@ abstract final class WatchlistKeys {
       surpriseReel = 'mood_surprise_reel',
       keepWatching = 'keep_watching',
       keepWatchingHeading = 'keep_watching_heading',
+          // The TV Studio figures' own movement in the lineup; kept as the TV has it.
+          effects =
+          'watchlist_effects',
           // Which moods have a card, by name; this app's own setting, never sent.
           moodsShown =
           'moods_shown';
@@ -344,6 +447,7 @@ abstract final class WatchlistKeys {
     surpriseReel,
     keepWatching,
     keepWatchingHeading,
+    effects,
     moodsShown,
   };
 
@@ -364,7 +468,40 @@ abstract final class WatchlistKeys {
     surpriseReel,
     keepWatching,
     keepWatchingHeading,
+    effects,
   };
+
+  /// Every picture [config]'s lists name.
+  static Set<String> pathsIn(Map<String, Object?> config) => {
+    for (final (list, fields) in const [
+      (items, ['image', 'glow', 'scene']),
+      (deckTitles, ['poster', 'backdrop']),
+    ])
+      for (final m in TvLists.maps(config[list]))
+        for (final f in fields)
+          if (m[f] case final String p when p.trim().isNotEmpty) p,
+  };
+
+  /// [config] less the titles [removed]: in the lineup, on the mood cards and off each card.
+  static Map<String, Object?> without(Map<String, Object?> config, Set<String> removed) {
+    List<RawMap> less(String k) => TvLists.maps(config[k])..removeWhere((r) => removed.contains(TvLists.keyOf(r)));
+    return {
+      ...config,
+      for (final k in const [items, deckTitles])
+        if (config[k] is List) k: less(k),
+      if (config[deckMoods] is List)
+        deckMoods: [
+          for (final m in TvLists.maps(config[deckMoods]))
+            {
+              ...m,
+              'titles': [
+                for (final t in TvLists.strings(m['titles']))
+                  if (!removed.contains(t)) t,
+              ],
+            },
+        ],
+    };
+  }
 
   /// Where a title's pictures go in the theme.
   static String posterFile(String key) => 'watchlist/$key.jpg';
@@ -389,7 +526,7 @@ abstract final class WatchlistKeys {
     ];
   }
 
-  static double _round(double v) => (v * 10000).round() / 10000;
+  static double round(double v) => (v * 10000).round() / 10000;
 
   /// How OK on the TV opens [t]: its app's search for the title, with the app's start. Null without an app.
   static ({String package, String uri, String component, int flags, Map<String, String> extras, String app})? linkOf(
@@ -407,10 +544,62 @@ abstract final class WatchlistKeys {
     );
   }
 
+  /// The link's keys as watchlist_items and mood_deck_titles have them; empty without an app.
+  static Map<String, Object> linkJson(WatchTitle t) {
+    final link = linkOf(t);
+    if (link == null) return const {};
+    return {
+      'package': link.package,
+      'uri': link.uri,
+      'component': link.component,
+      if (link.flags != 0) 'flags': '0x${link.flags.toRadixString(16).toUpperCase()}',
+      if (link.extras.isNotEmpty) 'extras': link.extras,
+      'app': link.app,
+    };
+  }
+
+  /// [t]'s place in the lineup, as a poster.
+  static Map<String, Object> itemEntry(
+    WatchTitle t,
+    TitlePictures p, {
+    required int page,
+    required ({int row, double x, double bottom, double height}) slot,
+  }) => {
+    'key': t.key,
+    'title': t.tmdb.title,
+    'image': posterFile(t.key),
+    if (p.scene != null) 'scene': sceneFile(t.key),
+    'page': page,
+    'row': slot.row,
+    'x': round(slot.x),
+    'bottom': slot.bottom,
+    'height': slot.height,
+    ...linkJson(t),
+  };
+
+  /// [t] on the mood cards; null without an app to open it.
+  static Map<String, Object>? deckEntry(WatchTitle t, TitlePictures p) => linkOf(t) == null
+      ? null
+      : {
+          'key': t.key,
+          'title': t.tmdb.title,
+          'poster': posterFile(t.key),
+          if (p.scene != null) 'backdrop': sceneFile(t.key),
+          if (t.tmdb.year.isNotEmpty) 'year': t.tmdb.year,
+          ...linkJson(t),
+        };
+
   /// The config keys for [d]: the settings, then watchlist_items and the deck made from the titles that have their
   /// pictures in [pictures] (a title whose pictures aren't ready is left out, as the launcher would skip it). With
   /// the watchlist off, nothing but keep_watching is written.
-  static Map<String, Object> config(WatchlistData d, Map<String, TitlePictures> pictures) {
+  /// Lists that came from a TV go back as they came, with what was changed here (watchlist_tv.dart); [has] says
+  /// whether this device has a picture of theirs.
+  static Map<String, Object> config(
+    WatchlistData d,
+    Map<String, TitlePictures> pictures, {
+    bool Function(String path)? has,
+  }) {
+    if (d.tv case final tv?) return TvLayout.config(d, tv, pictures, has ?? (_) => true);
     final s = d.settings;
     final out = <String, Object>{
       for (final k in const [keepWatching, keepWatchingHeading]) k: ?s[k],
@@ -430,26 +619,7 @@ abstract final class WatchlistKeys {
       final page = ready.skip(p * perPage).take(perPage).toList();
       final at = slots(page.length);
       for (var i = 0; i < page.length; i++) {
-        final t = page[i], link = linkOf(t), slot = at[i];
-        lineup.add({
-          'key': t.key,
-          'title': t.tmdb.title,
-          'image': posterFile(t.key),
-          if (pictures[t.key]!.scene != null) 'scene': sceneFile(t.key),
-          'page': p,
-          'row': slot.row,
-          'x': _round(slot.x),
-          'bottom': slot.bottom,
-          'height': slot.height,
-          if (link != null) ...{
-            'package': link.package,
-            'uri': link.uri,
-            'component': link.component,
-            if (link.flags != 0) 'flags': '0x${link.flags.toRadixString(16).toUpperCase()}',
-            if (link.extras.isNotEmpty) 'extras': link.extras,
-            'app': link.app,
-          },
-        });
+        lineup.add(itemEntry(page[i], pictures[page[i].key]!, page: p, slot: at[i]));
       }
     }
     out[items] = lineup;
@@ -477,42 +647,23 @@ abstract final class WatchlistKeys {
     }
     out[deckTitles] = [
       for (final t in openable)
-        if (used.contains(t.key))
-          {
-            'key': t.key,
-            'title': t.tmdb.title,
-            'poster': posterFile(t.key),
-            if (pictures[t.key]!.scene != null) 'backdrop': sceneFile(t.key),
-            if (t.tmdb.year.isNotEmpty) 'year': t.tmdb.year,
-            ...() {
-              final link = linkOf(t)!;
-              return {
-                'package': link.package,
-                'uri': link.uri,
-                'component': link.component,
-                if (link.flags != 0) 'flags': '0x${link.flags.toRadixString(16).toUpperCase()}',
-                if (link.extras.isNotEmpty) 'extras': link.extras,
-                'app': link.app,
-              };
-            }(),
-          },
+        if (used.contains(t.key)) deckEntry(t, pictures[t.key]!)!,
     ];
     out[deckMoods] = moods;
     return out;
   }
 
-  /// The theme files for [config]'s titles: each poster and scene it names.
-  static Map<String, Uint8List> files(Map<String, Object> config, Map<String, TitlePictures> pictures) {
-    final out = <String, Uint8List>{};
-    final items = config[WatchlistKeys.items];
-    if (items is! List) return out;
-    for (final i in items) {
-      final key = (i as Map)['key'] as String;
-      final p = pictures[key]!;
-      out[posterFile(key)] = p.poster;
-      if (p.scene case final s?) out[sceneFile(key)] = s;
-    }
-    return out;
+  /// The theme files [config] names: posters and scenes made here ([pictures], by title), and the TV's own ([onTv],
+  /// by path).
+  static Map<String, Uint8List> files(
+    Map<String, Object?> config,
+    Map<String, TitlePictures> pictures, {
+    Map<String, Uint8List> onTv = const {},
+  }) {
+    final made = <String, Uint8List>{
+      for (final e in pictures.entries) ...{posterFile(e.key): e.value.poster, sceneFile(e.key): ?e.value.scene},
+    };
+    return {for (final p in pathsIn(config)) p: ?made[p] ?? onTv[p]};
   }
 
   /// The keys watchlist_removed.json lists (TV Studio's flow: titles taken off on the TV, by holding OK).

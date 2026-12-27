@@ -24,9 +24,9 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
   last, and deletes what the new config no longer names only after it (`Installer.writeOrder`). A write cut off part
   way leaves the old config.json, which names only files still there; the launcher never reads a config that points
   at a file not yet written. `test/core_test.dart` checks the order, in batches and through the provider too.
-- **Asks before replacing a theme of your own.** If the launcher already holds pictures that aren't ours, the first
-  theme apply (in setup or the editor) asks once per TV: keep the current theme (the default) or replace it. The
-  answer is remembered, and the editor can open the backup folder.
+- **It starts from the TV's own theme** ([below](#start-from-this-tv)). Keeping it is the default on every connection;
+  starting fresh is chosen for the setup at hand and never remembered. Before a theme of the TV's own is replaced from
+  the editor it asks, and nothing is written over a change this device hasn't read.
 - **A launcher that was already there keeps its theme.** Its theme files are saved before setup (on the TV and on
   this computer, each checked by MD5) and put back by Undo everything, checked again file by file.
 - **The key stays in the OS's secret store.** The ADB key lives in the macOS Keychain, Windows Credential Manager or,
@@ -55,6 +55,41 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
   Continue used to start a count, and when the link closed each one entered Review changes with a partial count.
 - **Model check names the launcher already there.** When the launcher is on the TV, its line says "Already installed,
   version X" (and that setup updates it, when this app carries a newer one) instead of "Can be installed".
+
+## Start from this TV
+
+`lib/core/tv_theme.dart` reads what the TV has, `lib/core/watchlist_tv.dart` keeps its lists, and
+`EditorController.loadFromTv` puts both in the editor.
+
+- **Whose theme.** TV Studio's launcher (`com.gathin.tvhome`) when that's Home, else this app's. Review changes says
+  what was found in one line and offers **Keep and edit** (the default) or **Start fresh from a theme**. Keeping TV
+  Studio's copies its theme into the new launcher in setup, file for file; its own files are only ever read. Titles
+  taken off on that launcher are left out of the copy.
+- **Reading it.** The MD5 listing, `config.json`, then the files the config's folders hold, 16 to a transfer, each
+  checked against its MD5. They're kept in `tv-files/` by MD5, so only what's new is read the next time, except
+  wallpapers, screensaver photos and fonts, which may be the person's own and are never saved here; what no theme
+  names any more is dropped. While it reads, the editor shows how far it is; when it can't, it offers Try again and
+  sends nothing.
+- **A look of its own is a theme of its own.** It joins the picks as **Your TV**, with every key and file as they came,
+  known here or not. With nothing changed, `config.json` is the same bytes and nothing is sent; one changed setting
+  sends that key alone. The glass pictures are the TV's until the look behind them changes. A layered `scene` stands
+  as the wallpaper in the mini TV (drawn into one picture, never sent); a photo of the person's own takes its place on
+  the TV, and Reset brings it back. A theme that is one of this app's as it ships just selects that theme.
+- **The lists stay word for word.** Watchlist items and mood cards are kept as the TV's own JSON (TV Studio's cut-outs,
+  glows, effects and deep links too) and laid out again only where something changed: taking a title off closes the gap
+  on its page, moving one swaps places, and each figure keeps its size, row and feet. New titles are posters, on a page
+  after the cut-outs. Without a TMDB key the lists can still be moved, removed and switched; finding titles needs one.
+- **Two sides.** `WatchlistMerge` compares three lists: what the TV had when this device last read or sent it, what it
+  has now, and what's here. Each side's changes stay. A list this device had for no TV, or another one, is put aside
+  and offered on the Watchlist page, never mixed in.
+- **Never over an unread change.** Put on TV lists the folder first and compares it with what was last read or sent
+  (`theme_revision` aside). When it differs nothing is written, and the dialog says what changed: **Reload from the TV**
+  keeps the changes made here on top, **Put mine on anyway** replaces it. A title taken off on the TV counts as a
+  change.
+
+`test/start_from_tv_test.dart` drives all of it against a fake TV that runs the app's real commands in a local `sh`
+(`test/support/sh_tv.dart`), and `tool/emulator_start_from_tv_test.dart` on tv-preview, checking TV Studio's files by
+MD5 after every stage.
 
 ## Look
 
@@ -421,8 +456,8 @@ What launcher 2.9 reads (`Config.java`, `config.xml`; `lib/core/watchlist.dart`)
   (0 back, 1 front), `x`, `bottom`, `height`, and how OK opens it: `package`, `uri`, `component`, `flags`, `extras`,
   `app`. Down from the bottom row of apps goes to it.
 - `watchlist_remove` (false), `watchlist_remove_hold` (1 to 30 s, 5): holding OK takes a title off on the TV, which
-  lists it in `watchlist_removed.json`; the next Put on TV takes those off the list here, says so in one line and
-  clears the file.
+  lists it in `watchlist_removed.json`; the next Put on TV says so before it writes anything, Reload takes them off the
+  list here, and the Put on TV after that clears the file.
 - `mood_deck` (false, needs the watchlist), `mood_deck_heading`, `mood_deck_titles` (at most 200), `mood_deck_moods`
   (at most 12, each a name, a colour and its titles' keys): a card per mood under the watchlist; OK spins a reel of the
   card's posters and opens one at random.
@@ -436,8 +471,8 @@ What launcher 2.9 reads (`Config.java`, `config.xml`; `lib/core/watchlist.dart`)
 call for any of this, so a network that blocks TMDB changes nothing on the TV). Each person brings their own key, a
 v3 API key or a Read Access Token from a free TMDB account (`lib/core/tmdb.dart`). It's kept in the OS's secret store
 (Keychain, Credential Manager, Android Keystore) under `tmdb-key`, shown only masked (its last four characters), sent
-only to TMDB from this device, and never written to the TV, a file, the log or a screenshot. Without a key the
-watchlist and the cards are off and the page says what a key is and where to get one. **Check key** makes one call
+only to TMDB from this device, and never written to the TV, a file, the log or a screenshot. Without a key, and with
+no lists from the TV, the watchlist and the cards are off and the page says what a key is and where to get one. **Check key** makes one call
 and tells a wrong key (TMDB answers 401) from TMDB being out of reach: no answer, or an ISP's block page instead of
 TMDB's JSON, on both `api.themoviedb.org` and `api.tmdb.org`. Some Indian ISPs block TMDB; the message suggests
 another network or Private DNS on this device.

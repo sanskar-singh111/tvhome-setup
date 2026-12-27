@@ -17,7 +17,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import '../core/watchlist.dart';
+import '../core/watchlist_tv.dart';
 import 'editor_controller.dart';
+import 'home_look.dart';
 import 'mini_tv.dart';
 
 /// What the shelf shows: the watchlist or the mood deck.
@@ -38,8 +40,8 @@ class MiniTvShelf extends StatefulWidget {
   /// The theme's config as edited (watchlist_items, mood_deck_moods and the rest).
   final Map<String, Object?> config;
 
-  /// The pictures made for the TV, by title key.
-  final Map<String, TitlePictures> pictures;
+  /// The pictures the config names, by their path in the theme.
+  final Map<String, Uint8List> pictures;
 
   /// The title open on the page, selected on the TV; null for the first.
   final String? picked;
@@ -118,16 +120,16 @@ class _MiniTvShelfState extends State<MiniTvShelf> {
         final w = _WatchlistScene.from(widget.config, widget.picked);
         painter = _WatchlistPainter(
           w,
-          scene: _image(widget.pictures[w.selectedKey]?.scene, wanted),
-          posters: {for (final i in w.onPage) i.key: _image(widget.pictures[i.key]?.poster, wanted)},
+          scene: _image(widget.pictures[w.selected?.scene], wanted),
+          posters: {for (final i in w.onPage) i.key: _image(widget.pictures[i.image], wanted)},
         );
         label = 'Preview of your TV\'s watchlist with ${w.selected?.title ?? 'no title'} selected';
       case ShelfShows.deck:
         final d = _DeckScene.from(widget.config);
         painter = _DeckPainter(
           d,
-          backdrop: _image(widget.pictures[d.backdropKey]?.scene, wanted),
-          posters: {for (final k in d.fan) k: _image(widget.pictures[k]?.poster, wanted)},
+          backdrop: _image(widget.pictures[d.backdrop], wanted),
+          posters: {for (final k in d.fan) k: _image(widget.pictures[d.posterOf[k]], wanted)},
         );
         label = 'Preview of your TV\'s mood cards, ${d.moods.isEmpty ? 'none' : d.moods.first.name} on top';
     }
@@ -152,7 +154,18 @@ class _MiniTvShelfState extends State<MiniTvShelf> {
 
 // ---- the watchlist ------------------------------------------------------------------------------------------------
 
-typedef _Item = ({String key, String title, String app, int page, int row, double x, double bottom, double height});
+typedef _Item = ({
+  String key,
+  String title,
+  String app,
+  String image,
+  String scene,
+  int page,
+  int row,
+  double x,
+  double bottom,
+  double height,
+});
 
 class _WatchlistScene {
   _WatchlistScene(this.items, this.heading, this.selectedIndex);
@@ -162,7 +175,6 @@ class _WatchlistScene {
   final int selectedIndex;
 
   _Item? get selected => selectedIndex < 0 ? null : items[selectedIndex];
-  String? get selectedKey => selected?.key;
   int get page => selected?.page ?? 0;
 
   /// The page's titles left to right (Watchlist.onPage).
@@ -192,9 +204,11 @@ class _WatchlistScene {
       if (raw is List)
         for (final m in raw.whereType<Map>())
           (
-            key: '${m['key'] ?? ''}',
+            key: TvLists.keyOf(Map<String, Object?>.from(m)),
             title: '${m['title'] ?? ''}',
             app: '${m['app'] ?? ''}',
+            image: '${m['image'] ?? ''}',
+            scene: '${m['scene'] ?? ''}',
             page: (m['page'] as num?)?.toInt() ?? 0,
             row: (m['row'] as num?)?.toInt() ?? 1,
             x: (m['x'] as num?)?.toDouble() ?? 0.5,
@@ -391,11 +405,14 @@ bool _sameItems(_WatchlistScene a, _WatchlistScene b) =>
 typedef _Mood = ({String name, Color color, List<String> titles});
 
 class _DeckScene {
-  _DeckScene(this.moods, this.heading, this.posters, this.backdropKey);
+  _DeckScene(this.moods, this.heading, this.posters, this.posterOf, this.backdrop);
   final List<_Mood> moods;
   final String heading;
   final bool posters;
-  final String? backdropKey;
+
+  /// Each title's poster, and the top card's backdrop, by their path in the theme.
+  final Map<String, String> posterOf;
+  final String? backdrop;
 
   /// The top card's first three titles (MoodDeck.fan).
   List<String> get fan => moods.isEmpty ? const [] : moods.first.titles.take(3).toList();
@@ -403,18 +420,19 @@ class _DeckScene {
   static _DeckScene from(Map<String, Object?> config) {
     final raw = config[WatchlistKeys.deckMoods];
     final titles = config[WatchlistKeys.deckTitles];
-    final withBackdrop = {
+    Map<String, String> paths(String field) => {
       if (titles is List)
         for (final t in titles.whereType<Map>())
-          if (t['backdrop'] != null) '${t['key']}',
+          if (t[field] case final String p) '${t['key']}': p,
     };
+    final backdrops = paths('backdrop');
     final moods = <_Mood>[
       if (raw is List)
         for (final m in raw.whereType<Map>())
           if (m['titles'] case final List t when t.isNotEmpty)
             (
               name: '${m['name'] ?? ''}',
-              color: Color(0xFF000000 | int.parse('${m['color'] ?? '#888888'}'.substring(1), radix: 16)),
+              color: HomeLook.parseColor(m['color']) ?? const Color(0xFFB8C0CC),
               titles: [for (final k in t) '$k'],
             ),
     ];
@@ -424,7 +442,8 @@ class _DeckScene {
       heading is String ? heading : '',
       config[WatchlistKeys.posters] == true,
       // The launcher picks one of the top card's backdrops at random; the preview takes the first.
-      moods.isEmpty ? null : moods.first.titles.where(withBackdrop.contains).firstOrNull,
+      paths('poster'),
+      moods.isEmpty ? null : moods.first.titles.map((k) => backdrops[k]).nonNulls.firstOrNull,
     );
   }
 }
@@ -625,7 +644,7 @@ class MiniTvWithShelf extends StatelessWidget {
         ExcludeSemantics(excluding: shows != null, child: tv),
         if (shows != null)
           Positioned.fill(
-            child: MiniTvShelf(shows: shows, config: config, pictures: e.watch.pictures, picked: e.watch.picked),
+            child: MiniTvShelf(shows: shows, config: config, pictures: e.watch.files, picked: e.watch.picked),
           ),
       ],
     );

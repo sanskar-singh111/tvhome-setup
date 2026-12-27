@@ -9,7 +9,6 @@ import '../core/theme_pack.dart';
 import '../setup/step_card.dart';
 import '../platform/reveal.dart';
 import '../setup/theme_picks.dart';
-import '../setup/theme_question.dart';
 import '../setup/undo_dialog.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
@@ -31,6 +30,7 @@ import 'monitor_page.dart';
 import 'moods_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
+import 'tv_theme_ui.dart';
 import 'watchlist_page.dart';
 import 'weather_page.dart';
 import '../ui/profile_knobs.dart';
@@ -53,7 +53,18 @@ class EditorScreen extends StatelessWidget {
   ImageProvider _shown(ThemePack t) => e.photoImageOf(t) ?? wallpaperOf(t);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: e.loadState,
+    builder: (context, load, _) => switch (load) {
+      TvLoad.reading || TvLoad.failed => EditorBack(
+        e: e,
+        child: TvThemeLoading(e: e),
+      ),
+      _ => _editor(context),
+    },
+  );
+
+  Widget _editor(BuildContext context) {
     if (FormFactor.of(context).isPhone) {
       return EditorPhone(e: e, wallpaperOf: _shown, onExportLog: onExportLog, onSetUpAnother: onSetUpAnother);
     }
@@ -366,7 +377,7 @@ class SendStatus extends StatelessWidget {
       SendState.sent => e.sendMessage ?? 'On your TV now.',
       SendState.failed => e.sendMessage ?? 'It didn\'t reach the TV.',
       SendState.idle when c.demo => 'Connect a TV to apply this',
-      SendState.idle when c.keepingTheme => 'Your TV keeps its own theme until you replace it.',
+      SendState.idle when c.keepingUnread => 'Your TV keeps its own theme until you replace it.',
       SendState.idle => e.unsent ? 'These changes aren\'t on the TV yet.' : 'This is what your TV shows.',
     };
     return Row(
@@ -398,13 +409,11 @@ class PutOnTvButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = e.setup;
     return AppButton(
-      label: c.keepingTheme ? 'Replace my theme with this' : 'Put on TV',
+      label: c.keepingUnread ? 'Replace my theme with this' : 'Put on TV',
       icon: AppIcons.send,
       expand: expand,
       onPressed: !c.demo && e.unsent && c.connected && e.send != SendState.sending
-          ? () async {
-              if (await confirmThemeReplace(context, c)) await e.putOnTv();
-            }
+          ? () => putOnTvAsking(context, e)
           : null,
     );
   }
@@ -440,7 +449,7 @@ class _Centre extends StatelessWidget {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 520),
                     child: ThemePicks(
-                      themes: c.env.themes,
+                      themes: c.themes,
                       selected: c.selectedTheme,
                       onPick: e.chooseTheme,
                       wallpaperOf: wallpaperOf,
@@ -468,7 +477,7 @@ class _Centre extends StatelessWidget {
                       inputs: e.tvHasInputs,
                       // The other themes, so switching to one draws it at once.
                       preload: [
-                        for (final t in c.env.themes)
+                        for (final t in c.themes)
                           if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
                       ],
                     ),

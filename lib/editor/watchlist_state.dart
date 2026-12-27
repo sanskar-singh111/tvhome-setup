@@ -14,6 +14,9 @@
 //
 // The list and settings are kept in the support folder (watchlist.json), the pictures made for the TV beside it
 // (watchlist-pictures/), so they survive a restart; the posters TMDB serves are fetched once per title.
+//
+// A list that came from a TV (takeFromTv, core/watchlist_tv.dart) works without a key: its titles, cards and pictures
+// are the TV's own. Only searching for new titles needs one.
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
@@ -23,7 +26,9 @@ import 'package:flutter/foundation.dart';
 import '../core/secrets/secret_store.dart';
 import '../core/setup_log.dart';
 import '../core/tmdb.dart';
+import '../core/tv_theme.dart';
 import '../core/watchlist.dart';
+import '../core/watchlist_tv.dart';
 import '../platform/open_link.dart';
 
 /// Where the key stands, for the page.
@@ -36,6 +41,7 @@ class WatchlistState extends ChangeNotifier {
   WatchlistState({required this.secrets, required this.folder, required this.log, this.appsOnTv}) {
     data = WatchlistData.load(_file);
     _loadPictures();
+    _loadTvPictures();
     _loadKey();
     _loadUser();
   }
@@ -105,8 +111,8 @@ class WatchlistState extends ChangeNotifier {
   String? get maskedKey => _key?.masked;
   String? get keyKind => _key?.kind;
 
-  /// The watchlist and the moods work only with a key.
-  bool get on => hasKey;
+  /// Titles are found and added with a key; a list that came from the TV is there without one.
+  bool get on => hasKey || data.tv != null;
 
   Future<void> _loadKey() async {
     try {
@@ -482,6 +488,151 @@ class WatchlistState extends ChangeNotifier {
   List<WatchTitle> get titles => data.titles;
   bool contains(String key) => data.titles.any((t) => t.key == key);
 
+  // ---- lists that came from the TV ----
+
+  /// The pictures the TV's own lists name, by their path in the theme, as they are on the TV.
+  Map<String, Uint8List> tvPictures = {};
+
+  /// Those kept on this device since the last time, so a list from a TV shows without it (looking around).
+  Future<void> _loadTvPictures() async {
+    final files = data.tv?.files;
+    if (files == null || files.isEmpty) return;
+    final got = await TvFileCache.inFolder(folder).read(files);
+    if (_disposed) return;
+    tvPictures = {...got, ...tvPictures};
+    _changed(save: false);
+  }
+
+  /// Takes in the lists the TV [tvId] has now ([WatchlistMerge.merge]). Returns the config they make as they are on
+  /// the TV, to tell what was changed here since.
+  Map<String, Object> takeFromTv(TvTheme t, String tvId) {
+    final before = data.titles.length;
+    data = WatchlistMerge.merge(data, t.watchConfig, tvId: tvId, sums: t.sums, removed: t.removed);
+    final named = {...?data.tv?.files.keys};
+    tvPictures = {
+      for (final e in tvPictures.entries)
+        if (named.contains(e.key)) e.key: e.value,
+      for (final e in t.files.entries)
+        if (named.contains(e.key)) e.key: e.value,
+    };
+    if (picked != null && !contains(picked!)) picked = null;
+    log.add(
+      'watchlist: the TV has ${WatchlistData.fromTv(t.watchConfig, removed: t.removed).titles.length} titles and '
+      '${data.tv?.deck.length ?? 0} on its mood cards; ${data.titles.length} here now, $before before, '
+      '${data.aside.length} put aside, ${t.removed.length} taken off on the TV',
+    );
+    _changed();
+    unawaited(_fetchMissingPictures());
+    final theirs = WatchlistData.fromTv(t.watchConfig, sums: t.sums, removed: t.removed);
+    return on
+        ? WatchlistKeys.config(theirs, const {}, has: t.files.containsKey)
+        : WatchlistKeys.config(WatchlistData(settings: _alwaysOn(theirs.settings)), const {});
+  }
+
+  /// What the TV [tvId] has from here now, after Put on TV.
+  void sentTo(String tvId, Map<String, Object?> config) {
+    data.synced = SyncedLists(tvId, {
+      for (final e in config.entries)
+        if (WatchlistKeys.configKeys.contains(e.key)) e.key: e.value,
+    });
+    _changed();
+  }
+
+  /// Titles this device's list had that aren't on this TV: puts them on the list, or lets them go.
+  void addAside() {
+    final add = [
+      for (final t in data.aside)
+        if (!contains(t.key)) t,
+    ].take(WatchlistData.maxTitles - data.titles.length).toList();
+    data.titles.addAll(add);
+    data.aside.clear();
+    log.mark('watchlist: ${add.length} titles put aside are on the list again');
+    _changed();
+    unawaited(_fetchMissingPictures());
+  }
+
+  void dropAside() {
+    log.mark('watchlist: ${data.aside.length} titles put aside let go');
+    data.aside.clear();
+    _changed();
+  }
+
+  /// The picture for [key] in the lists here: its poster where it has one, else its figure on the TV.
+  Uint8List? pictureOf(String key) {
+    final tv = data.tv;
+    if (tv != null) {
+      for (final p in [tv.deckTitle(key)?['poster'], tv.item(key)?['image']]) {
+        if (tvPictures[p] case final b? when titles.every((t) => t.key != key || t.tvKey != null)) return b;
+      }
+    }
+    return pictures[key]?.poster;
+  }
+
+  /// The name of the app [t] opens in: one this app knows, else what the TV calls it; null without one.
+  String? appNameOf(WatchTitle t) {
+    final known = StreamingApp.of(t.app)?.name;
+    if (known != null) return known;
+    final raw = t.tvKey == null ? null : data.tv?.item(t.key);
+    return raw != null && raw['app'] is String && (raw['app'] as String).isNotEmpty ? raw['app'] as String : null;
+  }
+
+  // ---- the mood cards ----
+
+  /// The cards in order: the TV's own, then the ones this app makes that it has none of. [titles] are the keys on
+  /// each, as the TV will show them.
+  List<({String name, String color, List<String> titles, bool shown})> get cards {
+    final made = {
+      for (final m in TvLists.maps(config[WatchlistKeys.deckMoods])) '${m['name']}': TvLists.strings(m['titles']),
+    };
+    final tv = data.tv;
+    if (tv == null) {
+      final openable = [
+        for (final t in titles)
+          if (WatchlistKeys.linkOf(t) != null) t,
+      ];
+      return [
+        for (final m in Moods.all)
+          (
+            name: m.name,
+            color: m.color,
+            titles: [
+              for (final t in openable)
+                if (m.name == Moods.anything || t.moodsShown.contains(m.name)) t.key,
+            ].take(Moods.perCard).toList(),
+            shown: moodsShown.contains(m.name),
+          ),
+      ];
+    }
+    final theirs = {for (final m in tv.moods) m.name};
+    return [
+      for (final m in tv.moods)
+        (name: m.name, color: m.color, titles: m.shown ? made[m.name] ?? m.titles : m.titles, shown: m.shown),
+      for (final m in Moods.all)
+        if (!theirs.contains(m.name))
+          (name: m.name, color: m.color, titles: made[m.name] ?? const [], shown: moodsShown.contains(m.name)),
+    ];
+  }
+
+  /// What a title on a mood card is called.
+  String nameOf(String key) =>
+      titles.where((t) => t.key == key).firstOrNull?.tmdb.title ??
+      '${data.tv?.deckTitle(key)?['title'] ?? data.tv?.item(key)?['title'] ?? ''}';
+
+  /// Takes [key] off [mood]'s card; one of the TV's own that is on no card then isn't sent any more.
+  void takeOffCard(String key, String mood) {
+    final tv = data.tv;
+    if (tv?.deckTitle(key) == null) {
+      if (contains(key)) toggleMood(key, mood);
+      return;
+    }
+    for (final m in tv!.moods) {
+      if (m.name == mood) m.titles.remove(key);
+    }
+    if (!tv.moods.any((m) => m.titles.contains(key))) data.removeFromDeck(key);
+    log.mark('moods: one taken off a card');
+    _changed();
+  }
+
   /// The pictures made for each title, by key.
   final Map<String, TitlePictures> pictures = {};
 
@@ -513,7 +664,7 @@ class WatchlistState extends ChangeNotifier {
   }
 
   void remove(String key) {
-    data.titles.removeWhere((t) => t.key == key);
+    data.removeTitle(key);
     pictures.remove(key);
     if (picked == key) picked = null;
     for (final f in [_posterFile(key), _sceneFile(key)]) {
@@ -552,10 +703,37 @@ class WatchlistState extends ChangeNotifier {
   /// Puts [key] in [mood] or takes it out; the first change keeps its genres' moods as the start.
   void toggleMood(String key, String mood) {
     final i = data.titles.indexWhere((t) => t.key == key);
-    if (i < 0 || !Moods.pickable.contains(mood)) return;
+    if (i < 0) return;
+    final t = data.titles[i], tv = data.tv;
+    if (tv != null && (t.tvKey != null || tv.deckTitle(key) != null)) {
+      _toggleTvMood(tv, t, mood);
+      return;
+    }
+    if (!Moods.pickable.contains(mood)) return;
     final now = [...data.titles[i].moodsShown];
     now.contains(mood) ? now.remove(mood) : now.add(mood);
     data.titles[i] = data.titles[i].copyWith(moods: now);
+    _changed();
+  }
+
+  /// The same for a title whose cards are the TV's own: on or off that card, made from its poster when it wasn't on
+  /// any yet.
+  void _toggleTvMood(TvLists tv, WatchTitle t, String mood) {
+    if (tv.deckTitle(t.key) == null) {
+      final item = tv.item(t.key), made = item == null ? null : TvLayout.deckFromItem(item, t);
+      if (made == null) return;
+      tv.deck.add(made);
+      tv.moods.where((m) => m.name == Moods.anything).firstOrNull?.titles.add(t.key);
+    }
+    var card = tv.moods.where((m) => m.name == mood).firstOrNull;
+    if (card == null) {
+      final color = Moods.all.where((m) => m.name == mood).firstOrNull?.color ?? '#B8C0CC';
+      card = TvMood({'name': mood, 'color': color}, const []);
+      final last = tv.moods.indexWhere((m) => m.name == Moods.anything);
+      last < 0 ? tv.moods.add(card) : tv.moods.insert(last, card);
+    }
+    card.titles.contains(t.key) ? card.titles.remove(t.key) : card.titles.add(t.key);
+    log.mark('moods: a card changed');
     _changed();
   }
 
@@ -597,6 +775,11 @@ class WatchlistState extends ChangeNotifier {
   }
 
   void showMood(String mood, bool show) {
+    if (data.tv?.moods.where((m) => m.name == mood).firstOrNull case final card?) {
+      card.shown = show;
+      _changed();
+      return;
+    }
     final now = moodsShown;
     show ? now.add(mood) : now.remove(mood);
     set(WatchlistKeys.moodsShown, [
@@ -607,28 +790,31 @@ class WatchlistState extends ChangeNotifier {
 
   // ---- what goes to the TV ----
 
-  ({int rev, bool on, Map<String, Object> config})? _made;
+  ({int rev, bool on, Map<String, Object> config, Map<String, Uint8List> files})? _made;
+
+  static Map<String, Object> _alwaysOn(Map<String, Object> s) => {
+    for (final k in const [WatchlistKeys.keepWatching, WatchlistKeys.keepWatchingHeading]) k: ?s[k],
+  };
 
   /// The config keys for the TV: the watchlist and the deck with a key, else only Keep watching.
-  Map<String, Object> get config {
-    final m = _made;
-    if (m != null && m.rev == rev && m.on == on) return m.config;
-    final c = on
-        ? WatchlistKeys.config(data, pictures)
-        : WatchlistKeys.config(
-            WatchlistData(
-              settings: {
-                for (final k in const [WatchlistKeys.keepWatching, WatchlistKeys.keepWatchingHeading])
-                  k: ?data.settings[k],
-              },
-            ),
-            const {},
-          );
-    return (_made = (rev: rev, on: on, config: c)).config;
-  }
+  Map<String, Object> get config => _current.config;
 
   /// The posters and scenes [config] names.
-  Map<String, Uint8List> get files => WatchlistKeys.files(config, pictures);
+  Map<String, Uint8List> get files => _current.files;
+
+  ({int rev, bool on, Map<String, Object> config, Map<String, Uint8List> files}) get _current {
+    final m = _made;
+    if (m != null && m.rev == rev && m.on == on) return m;
+    // Pictures made here go for the titles added here; one that came from the TV keeps the TV's.
+    final mine = {
+      for (final t in data.titles)
+        if (t.tvKey == null) t.key: ?pictures[t.key],
+    };
+    final c = on
+        ? WatchlistKeys.config(data, mine, has: tvPictures.containsKey)
+        : WatchlistKeys.config(WatchlistData(settings: _alwaysOn(data.settings)), const {});
+    return _made = (rev: rev, on: on, config: c, files: WatchlistKeys.files(c, mine, onTv: tvPictures));
+  }
 
   /// Waits for pictures still being fetched, so Put on TV sends every title that can have them.
   Future<void> settled() async {
@@ -645,7 +831,8 @@ class WatchlistState extends ChangeNotifier {
   File _sceneFile(String key) => File('${_pictureDir.path}/$key-scene.jpg');
 
   void _loadPictures() {
-    for (final t in data.titles) {
+    for (final t in [...data.titles, ...data.aside]) {
+      if (t.tvKey != null) continue;
       final p = _posterFile(t.key), s = _sceneFile(t.key);
       try {
         if (p.existsSync()) {
@@ -656,8 +843,9 @@ class WatchlistState extends ChangeNotifier {
   }
 
   Future<void> _fetchMissingPictures() async {
+    if (_key == null) return;
     for (final t in List.of(data.titles)) {
-      if (!pictures.containsKey(t.key) && !fetching.contains(t.key)) await _fetchPictures(t.tmdb);
+      if (t.tvKey == null && !pictures.containsKey(t.key) && !fetching.contains(t.key)) await _fetchPictures(t.tmdb);
     }
   }
 

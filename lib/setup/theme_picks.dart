@@ -19,8 +19,23 @@ class ThemePicks extends StatelessWidget {
   final ValueChanged<ThemePack> onPick;
   final ImageProvider Function(ThemePack) wallpaperOf;
 
+  /// Four picks stand two by two where each would be too narrow for its name (a phone).
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      if (themes.length < 4 || box.maxWidth / themes.length >= 116) return _row(themes);
+      final half = (themes.length / 2).ceil();
+      return Column(
+        children: [
+          _row(themes.sublist(0, half)),
+          const SizedBox(height: Space.m),
+          _row(themes.sublist(half)),
+        ],
+      );
+    },
+  );
+
+  Widget _row(List<ThemePack> themes) {
     return Row(
       children: [
         for (final (i, t) in themes.indexed) ...[

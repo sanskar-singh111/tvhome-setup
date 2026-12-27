@@ -140,6 +140,19 @@ abstract final class OwnFonts {
   static String familyOf(String path) => 'TvOwn-${path.substring(path.lastIndexOf('-') + 1, path.lastIndexOf('.'))}';
 }
 
+/// The fonts a TV's own theme carries under names of its own (fonts/robotoflex.ttf), read with it: what the mini TV
+/// draws them with. By their path in the theme.
+abstract final class TvFonts {
+  static final Map<String, ({String family, FontFileInfo? info})> _known = {};
+
+  static void remember(String path, {required String family, FontFileInfo? info}) =>
+      _known[path] = (family: family, info: info);
+  static void forgetAll() => _known.clear();
+  static bool knows(String? path) => _known.containsKey(path);
+  static String? familyOf(String? path) => _known[path]?.family;
+  static FontFileInfo? infoOf(String? path) => _known[path]?.info;
+}
+
 /// What a place is drawn in: one of [TvFont], with the file and axes of an own font or a theme's.
 class PlaceFont {
   const PlaceFont(this.font, {this.file, this.axes = const {}});
@@ -158,9 +171,14 @@ class PlaceFont {
 
   static const flexTall = PlaceFont(TvFont.robotoFlex, axes: RobotoFlexAxes.tall);
 
+  /// A theme's own font the mini TV has the file of; without it Outfit stands in.
+  bool get drawnTheme => font == TvFont.theme && TvFonts.knows(file);
+
   /// The family the mini TV draws it with.
   String get family => font == TvFont.own && file != null
       ? OwnFonts.familyOf(file!)
+      : drawnTheme
+      ? TvFonts.familyOf(file)!
       : flexAxes
       ? RobotoFlexAxes.family
       : font.family;
@@ -168,6 +186,7 @@ class PlaceFont {
   /// The weight and other axes it's drawn with in [place]: Outfit at its weight there, the bundled fonts at their
   /// regular instance, an own font at its axes (its own default when it has none).
   List<FontVariation> variationsIn(FontPlace place) => switch (font) {
+    TvFont.theme when drawnTheme => [for (final e in axes.entries) FontVariation(e.key, e.value)],
     TvFont.outfit || TvFont.theme => [FontVariation('wght', place.outfitWeight)],
     TvFont.own => [for (final e in axes.entries) FontVariation(e.key, e.value)],
     TvFont.robotoFlex when axes.isNotEmpty => [for (final e in axes.entries) FontVariation(e.key, e.value)],
@@ -176,6 +195,8 @@ class PlaceFont {
 
   double get digitShare => font == TvFont.own && file != null
       ? OwnFonts.infoOf(file!)?.digitShare ?? font.digitShare
+      : drawnTheme
+      ? TvFonts.infoOf(file)?.digitShare ?? 0.765
       : flexAxes
       ? RobotoFlexAxes.digitShare
       : font.digitShare;
@@ -187,6 +208,8 @@ class PlaceFont {
       ? (OwnFonts.infoOf(file!)?.family.isNotEmpty ?? false)
             ? OwnFonts.infoOf(file!)!.family
             : 'My own font'
+      : font == TvFont.theme && (TvFonts.infoOf(file)?.family.isNotEmpty ?? false)
+      ? TvFonts.infoOf(file)!.family
       : font.title;
 
   @override
@@ -235,7 +258,7 @@ abstract final class FontKeys {
       );
     }
     if (FontFile.ownPath.hasMatch(path)) return PlaceFont(TvFont.own, file: path, axes: read);
-    return PlaceFont(TvFont.theme, file: path);
+    return PlaceFont(TvFont.theme, file: path, axes: read);
   }
 
   /// The launcher's own font for [place] when fonts leaves it out: the big clock's digits and its Inter line, Outfit

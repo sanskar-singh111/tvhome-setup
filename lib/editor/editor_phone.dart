@@ -498,7 +498,7 @@ class _Content extends StatelessWidget {
               inputs: e.tvHasInputs,
               still: still,
               preload: [
-                for (final t in c.env.themes)
+                for (final t in c.themes)
                   if (t != c.selectedTheme) (config: e.configOf(t), wallpaper: wallpaperOf(t)),
               ],
             ),
@@ -507,7 +507,7 @@ class _Content extends StatelessWidget {
         if (profiling && Knobs.noPicks)
           const SizedBox(height: 120)
         else
-          ThemePicks(themes: c.env.themes, selected: c.selectedTheme, onPick: e.chooseTheme, wallpaperOf: wallpaperOf),
+          ThemePicks(themes: c.themes, selected: c.selectedTheme, onPick: e.chooseTheme, wallpaperOf: wallpaperOf),
         const SizedBox(height: Space.xl),
         SendStatus(e: e),
         // Without a TV there is nothing to put it on: only the note shows.

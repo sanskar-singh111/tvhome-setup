@@ -23,7 +23,8 @@ abstract final class Privacy {
             'secret store: the Keychain on a Mac, Credential Manager on Windows, the Android Keystore on a phone. '
             'Never in a file, the log or on the TV.',
         'TV Setup\'s own folder holds how each TV was before setup and a copy of its theme (for Undo everything), '
-            'your watchlist and its posters, pictures of your TV\'s apps, and a log with no addresses, names or keys.',
+            'your watchlist and its posters, pictures from your TV\'s theme and its apps, and a log with no addresses, '
+            'names or keys.',
       ],
     ),
     (

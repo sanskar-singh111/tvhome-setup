@@ -13,6 +13,7 @@ import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 
 import 'font_file.dart';
+import 'installer.dart';
 
 class ThemeManifest {
   const ThemeManifest({
@@ -44,8 +45,25 @@ class ThemeManifest {
 }
 
 class ThemePack {
-  ThemePack(this.manifest, this.files, {this.onTv = const {}});
+  ThemePack(this.manifest, this.files, {this.onTv = const {}, this.fromTv = false, this.picture, this.original});
   final ThemeManifest manifest;
+
+  /// The theme read from the TV ("Your TV's theme", core/tv_theme.dart), not one this app ships. It goes back as it
+  /// came: keys and files this app doesn't know stay in it.
+  final bool fromTv;
+
+  /// Its id: one TV's theme at a time.
+  static const fromTvId = 'from-tv';
+
+  /// What the TV shows behind Home, for this app's own screens only (a layered scene made into one picture); null
+  /// means the theme's wallpaper file. Never sent.
+  final Uint8List? picture;
+
+  /// The TV's config.json byte for byte, watchlist and all: sent back when nothing in it changed.
+  final Uint8List? original;
+
+  /// The wallpaper as this app draws it and makes glass from it.
+  Uint8List? get wallpaper => picture ?? files['wallpaper.jpg'] ?? files['wallpaper.png'];
 
   /// Relative path on the TV (config.json, wallpaper.jpg, wallpapers/a.jpg) to its bytes. The manifest isn't sent.
   final Map<String, Uint8List> files;
@@ -74,10 +92,18 @@ class ThemePack {
       try {
         final keys = (jsonDecode(utf8.decode(config)) as Map<String, dynamic>).keys;
         final unknown = keys.where((k) => !knownKeys.contains(k)).toList();
-        if (unknown.isNotEmpty) problems.add('config.json has keys this app does not know: ${unknown.join(', ')}.');
+        if (unknown.isNotEmpty && !fromTv)
+          problems.add('config.json has keys this app does not know: ${unknown.join(', ')}.');
       } catch (_) {
         problems.add('config.json is not valid JSON.');
       }
+    }
+    if (fromTv) {
+      // It was on the TV already: only what this app would write where is checked, not what the TV had in it.
+      for (final f in files.keys) {
+        if (!Installer.managed(f)) problems.add('$f is not a file a theme may carry.');
+      }
+      return problems;
     }
     for (final f in fontFiles) {
       if (!files.containsKey(f) && !onTv.contains(f)) {
@@ -223,6 +249,7 @@ class ThemePack {
     'watchlist',
     'watchlist_heading',
     'watchlist_items',
+    'watchlist_effects',
     'watchlist_remove',
     'watchlist_remove_hold',
     'mood_deck',
@@ -236,4 +263,36 @@ class ThemePack {
     'keep_watching',
     'keep_watching_heading',
   };
+}
+
+/// What a theme's config puts behind Home, as the launcher reads it (Config.java, SceneLayers).
+abstract final class ThemePicture {
+  static const layerNames = ['sky', 'clouds', 'far', 'front'];
+
+  /// scene: the layers drawn over the wallpaper, by name; empty without a scene.
+  static Map<String, String> layers(Map<String, Object?> config) {
+    final s = config['scene'];
+    if (s is! Map) return const {};
+    return {
+      for (final n in layerNames)
+        if (s[n] case final String f when f.trim().isNotEmpty) n: f.trim(),
+    };
+  }
+
+  /// The wallpaper file under the scene: the first of wallpapers/, else the one the config names, else wallpaper.jpg
+  /// or .png; null when the wallpaper is off or there is none.
+  static String? file(Map<String, Object?> config, Iterable<String> files) {
+    final w = config['wallpaper'];
+    if (w == false) return null;
+    final turning = [
+      for (final f in files)
+        if (f.startsWith('wallpapers/') && !f.endsWith('.txt')) f,
+    ]..sort();
+    if (turning.isNotEmpty) return turning.first;
+    if (w is String && files.contains(w.trim())) return w.trim();
+    for (final f in const ['wallpaper.jpg', 'wallpaper.png']) {
+      if (files.contains(f)) return f;
+    }
+    return null;
+  }
 }

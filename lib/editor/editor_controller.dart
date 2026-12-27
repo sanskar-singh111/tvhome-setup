@@ -30,6 +30,11 @@
 // The Weather page edits weather_city (weather_look.dart): a place found by name with Open-Meteo's geocoding, as the
 // launcher finds it (weather_places.dart), written only as the name the launcher needs. With the screensaver's big
 // clock, the weather can show under it too (screensaver "clock_weather").
+//
+// Start from this TV: the editor opens on what the TV has (loadFromTv, core/tv_theme.dart). A look of its own becomes
+// a theme among the picks, kept key for key and file for file, so changing one thing changes only that; its watchlist
+// and mood cards go to the Watchlist and Moods pages. Put on TV then says what it last read: when the TV has something
+// else by now, nothing is written, and the editor offers to load it again with the changes made here kept.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
@@ -45,9 +50,11 @@ import 'package:flutter/services.dart' show AssetBundle, FontLoader, rootBundle;
 import '../core/font_file.dart';
 import '../core/glass.dart';
 import '../core/theme_pack.dart';
+import '../core/tv_theme.dart';
 import '../core/watchlist.dart';
 import '../core/weather_places.dart';
 import '../setup/setup_controller.dart';
+import '../ui/wallpaper_tone.dart' show measureLuminance;
 import 'app_art_images.dart';
 import 'app_colour.dart';
 import 'clock_look.dart';
@@ -56,6 +63,7 @@ import 'font_look.dart';
 import 'glass_maker.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
+import 'tv_picture.dart';
 import 'wallpaper_photo.dart';
 import 'watchlist_state.dart';
 import 'weather_look.dart';
@@ -137,6 +145,9 @@ const adjustments = [
 
 enum SendState { idle, sending, sent, failed }
 
+/// Reading the TV's own theme: not asked for (no TV), being read, read, or it couldn't be.
+enum TvLoad { none, reading, ready, failed }
+
 /// The editor's pages: the theme and its Adjust controls, the dock's apps, the wallpaper, the clock and the screensaver.
 enum EditorPage { theme, dock, wallpaper, clock, fonts, screensaver, weather, watchlist, moods }
 
@@ -213,6 +224,7 @@ class EditorController extends ChangeNotifier {
     // What setup just put on the TV counts as already there; a TV that kept its own theme has none of ours.
     _onTv = setup.keepingTheme ? null : _key();
     _onTvConfig = setup.keepingTheme ? null : _sentConfig();
+    _onTvTheme = theme.manifest.id;
     setup.addListener(_syncArt);
     _syncArt();
   }
@@ -245,6 +257,7 @@ class EditorController extends ChangeNotifier {
     }
     _photos.clear();
     photoShown.dispose();
+    loadState.dispose();
     watch.removeListener(_watchChanged);
     watch.dispose();
     super.dispose();
@@ -275,6 +288,209 @@ class EditorController extends ChangeNotifier {
 
   /// The config.json the TV has from here (or from setup), to say what Put on TV changes.
   Map<String, Object?>? _onTvConfig;
+
+  /// The theme it was, and the photos in it (_photoMark by slot).
+  String? _onTvTheme;
+  Map<PhotoSlot, String> _onTvPhotos = {};
+
+  // ---- Start from this TV ----
+
+  /// Where reading stands, for what shows in place of the editor meanwhile.
+  final loadState = ValueNotifier<TvLoad>(TvLoad.none);
+  TvLoad get tvLoad => loadState.value;
+
+  /// Reading again failed, but the theme read before is still here to go on with.
+  bool get canKeepEditing => _loaded;
+  bool _loaded = false;
+
+  void keepEditing() {
+    if (_loaded && tvLoad == TvLoad.failed) loadState.value = TvLoad.ready;
+  }
+
+  /// Putting the pick on would replace a theme of the TV's own.
+  bool get replacesTvTheme => _onTvTheme == ThemePack.fromTvId && !theme.fromTv;
+
+  /// While it's read: how many of the theme's files are here, of how many.
+  int filesHere = 0, filesOf = 0;
+
+  /// Why it couldn't be read, in words.
+  String? loadProblem;
+
+  /// The TV's theme as last read or sent: what Put on TV expects to find there. Null before it's read, and when the
+  /// TV doesn't let its folder be read.
+  TvTheme? _base;
+
+  /// Set when Put on TV found something else on the TV than it last read, and wrote nothing: what changed, in words.
+  List<String>? changedOnTv;
+
+  void forgetChange() {
+    changedOnTv = null;
+    notifyListeners();
+  }
+
+  /// Reads what the TV has into the editor. Changes made here that the TV doesn't have yet are kept on top. False
+  /// when it couldn't be read; nothing here changes then.
+  Future<bool> loadFromTv() async {
+    if (tvLoad == TvLoad.reading || !setup.canReadTvTheme) return false;
+    final mine = _onTvTheme == theme.manifest.id
+        ? _unsentLook()
+        : theme.fromTv
+        ? <String, Object>{} // an earlier theme of the TV's, which it no longer has
+        : null;
+    loadState.value = TvLoad.reading;
+    loadProblem = null;
+    filesHere = filesOf = 0;
+    notifyListeners();
+    await null; // the editor may be opening in a build: what follows tells the setup's listeners
+    try {
+      final t = await setup.lookAtTvTheme();
+      if (_disposed) return false;
+      if (t != null) {
+        await setup.readTvFiles(
+          t,
+          progress: (have, of) {
+            filesHere = have;
+            filesOf = of;
+            if (!_disposed) notifyListeners();
+          },
+        );
+        if (_disposed) return false;
+        await _take(t, mine);
+      } else {
+        setup.log.add('editor: the TV\'s theme can\'t be read here');
+      }
+      if (_disposed) return false;
+      _base = t;
+      changedOnTv = null;
+      send = SendState.idle;
+      sendMessage = null;
+      _loaded = true;
+      _changedLocally();
+      loadState.value = TvLoad.ready;
+      return true;
+    } catch (e) {
+      setup.log.add('editor: the TV\'s theme wasn\'t loaded: $e');
+      if (_disposed) return false;
+      loadState.value = TvLoad.failed;
+      loadProblem = setup.connected
+          ? 'The TV\'s theme couldn\'t be read. Nothing on the TV has changed.'
+          : 'The TV isn\'t connected, so its theme couldn\'t be read. Check that it\'s on.';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  static const _pictureKeys = {'glass_strip', 'glass_rim', ClockGlass.key};
+
+  /// The look's keys changed here since the TV last had them, with what they are here.
+  Map<String, Object> _unsentLook() {
+    final was = _onTvConfig;
+    if (was == null) return {};
+    final now = _sentConfig();
+    return {
+      for (final e in now.entries)
+        if (e.value != null &&
+            !WatchlistKeys.configKeys.contains(e.key) &&
+            !_pictureKeys.contains(e.key) &&
+            canonicalJson(e.value) != canonicalJson(was[e.key]))
+          e.key: e.value!,
+    };
+  }
+
+  /// Makes the editor show [t], with [mine] on top; null keeps the theme picked here, which isn't the TV's.
+  Future<void> _take(TvTheme t, Map<String, Object>? mine) async {
+    final shipped = t.shippedLook(setup.env.themes);
+    ThemePack? own;
+    var luminance = 0.5;
+    if (shipped == null && !t.isEmpty) {
+      final picture = await tvPicture(t.config, t.files, HomeLook.fromConfig(t.config).background);
+      try {
+        luminance = await measureLuminance(picture);
+      } catch (_) {}
+      await _loadTvFonts(t);
+      own = ThemePack(
+        const ThemeManifest(
+          id: ThemePack.fromTvId,
+          name: 'Your TV',
+          description: 'The theme this TV has.',
+          format: ThemeManifest.currentFormat,
+          minLauncher: '0',
+          licences: {},
+        ),
+        {
+          for (final e in t.files.entries)
+            if (e.key != 'config.json' && !t.watchFiles.contains(e.key)) e.key: e.value,
+          'config.json': _encode(t.lookConfig),
+        },
+        fromTv: true,
+        picture: picture,
+        original: t.configBytes,
+      );
+    }
+    if (_disposed) return;
+    final from = theme.manifest.id;
+    final select = mine == null ? theme : own ?? shipped ?? theme;
+    final id = select.manifest.id;
+    // The TV's own theme is a new one now: what was measured or typed for the last goes.
+    _themeClock.remove(ThemePack.fromTvId);
+    _measuring.remove(ThemePack.fromTvId);
+    _typing.removeWhere((k, _) => k.startsWith('${ThemePack.fromTvId}/'));
+    if (mine != null) {
+      // Photos already on the TV are in its theme now; one that isn't goes along.
+      for (final slot in PhotoSlot.values) {
+        final key = _slotKey(from, slot), p = _photos[key];
+        if (p == null) continue;
+        if (_photoMark(p) == _onTvPhotos[slot]) {
+          if (select.fromTv) _dropPhoto(key);
+        } else if (id != from) {
+          _photos.remove(key);
+          _photos[_slotKey(id, slot)] = p;
+        }
+      }
+      final base = select.config;
+      _overrides[id] = {
+        for (final e in mine.entries)
+          if (canonicalJson(base[e.key]) != canonicalJson(e.value)) e.key: e.value,
+      };
+      if (_fontsChosen.remove(from) case final chosen? when mine.isNotEmpty) _fontsChosen[id] = chosen;
+      if (mine.isNotEmpty) setup.log.add('editor: kept ${mine.length} changes made here: ${mine.keys.join(', ')}');
+    }
+    final watchOnTv = watch.takeFromTv(t, setup.tvId!);
+    setup.useTvTheme(own, select: select, luminance: luminance);
+    photoShown.value++;
+    final shown = own ?? shipped;
+    _onTvTheme = shown?.manifest.id;
+    _onTvPhotos = {};
+    _onTvConfig = t.config;
+    _onTv = shown == null ? null : _keyOf(shown.manifest.id, const {}, watchOnTv);
+    setup.fileCache.keepOnly({...t.themeSums.values, ...?watch.data.tv?.files.values});
+  }
+
+  /// The theme's fonts, so the mini TV draws the TV's words in them.
+  Future<void> _loadTvFonts(TvTheme t) async {
+    TvFonts.forgetAll();
+    for (final e in t.files.entries) {
+      if (!e.key.startsWith('fonts/') || TvFont.files.containsKey(e.key)) continue;
+      FontFileInfo? info;
+      try {
+        info = FontFile.inspect(e.value);
+      } on FontProblem {
+        if (!FontFile.wellFormed(e.value)) continue; // the launcher wouldn't use it either
+      }
+      final own = info != null && info.path == e.key;
+      if (own && OwnFonts.bytesOf(e.key) != null) continue;
+      final family = own ? OwnFonts.familyOf(e.key) : 'TvTheme-${t.sums[e.key]}';
+      try {
+        await (FontLoader(family)..addFont(Future.value(ByteData.sublistView(e.value)))).load();
+      } catch (_) {
+        continue;
+      }
+      own ? OwnFonts.remember(info, e.value) : TvFonts.remember(e.key, family: family, info: info);
+    }
+  }
+
+  static Uint8List _encode(Map<String, Object?> config) =>
+      Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(config)));
 
   EditorPage page = EditorPage.theme;
 
@@ -352,13 +568,11 @@ class EditorController extends ChangeNotifier {
   /// person's own photo once it's prepared for its crop, none when the wallpaper is off; the background; the dim.
   ({String key, GlassSource source}) _glassSourceOf(HomeLook look, {ThemePhoto? photo}) {
     final jpeg = photo?.prepared?.jpeg;
-    final bytes = !look.wallpaper && photo == null
-        ? null
-        : jpeg ?? theme.files['wallpaper.jpg'] ?? theme.files['wallpaper.png'];
+    final bytes = !look.wallpaper && photo == null ? null : jpeg ?? theme.wallpaper;
     final bg = look.background.toARGB32() & 0xFFFFFF;
     return (
       key:
-          '${theme.manifest.id}:${jpeg == null ? '-' : _photoKey(photo!)}:${bytes != null}:$bg:'
+          '${theme.manifest.id}${theme.fromTv ? identityHashCode(theme) : ''}:${jpeg == null ? '-' : _photoKey(photo!)}:${bytes != null}:$bg:'
           '${look.wallpaperDim}',
       source: GlassSource(wallpaper: bytes, background: bg, dim: look.wallpaperDim),
     );
@@ -374,8 +588,30 @@ class EditorController extends ChangeNotifier {
   /// theme's are the bytes this app makes, test/glass_test.dart).
   String? _themeKey(String Function(HomeLook look) more) {
     if (photo != null) return null;
-    final look = HomeLook.fromConfig(theme.config);
+    final look = HomeLook.fromConfig(_shownConfig(theme, theme.config));
     return '${_glassSourceOf(look).key}:${more(look)}';
+  }
+
+  /// [c] as this app draws it: a theme from the TV whose scene stands behind Home shows it as its wallpaper.
+  Map<String, Object?> _shownConfig(ThemePack t, Map<String, Object?> c) =>
+      t.fromTv && c['wallpaper'] == false && ThemePicture.layers(c).isNotEmpty ? {...c, 'wallpaper': true} : c;
+
+  /// The TV's own theme with its dock's glass, or its clock's, as the TV has it: its own pictures and keys stay, word
+  /// for word, whoever made them.
+  bool get _dockGlassAsOnTv {
+    if (!theme.fromTv || photo != null) return false;
+    final now = HomeLook.fromConfig(config), was = HomeLook.fromConfig(_shownConfig(theme, theme.config));
+    if (now.glass.panel != was.glass.panel) return false;
+    String key(HomeLook l) => '${_glassSourceOf(l).key}:${l.glass.pictureKey(dim: l.wallpaperDim)}';
+    return !now.glass.panel || key(now) == key(was);
+  }
+
+  bool get _clockGlassAsOnTv {
+    if (!theme.fromTv || photo != null) return false;
+    final c = config, was = _shownConfig(theme, theme.config);
+    if (ClockGlass.wanted(c) != ClockGlass.wanted(was)) return false;
+    return !ClockGlass.wanted(c) ||
+        _glassSourceOf(HomeLook.fromConfig(c)).key == _glassSourceOf(HomeLook.fromConfig(was)).key;
   }
 
   GlassJob<GlassFiles>? _dockGlassJob() {
@@ -416,11 +652,12 @@ class EditorController extends ChangeNotifier {
 
   /// Whether the look has glass whose picture isn't made for it as it is now (being made, or it couldn't be).
   bool get glassMissing =>
-      (_dockGlassJob() != null && _dockGlass.current == null) ||
-      (_clockGlassJob() != null && _clockGlass.current == null);
+      (!_dockGlassAsOnTv && _dockGlassJob() != null && _dockGlass.current == null) ||
+      (!_clockGlassAsOnTv && _clockGlassJob() != null && _clockGlass.current == null);
 
   /// Waits for every glass picture of the look as it is now: Put on TV.
-  Future<void> glassReady() => Future.wait([_dockGlass.ready(), _clockGlass.ready()]);
+  Future<void> glassReady() =>
+      Future.wait([if (!_dockGlassAsOnTv) _dockGlass.ready(), if (!_clockGlassAsOnTv) _clockGlass.ready()]);
 
   /// The glass dock on or off: icon_dock with plain_focus (no band and no focus glass, which a glass panel replaces),
   /// glass at full when the theme had none, and more_apps with library_button. Off brings the buttons at the top
@@ -577,7 +814,8 @@ class EditorController extends ChangeNotifier {
   }
 
   /// Any theme's config.json with the changes made to it here.
-  Map<String, Object?> configOf(ThemePack t) => {...t.config, ...?_overrides[t.manifest.id], ...watch.config};
+  Map<String, Object?> configOf(ThemePack t) =>
+      _shownConfig(t, {...t.config, ...?_overrides[t.manifest.id], ...watch.config});
 
   /// The TV's apps as the launcher would order them, by the TV's own labels (and, from launcher 2.9, exactly the apps
   /// its Home shows), the edited dock first, each with its glow colour: worked out again only when one of those
@@ -959,7 +1197,7 @@ class EditorController extends ChangeNotifier {
     final t = theme, id = t.manifest.id;
     final known = _themeClock[id];
     if (known != null || !_measuring.add(id)) return known;
-    final bytes = t.files['wallpaper.jpg'] ?? t.files['wallpaper.png'];
+    final bytes = t.wallpaper;
     if (bytes == null) return _themeClock[id] = Uint8List(0);
     () async {
       try {
@@ -994,20 +1232,27 @@ class EditorController extends ChangeNotifier {
       ...watch.config,
       if (_photos.containsKey(theme.manifest.id)) 'wallpaper': true,
     };
+    // A scene stands in front of the wallpaper: with a photo in its place it goes, and Reset brings it back.
+    if (theme.fromTv && _photos.containsKey(theme.manifest.id)) c.removeWhere((k, _) => _sceneKeys.contains(k));
     // The glass pictures go with a panel, made for this look; a theme's own stay with its own look. Without either,
     // the keys go (the launcher draws no panel without its strip, as before).
     // Only pictures made for the look as it is now are named: before they're made (Put on TV waits for them), or if
     // they couldn't be, the keys go and the TV shows no panel or plain digits, never glass of an earlier wallpaper.
     final k = GlassLook.keys;
-    c.remove(k.strip);
-    c.remove(k.rim);
-    if (_dockGlass.current != null) {
-      c[k.strip] = GlassLook.stripFile;
-      c[k.rim] = GlassLook.rimFile;
+    if (!_dockGlassAsOnTv) {
+      c.remove(k.strip);
+      c.remove(k.rim);
+      if (_dockGlass.current != null) {
+        c[k.strip] = GlassLook.stripFile;
+        c[k.rim] = GlassLook.rimFile;
+      }
     }
-    if (ClockGlass.wanted(c)) c[ClockGlass.key] = _clockGlass.current != null ? ClockGlass.file : '';
+    if (ClockGlass.wanted(c) && !_clockGlassAsOnTv)
+      c[ClockGlass.key] = _clockGlass.current != null ? ClockGlass.file : '';
     return c;
   }
+
+  static const _sceneKeys = {'scene', 'weather_scene'};
 
   /// The screensaver's photo when it's to be sent: the screensaver shows the slideshow and there is one.
   ThemePhoto? get _sentSaverPhoto => saverLook.mode == 'slideshow' ? photoIn(PhotoSlot.screensaver) : null;
@@ -1019,18 +1264,18 @@ class EditorController extends ChangeNotifier {
   static AssetBundle fontAssets = rootBundle;
 
   /// Reads the font files the edited theme needs, so [draft] has them; Put on TV waits for this.
-  Future<void> loadFonts() => _loadFonts(_sentConfig());
+  Future<void> loadFonts() => _loadFonts(_sentConfig(), theme.fromTv ? theme.files.keys.toSet() : const {});
 
   /// Reads the font files [config] needs into [_fontBytes]. A font of the person's own is already in memory; one that
   /// isn't (never the case from this app) stops Put on TV here rather than send a theme that names a missing file.
-  static Future<void> _loadFonts(Map<String, Object?> config) async {
+  static Future<void> _loadFonts(Map<String, Object?> config, Set<String> have) async {
     for (final f in FontKeys.appFilesFor(config)) {
-      if (_fontBytes.containsKey(f)) continue;
+      if (_fontBytes.containsKey(f) || have.contains(f)) continue;
       final data = await fontAssets.load(TvFont.files[f]!);
       _fontBytes[f] = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
     }
     for (final f in FontKeys.ownFilesFor(config)) {
-      if (OwnFonts.bytesOf(f) == null) throw StateError('$f isn\'t in memory');
+      if (OwnFonts.bytesOf(f) == null && !have.contains(f)) throw StateError('$f isn\'t in memory');
     }
   }
 
@@ -1041,35 +1286,59 @@ class EditorController extends ChangeNotifier {
     final config = _sentConfig();
     final jpeg = photo?.prepared?.jpeg;
     final saver = _sentSaverPhoto?.prepared?.jpeg;
-    final glass = config.containsKey(GlassLook.keys.strip) ? _dockGlass.current : null;
-    final clockGlass = config[ClockGlass.key] == ClockGlass.file ? _clockGlass.current : null;
+    final glass = config.containsKey(GlassLook.keys.strip) && !_dockGlassAsOnTv ? _dockGlass.current : null;
+    final clockGlass = config[ClockGlass.key] == ClockGlass.file && !_clockGlassAsOnTv ? _clockGlass.current : null;
+    // The TV's own theme goes back as it came: its glass while the look is its own, its fonts, its config.json byte
+    // for byte when nothing in it changed.
+    final t = theme, tv = theme.fromTv;
+    final keptGlass = {
+      if (_dockGlassAsOnTv) ...{GlassLook.stripFile, GlassLook.rimFile},
+      if (_clockGlassAsOnTv) ClockGlass.file,
+    };
+    final goneFonts = tv ? FontKeys.ownFilesFor(t.config).difference(FontKeys.ownFilesFor(config)) : const <String>{};
+    final scene = tv && jpeg != null ? ThemePicture.layers(t.config).values.toSet() : const <String>{};
+    final original = tv ? t.original : null;
+    final same = original != null && canonicalJson(jsonDecode(utf8.decode(original))) == canonicalJson(config);
     return ThemePack(theme.manifest, {
       for (final e in theme.files.entries)
-        if ((jpeg == null || e.key != 'wallpaper.png') &&
+        if ((jpeg == null || (e.key != 'wallpaper.png' && !e.key.startsWith('wallpapers/'))) &&
             (saver == null || e.key != SaverKeys.photoFile) &&
-            !_glassFiles.contains(e.key))
+            (!_glassFiles.contains(e.key) || keptGlass.contains(e.key)) &&
+            !goneFonts.contains(e.key) &&
+            !scene.contains(e.key))
           e.key: e.value,
       if (glass != null) ...{GlassLook.stripFile: glass.strip, GlassLook.rimFile: glass.rim},
       ClockGlass.file: ?clockGlass,
-      'config.json': Uint8List.fromList(utf8.encode(const JsonEncoder.withIndent('  ').convert(config))),
+      'config.json': same ? original : _encode(config),
       'wallpaper.jpg': ?jpeg,
       SaverKeys.photoFile: ?saver,
-      for (final f in FontKeys.appFilesFor(config)) f: ?_fontBytes[f],
+      for (final f in FontKeys.appFilesFor(config))
+        if (!tv || !t.files.containsKey(f)) f: ?_fontBytes[f],
       for (final f in FontKeys.ownFilesFor(config))
         if (OwnFonts.bytesOf(f) case final b?) f: Uint8List.fromList(b),
       ...watch.files,
-    });
+    }, fromTv: tv);
   }
 
   /// The glass pictures: only those made for the look as it is now go, never the theme's own for another look.
   static const _glassFiles = {GlassLook.stripFile, GlassLook.rimFile, ClockGlass.file};
 
-  String _key() {
-    final p = photo, sp = _sentSaverPhoto;
-    return '${theme.manifest.id}:${jsonEncode(Map.fromEntries([..._mine.entries]..sort((a, b) => a.key.compareTo(b.key))))}'
-        ':${jsonEncode(watch.config)}'
-        '${p == null ? '' : ':photo ${p.id} ${p.crop}'}${sp == null ? '' : ':saver ${sp.id} ${sp.crop}'}';
-  }
+  String _key() => _keyOf(theme.manifest.id, _mine, watch.config, photo: photo, saver: _sentSaverPhoto);
+
+  static String _keyOf(
+    String themeId,
+    Map<String, Object> mine,
+    Map<String, Object> watch, {
+    ThemePhoto? photo,
+    ThemePhoto? saver,
+  }) =>
+      '$themeId:${canonicalJson(mine)}:${_watchJson[watch] ??= canonicalJson(watch)}'
+      '${photo == null ? '' : ':photo ${_photoMark(photo)}'}${saver == null ? '' : ':saver ${_photoMark(saver)}'}';
+
+  /// The lists' JSON, made once for each config they make.
+  static final _watchJson = Expando<String>();
+
+  static String _photoMark(ThemePhoto p) => '${p.id} ${p.crop}';
 
   /// Whether the TV shows something other than what's on screen here: the theme, or the TV's 12 or 24-hour setting.
   bool get unsent => _key() != _onTv || timeUnsent;
@@ -1083,10 +1352,19 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> putOnTv() async {
-    if (send == SendState.sending) return;
+  /// Puts the theme as edited on the TV. When the TV has something else by now than what was last read from it,
+  /// nothing is written and [changedOnTv] says what; [anyway] puts it on over that.
+  Future<void> putOnTv({bool anyway = false}) async {
+    if (send == SendState.sending || tvLoad == TvLoad.reading) return;
+    if (_base == null && tvLoad != TvLoad.ready && setup.canReadTvTheme && !await loadFromTv()) {
+      send = SendState.failed;
+      sendMessage = loadProblem;
+      notifyListeners();
+      return;
+    }
     send = SendState.sending;
     sendMessage = null;
+    changedOnTv = null;
     notifyListeners();
     // A photo goes as the picture made for its crop: made now if the crop has only just settled.
     final p = photo;
@@ -1101,14 +1379,7 @@ class EditorController extends ChangeNotifier {
         return;
       }
     }
-    // Titles taken off on the TV (held OK there) come off the list here first, so this Put on TV doesn't bring them
-    // back; the TV's list of them is emptied once this one has arrived.
     await watch.settled();
-    final tvRemovals = watch.on && watch.setting<bool>(WatchlistKeys.watchlist, false)
-        ? await setup.tvWatchlistRemovals()
-        : const <String>{};
-    final dropped = watch.dropRemoved(tvRemovals);
-    if (dropped > 0) setup.log.add('editor: $dropped watchlist titles were taken off on the TV');
     try {
       await loadFonts();
     } catch (e) {
@@ -1152,21 +1423,57 @@ class EditorController extends ChangeNotifier {
     }
     final use24h = timeUnsent ? _use24h : null;
     if (use24h != null) setup.log.add('editor: the TV\'s clock to ${use24h ? 24 : 12}-hour time');
-    final r = await setup.putThemeOnTv(draft(), use24h: use24h, keepOwnFontsIn: fontPlacesToKeep);
+    final base = _base;
+    final r = await setup.putThemeOnTv(
+      draft(),
+      use24h: use24h,
+      keepOwnFontsIn: fontPlacesToKeep,
+      expect: anyway || base == null ? null : TvTheme.mark(base.sums),
+    );
+    if (r.changed) {
+      await _seeWhatChanged(base!);
+      return;
+    }
     final error = r.error;
-    send = error == null ? SendState.sent : SendState.failed;
-    sendMessage = error ?? keptFontsLine(r.keptFonts.keys) ?? removedLine(dropped);
-    if (error == null && tvRemovals.isNotEmpty) await setup.clearTvWatchlistRemovals();
     if (error == null) {
+      // The TV's own list of titles taken off there: they are off this one, or on it again on purpose.
+      if (r.sums?.containsKey(TvTheme.removedFile) ?? false) await setup.clearTvWatchlistRemovals();
       _onTv = key;
-      _onTvConfig = r.keptFonts.isEmpty
+      _onTvTheme = theme.manifest.id;
+      _onTvPhotos = {
+        if (p != null) PhotoSlot.wallpaper: _photoMark(p),
+        if (_sentSaverPhoto case final sp?) PhotoSlot.screensaver: _photoMark(sp),
+      };
+      final now = _onTvConfig = r.keptFonts.isEmpty
           ? sent
           : {
               ...sent,
               FontKeys.fonts: {if (sent[FontKeys.fonts] case final Map f) ...f, ...r.keptFonts},
             };
+      if (r.sums case final sums?) {
+        _base = TvTheme(
+          package: setup.env.launcher.package,
+          sums: {...sums}..remove(TvTheme.removedFile),
+          configBytes: _encode(now),
+        );
+      }
+      if (setup.tvId case final id?) watch.sentTo(id, now);
     }
+    send = error == null ? SendState.sent : SendState.failed;
+    sendMessage = error ?? keptFontsLine(r.keptFonts.keys);
     notifyListeners();
+  }
+
+  /// Put on TV wrote nothing: reads what the TV has now, to say what changed.
+  Future<void> _seeWhatChanged(TvTheme base) async {
+    var words = const <String>[];
+    try {
+      words = (await setup.lookAtTvTheme())?.changesSince(base) ?? const [];
+    } catch (_) {}
+    setup.log.add('editor: not sent, changed on the TV: ${words.join(', ')}');
+    changedOnTv = words;
+    send = SendState.idle;
+    if (!_disposed) notifyListeners();
   }
 
   /// The font places the person hasn't chosen a font for in this theme since the app started: where a font of their
@@ -1180,12 +1487,6 @@ class EditorController extends ChangeNotifier {
   final Map<String, Set<FontPlace>> _fontsChosen = {};
 
   void _choseFont(FontPlace p) => _fontsChosen.putIfAbsent(theme.manifest.id, () => {}).add(p);
-
-  /// The line Put on TV says when titles taken off the watchlist on the TV came off the list here too.
-  static String? removedLine(int n) => n == 0
-      ? null
-      : 'On your TV now. ${n == 1 ? 'The title' : 'The $n titles'} you took off the watchlist on the TV '
-            '${n == 1 ? 'is' : 'are'} off the list here too.';
 
   /// The one line Put on TV says when it kept an own font already on the TV, or null when it kept none.
   static String? keptFontsLine(Iterable<String> placeKeys) {
@@ -1317,13 +1618,22 @@ class EditorController extends ChangeNotifier {
     }
   }
 
+  Object? _themeFontEntry(FontPlace place) {
+    final f = theme.config[FontKeys.fonts];
+    return f is Map ? f[place.key] : null;
+  }
+
+  /// The theme's own font for [place], to go back to; null when it names none of its own.
+  PlaceFont? themeFontIn(FontPlace place) {
+    final f = FontKeys.pickOf(theme.config[FontKeys.fonts], place);
+    return f?.font == TvFont.theme ? f : null;
+  }
+
   /// fonts with its [place] for [font] on the [big] or small clock, its other places as they are. The theme's own
   /// font keeps the theme's entry.
   void _putFont(FontPlace place, PlaceFont font, {required bool big}) {
     final current = config[FontKeys.fonts];
-    final enc = font.font == TvFont.theme
-        ? (current is Map ? current[place.key] : null)
-        : FontKeys.encode(font, place, big: big);
+    final enc = font.font == TvFont.theme ? _themeFontEntry(place) : FontKeys.encode(font, place, big: big);
     final next = <String, Object?>{
       if (current is Map)
         for (final e in current.entries)
@@ -1359,9 +1669,9 @@ class EditorController extends ChangeNotifier {
   /// Every place's font as edited.
   FontLook get fontLook => _derived.fonts;
 
-  /// Sets [place] to [font]. A free font or an own one the theme already has; the theme's own font is only ever kept.
+  /// Sets [place] to [font]. A free font or an own one the theme already has; the theme's own font only where the theme has it.
   void setPlaceFont(FontPlace place, PlaceFont font) {
-    if (font.font == TvFont.theme) return;
+    if (font.font == TvFont.theme && themeFontIn(place) != font) return;
     if (font.font == TvFont.clockDigits && place != FontPlace.clock) return;
     if (font.font == TvFont.own && !ownFonts.contains(font.file)) return;
     // Only the kind goes to the log: never an own font's name.

@@ -63,7 +63,7 @@ Future<bool> confirmLeaveEditor(BuildContext context, EditorController e) async 
   final String body;
   if (c.demo) {
     body = 'You go back to Find TV. Nothing changes on any TV.';
-  } else if (e.unsent && !c.keepingTheme) {
+  } else if (e.unsent && !c.keepingUnread && e.tvLoad != TvLoad.reading && e.tvLoad != TvLoad.failed) {
     body = 'Your TV keeps what it shows now. The changes here that aren\'t on the TV yet are lost.';
   } else {
     body = 'Your TV keeps what it shows now. You can open the editor again from Your TV is ready.';

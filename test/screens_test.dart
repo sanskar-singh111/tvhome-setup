@@ -574,8 +574,9 @@ void main() {
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/12-editor-without-tv.png'));
   });
 
-  DemoController withOwnTheme(SetupStep step) => controllerAt(step)
-    ..existingPictures = const ExistingPictures(count: 281, kinds: ['mood cards', 'watchlist', 'logos', 'wallpapers']);
+  /// A TV that doesn't let the shell read its theme (one it can read: start_from_tv_screens_test.dart).
+  DemoController withOwnTheme(SetupStep step) =>
+      controllerAt(step)..existingPictures = const ExistingPictures.unreadable();
 
   // Every setup screen at the smallest window and at full size: nothing overflows, and every button under the card
   // (Back, the next step) is wholly on screen, however long the step's content. The pictures go to

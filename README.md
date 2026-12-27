@@ -103,8 +103,12 @@ TV Setup is careful with your TV. These rules are built in and covered by tests:
   TV. A retry never overwrites that backup.
 - **The TV's own Home is never removed.** It is only switched off once the new launcher has started and Home really
   opens it. **Undo everything** switches it back on.
-- **A theme you already had is kept.** If the TV already runs CleanYourTV's launcher with a theme of its own, TV Setup
-  asks before replacing it, saves it first, and Undo puts it back file by file.
+- **It starts from what your TV has.** If the TV already has a theme, from TV Setup on another phone or from
+  CleanYourTV's launcher, setup says what it found, keeps it unless you choose to start fresh, and the editor opens on
+  it: every setting, the dock, the watchlist and mood cards with their pictures, your fonts and your wallpaper.
+- **Nothing is replaced silently.** If the TV's theme changed since the app read it (another phone, or a title taken off
+  on the TV), Put on TV says what changed and sends nothing until you choose. Undo everything puts the first theme back
+  file by file.
 - **Changes that must not stop half way run as one command on the TV,** so a dropped Wi-Fi connection can't leave the
   TV without a Home screen. A setup that was cut off is offered again, and every step is safe to run twice.
 - **Only apps you installed** can be stopped or cleared from TV Monitor, and each action asks first.
@@ -127,7 +131,8 @@ text is in the app under **Privacy**.
   sign-in (Keychain on a Mac, Credential Manager on Windows, encrypted with an Android Keystore key on a phone). These
   never go into a file, the log or the TV.
 - **Kept in TV Setup's own folder:** how each TV was before setup (for Undo everything), the watchlist and its posters,
-  the TV's app pictures, and a log with no addresses, names or keys. Android's backup leaves all of it out.
+  pictures from the TV's theme and its apps, and a log with no addresses, names or keys. Android's backup leaves all of
+  it out.
 - **Sent only to the TV:** your own photos and fonts. Photos go as a fresh JPEG with no location, camera details or
   date.
 - **The only servers it talks to:** your TV on the home network; TMDB (`api.themoviedb.org`, `api.tmdb.org`,

@@ -24,6 +24,7 @@ import '../core/tv_shell.dart';
 import '../core/setup_log.dart';
 import '../core/theme_choice.dart';
 import '../core/theme_pack.dart';
+import '../core/tv_theme.dart';
 import '../editor/mini_apps.dart';
 
 enum SetupStep { findTv, allow, modelCheck, review, installing, done }
@@ -43,7 +44,7 @@ enum TaskStatus { waiting, running, done, failed }
 
 /// What the app needs from its surroundings: where to keep files, and the launcher it installs.
 /// This app's version, as in pubspec.yaml (a test checks they match); the exported log starts with it.
-const tvSetupVersion = '1.0.3';
+const tvSetupVersion = '1.0.4';
 
 class SetupEnvironment {
   const SetupEnvironment({
@@ -141,7 +142,11 @@ class SetupController extends ChangeNotifier {
   /// Pictures the TV's launcher already has that a theme apply would replace; null until looked at.
   ExistingPictures? existingPictures;
 
-  /// What the person chose for this TV's own theme, remembered across runs; null until asked.
+  /// The TV's own theme as found on Review changes (its config and what files it has, not the files yet); null when
+  /// there is none, or it can't be read.
+  TvTheme? foundTheme;
+
+  /// Keep and edit (the default when the TV has a theme) or start fresh; null when there is nothing to choose.
   ThemeChoice? themeChoice;
   final Map<String, TaskStatus> progress = {};
   String? failure;
@@ -526,9 +531,10 @@ class SetupController extends ChangeNotifier {
       appArt = const {};
       appLabels = const {};
       homeApps = null;
-      themeChoice = _choices.of(Installer.tvIdOf(info));
+      themeChoice = null;
       existingPictures = null;
-      if (themeChoice != null) log.add('theme choice remembered for this TV: ${themeChoice!.name}');
+      foundTheme = null;
+      tvTheme = null;
       if (env.launcherApk == null) log.add('model: this build has no launcher APK (assets/launcher/launcher.apk)');
       log.add(
         'model: ${info.manufacturer} ${info.model}, Android ${info.android} (sdk ${info.sdk}), '
@@ -679,12 +685,11 @@ class SetupController extends ChangeNotifier {
 
   /// Where backups (the TV's settings and its theme files) are kept on this computer.
   Directory get backupFolder => Directory('${env.supportFolder.path}/backups');
-  ThemeChoices get _choices => ThemeChoices(env.supportFolder);
 
   bool get keepingTheme => themeChoice == ThemeChoice.keep;
 
-  /// Ask before the first theme apply: the TV has pictures of its own and nobody has answered yet for this TV.
-  bool get needsThemeQuestion => themeChoice == null && (existingPictures?.worthAsking ?? false);
+  /// Keeping a theme this app can't read: the editor can't start from it, only replace it.
+  bool get keepingUnread => keepingTheme && tvTheme == null && !(existingPictures?.readable ?? true);
 
   Installer _makeInstaller() => Installer(
     tv: _link!,
@@ -699,33 +704,10 @@ class SetupController extends ChangeNotifier {
   List<PlannedChange> _plan() =>
       _installer!.plan(remoteSums: _remoteSums, keeping: keepingTheme ? existingPictures : null);
 
-  /// Looks at what the launcher holds now. Before setup that only matters when the launcher is already installed.
-  Future<void> lookForPictures() async {
-    final link = _link, p = profile;
-    if (link == null || !link.isOpen || p == null) return;
-    final launcherThere = p.info.installedLauncherVersion != null || step == SetupStep.done || editing;
-    if (!launcherThere) {
-      existingPictures = const ExistingPictures(count: 0, kinds: []);
-      return;
-    }
-    Map<String, String>? sums;
-    try {
-      sums = await (_installer ?? _makeInstaller()).remoteSums();
-    } catch (_) {
-      sums = null;
-    }
-    existingPictures = ExistingPictures.from(sums, env.themes);
-    log.add(
-      'theme on the TV: ${existingPictures!.readable ? '${existingPictures!.count} pictures of its own' : 'not readable'}',
-    );
-  }
-
-  /// Remembers the answer for this TV. Keeping it takes the theme out of setup's plan.
+  /// Keeping the TV's theme takes the picked one out of setup's plan.
   void answerTheme(ThemeChoice choice) {
-    final p = profile;
-    if (p == null) return;
+    if (profile == null) return;
     themeChoice = choice;
-    _choices.remember(Installer.tvIdOf(p.info), choice);
     log.add('theme choice for this TV: ${choice.name}');
     if (_link != null && _installer != null) {
       _installer = _makeInstaller();
@@ -757,6 +739,10 @@ class SetupController extends ChangeNotifier {
           _installer = counted.installer;
           _remoteSums = counted.sums;
           existingPictures = counted.pictures;
+          foundTheme = counted.found;
+          final worth = counted.pictures.worthAsking || (foundTheme?.worthKeeping(env.themes) ?? false);
+          themeChoice = worth ? themeChoice ?? ThemeChoice.keep : null;
+          _installer = _makeInstaller();
           break;
         } catch (e) {
           if (epoch != _epoch) return; // went Back: that connection is gone, and so is this count
@@ -781,24 +767,34 @@ class SetupController extends ChangeNotifier {
     }
   }
 
-  Future<({Installer installer, Map<String, String>? sums, ExistingPictures pictures})> _countForReview() async {
+  /// What the TV has: the theme of the launcher that is Home when it's another of the family (com.gathin.tvhome, TV
+  /// Studio's), since that is what the person sees today; else this launcher's own.
+  Future<({Installer installer, Map<String, String>? sums, ExistingPictures pictures, TvTheme? found})>
+  _countForReview() async {
     final installer = _makeInstaller();
     final p = profile!;
-    final sums = await installer.remoteSums();
+    final installed = p.info.installedLauncherVersion != null;
     final previous = p.previousLauncher;
-    ExistingPictures pictures;
-    if (p.info.installedLauncherVersion == null && previous != null) {
-      // The launcher that is Home now (com.gathin.tvhome): its theme is what the person sees today.
-      final theirs = await installer.remoteSumsOf(Installer.themeDirOf(previous));
-      pictures = ExistingPictures.from(theirs, env.themes, fromLauncher: previous);
+    if (previous != null) {
+      final theirs = await TvThemeReader.look(_link!, previous);
+      final pictures = ExistingPictures.from(theirs?.sums, env.themes, fromLauncher: previous);
       log.add('theme on the current launcher: ${pictures.count} pictures of its own');
-    } else if (p.info.installedLauncherVersion == null) {
-      pictures = const ExistingPictures(count: 0, kinds: []);
-    } else {
-      pictures = ExistingPictures.from(sums, env.themes);
-      log.add('theme on the TV: ${pictures.readable ? '${pictures.count} pictures of its own' : 'not readable'}');
+      if (!installed || pictures.worthAsking || (theirs?.worthKeeping(env.themes) ?? false)) {
+        return (
+          installer: installer,
+          sums: installed ? await installer.remoteSums() : null,
+          pictures: pictures,
+          found: theirs,
+        );
+      }
     }
-    return (installer: installer, sums: sums, pictures: pictures);
+    if (!installed) {
+      return (installer: installer, sums: null, pictures: const ExistingPictures(count: 0, kinds: []), found: null);
+    }
+    final ours = await TvThemeReader.look(_link!, env.launcher.package);
+    final pictures = ExistingPictures.from(ours?.sums, env.themes);
+    log.add('theme on the TV: ${pictures.readable ? '${pictures.count} pictures of its own' : 'not readable'}');
+    return (installer: installer, sums: ours?.sums, pictures: pictures, found: ours);
   }
 
   void chooseTheme(ThemePack t) {
@@ -953,6 +949,57 @@ class SetupController extends ChangeNotifier {
     }
   }
 
+  // ---- The TV's theme, for the editor ----
+
+  /// The TV's own theme as the editor took it in, first among the picks; null when the TV shows one of this app's
+  /// themes as it comes, or nothing was read.
+  ThemePack? tvTheme;
+
+  /// How bright what [tvTheme] shows behind Home is, as wallpaperLuminance has it for the shipped themes.
+  double tvLuminance = 0.5;
+
+  /// The themes to pick from: the TV's own, then this app's.
+  List<ThemePack> get themes => [?tvTheme, ...env.themes];
+
+  /// The editor took in [t] (null: the TV shows a shipped theme), and starts from [select].
+  void useTvTheme(ThemePack? t, {required ThemePack select, double luminance = 0.5}) {
+    tvTheme = t;
+    tvLuminance = luminance;
+    selectedTheme = select;
+    log.add('editor: starts from ${t == null ? 'the ${select.manifest.id} theme' : 'the TV\'s own theme'}');
+    _changed();
+  }
+
+  /// This TV, for what's kept about it on this device.
+  String? get tvId => profile == null ? null : Installer.tvIdOf(profile!.info);
+
+  /// Whether this setup has connected to a TV whose theme the editor can read.
+  bool get canReadTvTheme => !demo && _link != null && profile != null;
+
+  /// The launcher's theme as it is on the TV now; null when its folder can't be read. Reconnects first, and reads
+  /// again when the connection drops part way.
+  Future<TvTheme?> lookAtTvTheme() => _reading((link) => TvThemeReader.look(link, env.launcher.package));
+
+  /// Reads [t]'s files, those this device has kept from before without the TV.
+  Future<void> readTvFiles(TvTheme t, {void Function(int have, int of)? progress}) =>
+      _reading((link) => TvThemeReader.files(link, t, cache: fileCache, progress: progress));
+
+  late final fileCache = TvFileCache.inFolder(env.supportFolder);
+
+  Future<T> _reading<T>(Future<T> Function(TvLink link) read) async {
+    for (var attempt = 1; ; attempt++) {
+      await reconnectIfLost();
+      final link = _link;
+      if (link == null || !link.isOpen) throw const LinkDropped('not connected to the TV');
+      try {
+        return await read(link);
+      } catch (e) {
+        log.add('editor: reading the TV\'s theme stopped ($e)');
+        if (!isCutOff(e) || attempt >= countAttempts) rethrow;
+      }
+    }
+  }
+
   // ---- Editor ----
 
   /// The editor is open over the finished setup.
@@ -1007,13 +1054,6 @@ class SetupController extends ChangeNotifier {
     );
   }
 
-  /// The titles taken off the watchlist on the TV since the last Put on TV (watchlist_removed.json).
-  Future<Set<String>> tvWatchlistRemovals() async {
-    if (demo) return const {};
-    await reconnectIfLost();
-    return await _editorInstaller(selectedTheme)?.watchlistRemovals() ?? const {};
-  }
-
   /// Empties the TV's watchlist_removed.json once its titles are off the list.
   Future<void> clearTvWatchlistRemovals() async {
     try {
@@ -1026,15 +1066,24 @@ class SetupController extends ChangeNotifier {
   /// Puts [t] on the TV from the editor. [keepOwnFontsIn]: the font places the person didn't change, where a font of
   /// their own the TV already uses is kept (Installer.keepOwnFonts). Returns what went wrong, in words, or null, and
   /// the places whose own font was kept with what each says.
-  Future<({String? error, Map<String, Object?> keptFonts})> putThemeOnTv(
+  ///
+  /// [expect] is what the TV's theme was when it was last read: when it's something else by now, nothing is written
+  /// and [changed] is true. [sums] are the TV's files afterwards.
+  Future<({String? error, bool changed, Map<String, String>? sums, Map<String, Object?> keptFonts})> putThemeOnTv(
     ThemePack t, {
     bool? use24h,
     Set<String> keepOwnFontsIn = const {},
+    Map<String, String>? expect,
   }) async {
     await reconnectIfLost();
     final link = _link, p = profile;
     if (link == null || !link.isOpen || p == null) {
-      return (error: 'The TV isn\'t connected. Set it up again to reconnect.', keptFonts: const <String, Object?>{});
+      return (
+        error: 'The TV isn\'t connected. Set it up again to reconnect.',
+        changed: false,
+        sums: null,
+        keptFonts: const <String, Object?>{},
+      );
     }
     var kept = const <String, Object?>{};
     final i = Installer(
@@ -1052,7 +1101,7 @@ class SetupController extends ChangeNotifier {
         // A copy of what's there before the first change from the editor too. The first record wins, so this is
         // instant once setup has saved one.
         final b = await i.backup();
-        kept = await i.applyTheme(t, keepOwnFontsIn: keepOwnFontsIn);
+        kept = await i.applyTheme(t, keepOwnFontsIn: keepOwnFontsIn, expect: expect);
         if (use24h != null && use24h != tvUses24h) {
           // How the TV had it goes into the backup first, so Undo everything puts it back.
           await i.rememberTimeFormat(b);
@@ -1061,11 +1110,15 @@ class SetupController extends ChangeNotifier {
         }
       });
       log.add('editor: put ${t.manifest.id} on the TV');
-      return (error: null, keptFonts: kept);
+      return (error: null, changed: false, sums: i.sumsAfterApply, keptFonts: kept);
+    } on ThemeChangedOnTv {
+      return (error: null, changed: true, sums: null, keptFonts: const <String, Object?>{});
     } catch (e) {
       log.add('editor: put on TV failed: $e');
       return (
         error: e is StepFailed ? e.message : 'Put on TV stopped before the end. The TV keeps its last complete theme. Try again; Export log has the details.',
+        changed: false,
+        sums: null,
         keptFonts: const <String, Object?>{},
       );
     }

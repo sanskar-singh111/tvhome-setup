@@ -84,13 +84,13 @@ class _WatchlistPageState extends State<WatchlistPage> {
                     ),
                     const SizedBox(height: Space.xl),
                     TmdbKeySection(w: w, width: widget.width),
+                    if (w.hasKey) ...[const SizedBox(height: Space.xl), TmdbImportSection(w: w)],
                     if (w.on) ...[
                       const SizedBox(height: Space.xl),
-                      TmdbImportSection(w: w),
-                      const SizedBox(height: Space.xl),
+                      if (w.data.aside.isNotEmpty) ...[_Aside(w: w), const SizedBox(height: Space.xl)],
                       ControlRow(
                         label: 'Watchlist',
-                        detail: 'Your titles as posters, a screen under your apps: Down from the bottom row of apps goes to them',
+                        detail: 'Your titles, a screen under your apps: Down from the bottom row of apps goes to them',
                         control: GlassSwitch(
                           value: on,
                           label: 'Watchlist',
@@ -105,34 +105,36 @@ class _WatchlistPageState extends State<WatchlistPage> {
                             style: Type.bodySmall,
                           ),
                         ),
-                      const SizedBox(height: Space.l),
-                      Semantics(header: true, child: Text('Add a title', style: Type.label)),
-                      const SizedBox(height: Space.s),
-                      GlassField(
-                        controller: _query,
-                        hint: 'A film or show, like Dune',
-                        semanticLabel: 'Search TMDB for a title',
-                        width: widget.width,
-                        onChanged: w.search,
-                        onSubmitted: (q) => w.search(q, pause: Duration.zero),
-                      ),
-                      if (w.searching)
-                        const MarkLine(mark: Mark.waiting(), title: 'Looking it up on TMDB')
-                      else if (w.searchProblem case final p?)
-                        MarkLine(mark: const Mark.problem(), title: p),
-                      for (final t in w.results)
-                        Padding(
-                          padding: const EdgeInsets.only(top: Space.s),
-                          child: _Result(t: t, added: w.contains(t.key), onAdd: () => w.add(t)),
+                      if (w.hasKey) ...[
+                        const SizedBox(height: Space.l),
+                        Semantics(header: true, child: Text('Add a title', style: Type.label)),
+                        const SizedBox(height: Space.s),
+                        GlassField(
+                          controller: _query,
+                          hint: 'A film or show, like Dune',
+                          semanticLabel: 'Search TMDB for a title',
+                          width: widget.width,
+                          onChanged: w.search,
+                          onSubmitted: (q) => w.search(q, pause: Duration.zero),
                         ),
+                        if (w.searching)
+                          const MarkLine(mark: Mark.waiting(), title: 'Looking it up on TMDB')
+                        else if (w.searchProblem case final p?)
+                          MarkLine(mark: const Mark.problem(), title: p),
+                        for (final t in w.results)
+                          Padding(
+                            padding: const EdgeInsets.only(top: Space.s),
+                            child: _Result(t: t, added: w.contains(t.key), onAdd: () => w.add(t)),
+                          ),
+                      ],
                       const SizedBox(height: Space.xl),
                       Semantics(header: true, child: Text('Your watchlist', style: Type.label)),
                       const SizedBox(height: Space.xs),
                       Text(
                         w.titles.isEmpty
                             ? 'Nothing yet.'
-                            : '${w.titles.length} ${w.titles.length == 1 ? 'title' : 'titles'}, ${WatchlistKeys.perPage} '
-                                  'to a page on the TV. ${hold ? 'Touch and hold a title, then drag it' : 'Drag a title'} '
+                            : '${w.titles.length} ${w.titles.length == 1 ? 'title' : 'titles'}'
+                                  '${w.data.tv == null ? ', ${WatchlistKeys.perPage} to a page on the TV' : ''}. ${hold ? 'Touch and hold a title, then drag it' : 'Drag a title'} '
                                   'to move it.',
                         style: Type.bodySmall,
                       ),
@@ -193,7 +195,8 @@ class _WatchlistPageState extends State<WatchlistPage> {
                       const SizedBox(height: Space.l),
                       ControlRow(
                         label: 'Remove on the TV',
-                        detail: 'Hold OK on a title to take it off; the next Put on TV takes it off here too',
+                        detail:
+                            'Hold OK on a title to take it off; it comes off here the next time this app reads the TV',
                         control: GlassSwitch(
                           value: w.setting<bool>(WatchlistKeys.remove, false),
                           label: 'Remove on the TV',
@@ -215,11 +218,12 @@ class _WatchlistPageState extends State<WatchlistPage> {
                         ),
                       ],
                       const SizedBox(height: Space.s),
-                      Text(
-                        'OK on the TV opens the title\'s app at a search for it. Searching sends only what you type '
-                        'to TMDB, from this device; your key never goes to the TV.',
-                        style: Type.bodySmall,
-                      ),
+                      if (w.hasKey)
+                        Text(
+                          'OK on the TV opens the title\'s app at a search for it. Searching sends only what you type '
+                          'to TMDB, from this device; your key never goes to the TV.',
+                          style: Type.bodySmall,
+                        ),
                     ],
                     const SizedBox(height: Space.xl),
                     TmdbNotice(justWatch: w.on),
@@ -441,7 +445,8 @@ class _TmdbKeySectionState extends State<TmdbKeySection> {
         const SizedBox(height: Space.xs),
         if (!w.hasKey) ...[
           Text(
-            'The watchlist and the mood cards are off until you add a TMDB key. TMDB (The Movie Database) finds '
+            '${w.on ? 'Your TV\'s titles are here without a key; finding new ones needs a TMDB key.' : 'The watchlist and '
+                      'the mood cards are off until you add a TMDB key.'} TMDB (The Movie Database) finds '
             'titles and their posters; a key is the free code that lets this app ask it.',
             style: Type.bodySmall,
           ),
@@ -563,6 +568,42 @@ class _SavedKey extends StatelessWidget {
   }
 }
 
+/// Titles this device had before it took in the TV's list: add them, or let them go.
+class _Aside extends StatelessWidget {
+  const _Aside({required this.w});
+  final WatchlistState w;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = w.data.aside.length;
+    return GlassCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('$n ${n == 1 ? 'title' : 'titles'} from this device\'s own list', style: Type.label),
+          const SizedBox(height: 2),
+          Text(
+            '${n == 1 ? 'It isn\'t' : 'They aren\'t'} on this TV. Added, ${n == 1 ? 'it goes' : 'they go'} at the end.',
+            style: Type.bodySmall,
+          ),
+          const SizedBox(height: Space.m),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton(label: n == 1 ? 'Add it' : 'Add them', expand: true, onPressed: w.addAside),
+              ),
+              const SizedBox(width: Space.s),
+              Expanded(
+                child: AppButton.secondary(label: 'Let go', expand: true, onPressed: w.dropAside),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// A search result: title, year and kind, and Add (or that it's on the list).
 class _Result extends StatelessWidget {
   const _Result({required this.t, required this.added, required this.onAdd});
@@ -615,8 +656,8 @@ class _TitleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final app = StreamingApp.of(t.app);
-    final poster = w.pictures[t.key]?.poster;
+    final app = w.appNameOf(t);
+    final poster = w.pictureOf(t.key);
     final last = index == w.titles.length - 1;
     final status = w.fetching.contains(t.key)
         ? 'Fetching its poster'
@@ -624,7 +665,7 @@ class _TitleRow extends StatelessWidget {
         ? 'No poster yet'
         : app == null
         ? 'No app on the TV to open it'
-        : 'Opens in ${app.name}';
+        : 'Opens in $app';
     return Semantics(
       label: '${index + 1}. ${t.tmdb.title}${t.tmdb.year.isEmpty ? '' : ', ${t.tmdb.year}'}. $status',
       selected: picked,
@@ -697,7 +738,14 @@ class _TitleDetail extends StatelessWidget {
       for (final a in StreamingApp.all)
         if (onTv == null || onTv.contains(a.package) || a.package == t.app) a,
     ];
-    final moods = t.moodsShown;
+    final moods = w.data.moodsOf(t);
+    final theirs = w.data.tv != null && (t.tvKey != null || w.data.tv!.deckTitle(t.key) != null);
+    final cards = w.data.tv == null
+        ? Moods.pickable
+        : [
+            for (final c in w.cards)
+              if (c.name != Moods.anything) c.name,
+          ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(Space.s, Space.m, Space.s, Space.xs),
       child: Column(
@@ -719,21 +767,28 @@ class _TitleDetail extends StatelessWidget {
           const SizedBox(height: Space.m),
           Text('Moods', style: Type.label),
           const SizedBox(height: Space.xs),
-          Wrap(
-            spacing: Space.xs,
-            runSpacing: Space.xs,
-            children: [
-              for (final m in Moods.pickable)
-                _Chip(label: m, on: moods.contains(m), onTap: () => w.toggleMood(t.key, m)),
-            ],
-          ),
+          if (w.data.canHaveMoods(t))
+            Wrap(
+              spacing: Space.xs,
+              runSpacing: Space.xs,
+              children: [
+                for (final m in cards) _Chip(label: m, on: moods.contains(m), onTap: () => w.toggleMood(t.key, m)),
+              ],
+            ),
           const SizedBox(height: Space.xs),
           Text(
-            t.moods == null ? 'From its genres on TMDB. Every title is also in Anything at all.' : 'Chosen here.',
+            !w.data.canHaveMoods(t)
+                ? 'The TV has a cut-out of this one and no poster, so it can\'t go on a mood card. Remove it and add it '
+                      'again to give it a poster.'
+                : theirs
+                ? 'As your TV has it.'
+                : t.moods == null
+                ? 'From its genres on TMDB. Every title is also in Anything at all.'
+                : 'Chosen here.',
             style: Type.bodySmall,
           ),
           const SizedBox(height: Space.m),
-          if (t.moods != null) ...[
+          if (t.moods != null && !theirs) ...[
             Align(
               alignment: Alignment.centerLeft,
               child: AppButton.secondary(label: 'Moods from genres', onPressed: () => w.moodsFromGenres(t.key)),
