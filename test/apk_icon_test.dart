@@ -57,7 +57,8 @@ Future<({int width, int height, ui.Color Function(double x, double y) at})> pixe
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final made = File('test/fixtures/icon/icon.apk').readAsBytesSync();
-  final shipped = File('assets/launcher/launcher.apk').readAsBytesSync();
+  // Fetched by tool/fetch_launcher.sh and not in the repository, so CI's test job doesn't have it.
+  final launcher = File('assets/launcher/launcher.apk');
 
   test('the TV activity\'s adaptive icon, drawn full bleed: its two layers, a circle and a gradient', () async {
     final tv = _ApkTv(made);
@@ -75,6 +76,7 @@ void main() {
   });
 
   test('a picture at the highest density, read in a few pieces', () async {
+    final shipped = launcher.readAsBytesSync();
     final tv = _ApkTv(shipped);
     final art = await ApkIcon.read(tv, 'io.github.sanskar_singh111.tvhome', sdk: 31);
     expect(art, isA<PictureArt>());
@@ -82,7 +84,7 @@ void main() {
     expect(AppArt.pngSize(png), (width: 192, height: 192));
     expect(tv.sent, lessThan(shipped.length ~/ 2));
     expect(tv.commands.every((c) => c.startsWith(RegExp('pm path |stat -c %s |dd if='))), isTrue, reason: 'only reads');
-  });
+  }, skip: launcher.existsSync() ? false : 'no launcher APK in this checkout');
 
   test('an old-style icon is trimmed and laid on its own edge\'s colour; one with no clear margin stays', () async {
     Future<Uint8List> draw(int size, void Function(ui.Canvas) f) async {
