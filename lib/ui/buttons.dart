@@ -1,16 +1,17 @@
 // Buttons: primary is solid white with dark text, secondary is a white 38% outline, danger is #B3261E (only Undo
-// everything's confirm). At least 44 px tall, radius 12, never a pill. Press scales to 0.97 over 140 ms; hover and press
+// everything's confirm). At least 44 px tall, radius 12, never a pill; the three-dots button is a 44 px circle of glass. Press scales to 0.97 over 140 ms; hover and press
 // show as an overlay fading in, so nothing but opacity and scale ever animates.
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'icons.dart';
 import 'form_factor.dart';
+import 'glass.dart';
 import 'motion.dart';
 import 'row_or_stack.dart';
 import 'tokens.dart';
 
-enum ButtonKind { primary, secondary, danger }
+enum ButtonKind { primary, secondary, danger, dots }
 
 class AppButton extends StatefulWidget {
   const AppButton({
@@ -43,6 +44,13 @@ class AppButton extends StatefulWidget {
     this.autofocus = false,
     this.iconOnly = false,
   }) : kind = ButtonKind.danger;
+
+  /// Three white dots on a circle of glass, for what else there is to do here. [label] is what screen readers say.
+  const AppButton.dots({super.key, required this.label, required this.onPressed, this.autofocus = false})
+    : kind = ButtonKind.dots,
+      icon = null,
+      expand = false,
+      iconOnly = true;
 
   final String label;
 
@@ -79,8 +87,11 @@ class _AppButtonState extends State<AppButton> {
       ButtonKind.primary => (Palette.white, Palette.ink, null, const Color(0x14000000)),
       ButtonKind.secondary => (null, Palette.white, Palette.outline, const Color(0x14FFFFFF)),
       ButtonKind.danger => (Palette.danger, Palette.white, null, const Color(0x1AFFFFFF)),
+      ButtonKind.dots => (null, Palette.white, null, const Color(0x1AFFFFFF)),
     };
-    final shape = BorderRadius.circular(Radii.button);
+    final dots = widget.kind == ButtonKind.dots;
+    final radius = dots ? Sizes.minTap / 2 : Radii.button;
+    final shape = BorderRadius.circular(radius);
     final style = Type.button.copyWith(color: text);
 
     Widget label = Row(
@@ -115,13 +126,17 @@ class _AppButtonState extends State<AppButton> {
                 ),
               ),
             ),
-            widget.iconOnly
+            dots
+                ? const CustomPaint(size: Size(20, 4), painter: _Dots())
+                : widget.iconOnly
                 ? Icon(widget.icon, size: 20, color: text)
                 : Padding(padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12), child: label),
           ],
         ),
       ),
     );
+
+    if (dots) body = GlassChip(radius: radius, border: false, child: body);
 
     // The focus ring sits outside the button so focusing never moves the layout.
     body = Stack(
@@ -141,7 +156,7 @@ class _AppButtonState extends State<AppButton> {
               duration: Motion.fade(context, Motion.quick),
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(Radii.button + 3),
+                  borderRadius: BorderRadius.circular(radius + 3),
                   border: Border.all(color: Palette.focusRing, width: 2),
                 ),
               ),
@@ -165,9 +180,13 @@ class _AppButtonState extends State<AppButton> {
     if (widget.expand) body = SizedBox(width: double.infinity, child: body);
 
     return Semantics(
+      // A node of its own with its own tap, so inside something that can be tapped too (the phone's sheet header) it
+      // stays a button to a screen reader.
+      container: true,
       button: true,
       enabled: _enabled,
       label: widget.label,
+      onTap: _enabled ? _activate : null,
       excludeSemantics: true,
       child: FocusableActionDetector(
         enabled: _enabled,
@@ -191,6 +210,21 @@ class _AppButtonState extends State<AppButton> {
       ),
     );
   }
+}
+
+/// Three dots, 4 px across, 8 px from centre to centre.
+class _Dots extends CustomPainter {
+  const _Dots();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()..color = Palette.white;
+    for (final x in const [-8.0, 0.0, 8.0]) {
+      canvas.drawCircle(size.center(Offset(x, 0)), 2, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Dots old) => false;
 }
 
 /// A quieter way on than a button, in white like all text here: a label with an arrow, underlined. At least 44 px tall

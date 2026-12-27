@@ -33,6 +33,7 @@ import 'package:flutter/widgets.dart';
 import '../ui/tokens.dart';
 import '../core/app_art.dart';
 import '../core/glass.dart';
+import 'app_art_images.dart';
 import 'clock_look.dart';
 import 'clock_room.dart';
 import 'font_look.dart';
@@ -58,6 +59,7 @@ class MiniTv extends StatefulWidget {
     this.frame = true,
     this.preload = const [],
     this.art = const {},
+    this.icons = const DockIcons(),
     this.focus = 0,
     this.photo,
     this.idle = false,
@@ -110,6 +112,9 @@ class MiniTv extends StatefulWidget {
 
   /// The TV's own app pictures by package, already decoded (AppArtImages); an app without one gets its letter tile.
   final Map<String, ui.Image> art;
+
+  /// The glass dock's square icons.
+  final DockIcons icons;
 
   /// The dock tile in focus (0 is the first). A change glides the focus there with the launcher's spring, as the
   /// remote's Left and Right would.
@@ -599,6 +604,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                       widget.apps,
                       widget.docked,
                       widget.art,
+                      widget.icons,
                       _focus,
                       _from,
                       _zoomIn,
@@ -657,6 +663,12 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   }
 }
 
+/// The frame's thickness on every side.
+const miniTvFrame = 7.0;
+
+/// How tall the framed mini TV is at [width].
+double miniTvHeight(double width) => (width - 2 * miniTvFrame) * 9 / 16 + 2 * miniTvFrame;
+
 /// The mini TV's frame: near black, like the TV's bezel, with the same 1 px edge as glass.
 Widget miniTvFramed(Widget screen) => DecoratedBox(
   decoration: BoxDecoration(
@@ -666,7 +678,7 @@ Widget miniTvFramed(Widget screen) => DecoratedBox(
     boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 12))],
   ),
   child: Padding(
-    padding: const EdgeInsets.all(7),
+    padding: const EdgeInsets.all(miniTvFrame),
     child: ClipRRect(borderRadius: BorderRadius.circular(Radii.card - 4), child: screen),
   ),
 );
@@ -1562,6 +1574,7 @@ class _DockPainter extends CustomPainter {
     this.apps,
     this.docked,
     this.art,
+    this.icons,
     this.focus,
     this.from,
     this.zoom,
@@ -1578,6 +1591,7 @@ class _DockPainter extends CustomPainter {
   final HomeLayout layout;
   final List<MiniApp> apps;
   final Map<String, ui.Image> art;
+  final DockIcons icons;
   final int focus, from;
   final Animation<double> zoom;
   final double scale;
@@ -1791,10 +1805,26 @@ class _DockPainter extends CustomPainter {
     return y * math.exp(-x * x);
   }
 
-  /// DockIcon: the app's picture covering the rounded square (its icon or banner), else its colour and letter.
+  /// DockIcon.make: the theme's own picture (dock_icons) or the app's icon covering the rounded square; when the icon
+  /// is too small to be sharp there, the app's banner across it, whole, on the colour at its corner. Without either,
+  /// the app's colour and letter.
   void _iconArt(Canvas c, RRect rr, MiniApp app) {
     final r = rr.outerRect;
-    final img = art[app.package];
+    final own = icons.own[app.package], icon = icons.apps[app.package], tile = art[app.package];
+    final banner = tile != null && AppArt.isBanner(tile.width, tile.height) ? tile : null;
+    // The launcher draws it at the size focus grows it to, on a screen of 2 px to a dp.
+    final sharp = icon != null && icon.width >= look.glass.iconSize * 2 * 1.08 * 0.75;
+    if (own == null && !sharp && banner != null) {
+      c.drawRRect(rr, Paint()..color = icons.corners[app.package] ?? const Color(0xFF1C1C22));
+      c.drawImageRect(
+        banner,
+        Rect.fromLTWH(0, 0, banner.width.toDouble(), banner.height.toDouble()),
+        Rect.fromCenter(center: r.center, width: r.width, height: r.width * banner.height / banner.width),
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+      return;
+    }
+    final img = own ?? icon ?? tile;
     if (img != null) {
       final src = _WallpaperPainter.centerCrop(img.width.toDouble(), img.height.toDouble(), 1);
       final k = r.width / src.width;
@@ -1937,6 +1967,7 @@ class _DockPainter extends CustomPainter {
       o.scale != scale ||
       o.apps != apps ||
       !identical(o.art, art) ||
+      o.icons != icons ||
       o.layout.columns != layout.columns ||
       o.layout.cards.length != layout.cards.length ||
       o.layout.band != layout.band ||

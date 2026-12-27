@@ -1,7 +1,8 @@
-// The editor on a phone: the TV's name and a More button along the top, the mini TV under the title, the theme picks
-// and Put on TV under it, and a glass sheet along the bottom with the editor's nine pages, all named in two rows in its
-// header (no sideways scrolling). Drag the sheet's top (or
-// tap a page's name) to open it: it rises to just under the mini TV, so each change shows on the mini TV while the
+// The editor on a phone: the TV's status badge and the three-dots button along the top, the mini TV under the title with
+// what's on the TV said right under it, then the theme picks, and a glass sheet along the bottom with the editor's nine
+// pages. The sheet's header has the theme's name, Put on TV (so it's in reach whether the sheet is open or not) and the
+// pages, all named in two rows (no sideways scrolling). Drag the sheet's top (or
+// tap a page's name) to open it: it rises to just under the mini TV and its line, so each change shows on the mini TV while the
 // controls are in reach. While the keyboard is up (a line above the dock), the sheet ends above it. It moves by
 // translation only, settles with the one curve, and a release after a fling may overshoot a touch (the drag-release
 // curve). The sheet's glass paints the wallpaper's pre-blurred copy when one is provided (Android), so moving it never
@@ -72,8 +73,19 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
   /// offscreen pass on every frame of the drag).
   late final Animation<double> _controls = _sheet.drive(CurveTween(curve: const Threshold(0.001)));
 
-  /// The sheet's header: the handle, the theme's name (and whether it's changed), then the pages' names in two rows.
-  static const _peek = 8 + 3 + 4 + 21 + 2 + 2 * Sizes.minTap;
+  /// The sheet's header: the handle, the theme's name (and whether it's changed) with Put on TV, then the pages' names
+  /// in two rows.
+  static const _peek = 8 + 3 + 4 + Sizes.minTap + 2 + 2 * Sizes.minTap;
+
+  /// The least room the open sheet gives a page's controls.
+  static const _leastControls = 179.0;
+
+  /// Whether the line under the mini TV has its room above the open sheet. On a small phone it hasn't: it fades out as
+  /// the sheet comes up rather than sitting half under it.
+  bool _lineFits = true;
+  SendState _sent = SendState.idle;
+
+  late final Animation<double> _line = ReverseAnimation(_sheet);
 
   /// The sheet reaches this far below the screen, so its rounded bottom corners never show.
   static const _tail = 40.0;
@@ -88,6 +100,10 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
   void _bump() => _contentRev++;
   void _editorChanged() {
     if (!e.pageChangeOnly) _contentRev++;
+    if (e.send == _sent) return;
+    _sent = e.send;
+    // Why it didn't reach the TV must be seen.
+    if (_sent == SendState.failed && !_lineFits && _sheet.value > 0) _settle(open: false);
   }
 
   /// The editor asks for 60 Hz at rest and for 120 Hz (the nearest the screen has) while a finger is down and for a
@@ -380,11 +396,18 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
       e.miniTvIdle,
       e.miniTvClockLimit,
       e.tvFocus,
+      _lineFits,
     );
     if (_content == null || shows != _contentFor) {
       _contentFor = shows;
       _content = RepaintBoundary(
-        child: _Content(e: e, wallpaperOf: widget.wallpaperOf, onMore: _more, still: _moving),
+        child: _Content(
+          e: e,
+          wallpaperOf: widget.wallpaperOf,
+          onMore: _more,
+          still: _moving,
+          line: _lineFits ? null : _line,
+        ),
       );
     }
     return _content!;
@@ -403,15 +426,18 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
           final inset = MediaQuery.paddingOf(context).bottom;
           final peek = _peek + inset;
           final tvW = w - 2 * side;
-          // The open sheet stops under the mini TV: the top bar, the title and the TV itself stay in view.
-          final tvBottom = Space.s + Sizes.minTap + Space.l + 34 + Space.m + tvW * 9 / 16 + 2 * Space.xs;
+          // The open sheet stops under the mini TV and the line under it: the top bar, the title, the TV itself and
+          // what's on it stay in view.
+          final tvBottom = Space.s + Sizes.minTap + Space.l + 34 + Space.m + miniTvHeight(tvW);
+          final lineBottom = tvBottom + Space.m + SendStatus(e: e).heightIn(context, tvW);
+          _lineFits = h - lineBottom - Space.l >= peek + _leastControls;
           // With the keyboard up the sheet ends above it (its tail goes under the keyboard), and rises over the mini TV
           // to just under the top row: under the TV only a line or two would be left, and what is typed (a place, a
           // title) brings up results under the field that must be seen above the keyboard.
           final keyboard = MediaQuery.viewInsetsOf(context).bottom;
           final open = keyboard > 0
               ? math.max(peek + 200, h - (Space.s + Sizes.minTap + Space.s)) - keyboard
-              : math.max(peek + 200, h - tvBottom - Space.m);
+              : math.max(peek + _leastControls, h - (_lineFits ? lineBottom : tvBottom) - Space.l);
           return Stack(
             children: [
               Positioned.fill(
@@ -452,16 +478,18 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
 }
 
 class _Content extends StatelessWidget {
-  const _Content({required this.e, required this.wallpaperOf, required this.onMore, required this.still});
+  const _Content({required this.e, required this.wallpaperOf, required this.onMore, required this.still, this.line});
   final EditorController e;
   final ImageProvider Function(ThemePack) wallpaperOf;
   final VoidCallback onMore;
   final ValueListenable<bool> still;
 
+  /// The line under the mini TV's opacity, when the open sheet has no room for it.
+  final Animation<double>? line;
+
   @override
   Widget build(BuildContext context) {
-    final c = e.setup, status = tvStatus(c);
-    final shadow = Type.bodySmall.copyWith(shadows: editorTextShadow);
+    final c = e.setup;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -469,29 +497,14 @@ class _Content extends StatelessWidget {
           height: Sizes.minTap,
           child: Row(
             children: [
-              Icon(status.icon, color: Palette.white, size: 18),
-              const SizedBox(width: Space.s),
               Expanded(
-                child: status.act != null
-                    ? Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextLink(label: status.act!, onPressed: () => showSavedTvDialog(context, e)),
-                      )
-                    : Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          c.demo
-                              ? 'Looking around, no TV connected'
-                              : c.reconnectNeedsAllow
-                              ? status.text
-                              : '${c.tvName}, ${status.text[0].toLowerCase()}${status.text.substring(1)}',
-                          style: shadow,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TvStatusBadge(e: e),
+                ),
               ),
-              AppButton.secondary(label: 'More', icon: AppIcons.more, iconOnly: true, onPressed: onMore),
+              const SizedBox(width: Space.m),
+              AppButton.dots(label: 'More', onPressed: onMore),
             ],
           ),
         ),
@@ -514,6 +527,7 @@ class _Content extends StatelessWidget {
               wallpaper: wallpaperOf(c.selectedTheme),
               apps: e.apps,
               art: e.art.images,
+              icons: e.dockIcons,
               focus: e.tvFocus,
               now: c.env.fixedTime,
               photo: e.miniTvPhoto,
@@ -533,15 +547,19 @@ class _Content extends StatelessWidget {
               ],
             ),
           ),
+        const SizedBox(height: Space.m),
+        if (line case final line?)
+          FadeTransition(
+            opacity: line,
+            child: SendStatus(e: e),
+          )
+        else
+          SendStatus(e: e),
         const SizedBox(height: Space.xl),
         if (profiling && Knobs.noPicks)
           const SizedBox(height: 120)
         else
           ThemePicks(themes: c.themes, selected: c.selectedTheme, onPick: e.chooseTheme, wallpaperOf: wallpaperOf),
-        const SizedBox(height: Space.xl),
-        SendStatus(e: e),
-        // Without a TV there is nothing to put it on: only the note shows.
-        if (!c.demo) ...[const SizedBox(height: Space.m), PutOnTvButton(e: e, expand: true)],
       ],
     );
   }
@@ -597,18 +615,26 @@ class _Sheet extends StatelessWidget {
                       child: SizedBox(width: 36, height: 3, child: ColoredBox(color: Palette.outline)),
                     ),
                     const SizedBox(height: Space.xs),
-                    // The theme's name, always in view above the pages' names, which may scroll.
+                    // The theme's name, and Put on TV where the thumb is, above the pages' names.
                     SizedBox(
-                      height: 21,
-                      child: Text(
-                        e.page == EditorPage.watchlist || e.page == EditorPage.moods
-                            ? 'The same on every theme'
-                            : e.hasOverrides
-                            ? '${e.theme.manifest.name}, changed'
-                            : e.theme.manifest.name,
-                        style: Type.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      height: Sizes.minTap,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              e.page == EditorPage.watchlist || e.page == EditorPage.moods
+                                  ? 'The same on every theme'
+                                  : e.hasOverrides
+                                  ? '${e.theme.manifest.name}, changed'
+                                  : e.theme.manifest.name,
+                              style: Type.bodySmall,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: Space.m),
+                          PutOnTv(e: e, short: true),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 2),

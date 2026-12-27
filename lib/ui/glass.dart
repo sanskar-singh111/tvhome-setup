@@ -124,6 +124,46 @@ class GlassCard extends StatelessWidget {
   }
 }
 
+/// A small piece of dark glass with fully round ends: the TV's status badge, and the round three-dots button. On a
+/// glass panel it's the fill alone, without a blur, since glass never sits on glass.
+class GlassChip extends StatelessWidget {
+  const GlassChip({super.key, required this.child, this.radius = Sizes.minTap / 2, this.border = true});
+  final Widget child;
+  final double radius;
+  final bool border;
+
+  @override
+  Widget build(BuildContext context) {
+    final solid = A11y.of(context).reduceTransparency;
+    final shape = BorderRadius.circular(radius);
+    final body = DecoratedBox(
+      decoration: BoxDecoration(
+        color: solid ? Palette.chipSolid : Palette.chip,
+        borderRadius: shape,
+        border: border ? Border.all(color: Palette.glassBorder, width: 1) : null,
+      ),
+      child: child,
+    );
+    if (solid || context.dependOnInheritedWidgetOfExactType<_InsideGlass>() != null) return body;
+    final source = BackdropSource.maybeOf(context);
+    if (source != null) {
+      return Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Positioned.fill(
+            child: BackdropSample(source: source, radius: radius),
+          ),
+          body,
+        ],
+      );
+    }
+    return ClipRRect(
+      borderRadius: shape,
+      child: BackdropFilter(filter: glassFilter, child: body),
+    );
+  }
+}
+
 /// Marks the subtree of a Glass so a nested Glass can be caught.
 class _InsideGlass extends InheritedWidget {
   const _InsideGlass({required super.child});

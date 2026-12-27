@@ -21,6 +21,7 @@ import 'package:tvsetup/core/theme_pack.dart';
 import 'package:tvsetup/core/update_check.dart';
 import 'package:tvsetup/editor/editor_controller.dart';
 import 'package:tvsetup/editor/editor_screen.dart';
+import 'package:tvsetup/editor/saved_tv_ui.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/ui/a11y.dart';
@@ -129,6 +130,22 @@ void main() {
 
   EditorController editorOf(WidgetTester t) => t.widget<EditorScreen>(find.byType(EditorScreen)).e;
 
+  /// The badge's dot and what it says.
+  (TvDot, String) badge(WidgetTester t) {
+    final b = find.byType(TvStatusBadge);
+    final dot = tvStatus(t.widget<TvStatusBadge>(b).e.setup).dot;
+    expect(
+      find.descendant(
+        of: b,
+        matching: find.byWidgetPredicate(
+          (w) => w is Container && w.decoration == BoxDecoration(color: dot.color, shape: BoxShape.circle),
+        ),
+      ),
+      findsOneWidget,
+    );
+    return (dot, t.widget<Text>(find.descendant(of: b, matching: find.byType(Text))).data!);
+  }
+
   Future<void> more(WidgetTester t) async {
     await t.tap(find.bySemanticsLabel('More'));
     await settle(t);
@@ -163,27 +180,31 @@ void main() {
       await golden(t, '${prefix}33-tv-not-found');
       await t.tap(find.text('Keep editing'));
       await settle(t);
-      expect(find.text('TV not found'), findsOneWidget);
+      expect(badge(t), (TvDot.off, 'Living room'));
+      expect(find.bySemanticsLabel('Living room, TV not found'), findsOneWidget);
+      expect(find.text('Put on TV'), findsOneWidget, reason: 'nothing is claimed before the TV is read');
       expect(editorOf(t).tvLoad, TvLoad.saved);
       await golden(t, '${prefix}33b-editor-before-the-tv');
 
-      // The status line says so, and tapping it tries again.
+      // The badge says so, and tapping it tries again.
       net.at.addAll(tvs);
-      await t.tap(find.text('TV not found'));
+      await t.tap(find.byType(TvStatusBadge));
       await settle(t);
       await t.tap(find.text('Try again'));
       await until(t, () => editorOf(t).tvLoad == TvLoad.ready);
       await settle(t);
-      expect(find.text('TV not found'), findsNothing);
+      expect(badge(t), (TvDot.on, 'Living room'));
+      expect(find.bySemanticsLabel('Living room, Connected'), findsOneWidget);
+      expect(find.text('Up to date'), findsOneWidget);
+      expect(find.text('Put on TV'), findsNothing);
       if (isPhone) {
         await more(t);
         await golden(t, 'p34-more');
       } else {
-        expect(find.text('Connected'), findsOneWidget);
         await golden(t, '34-editor-saved-tv');
       }
-      // Back to the choice.
-      await t.tap(find.text('Your TVs'));
+      // Back to the choice: from the badge on the desktop, from More on a phone.
+      await t.tap(isPhone ? find.text('Your TVs') : find.byType(TvStatusBadge));
       await settle(t);
       expect(c.picking, isTrue);
       expect(c.connected, isFalse);
@@ -197,9 +218,13 @@ void main() {
       await launch(t, env(net, folder), size);
       await until(
         t,
-        () => find.text('Press Allow on your TV').evaluate().length == 2 && editorOf(t).tvLoad == TvLoad.saved,
+        () =>
+            find.text('Press Allow on your TV').evaluate().isNotEmpty &&
+            find.text('Press Allow on your TV.').evaluate().isNotEmpty &&
+            editorOf(t).tvLoad == TvLoad.saved,
       );
       await settle(t);
+      expect(badge(t).$1, TvDot.waiting);
       await golden(t, '${prefix}35-allow-again');
       net.at[living]!.firmware = '5678';
       net.allow.complete(true);

@@ -229,6 +229,7 @@ class EditorController extends ChangeNotifier {
     setup.addListener(_syncArt);
     _syncArt();
     setup.addListener(_syncTv);
+    addListener(_syncIcons);
   }
 
   /// The TV's app pictures for the mini TV, decoded off the UI thread. None in demo mode: the launcher's own dock
@@ -240,7 +241,44 @@ class EditorController extends ChangeNotifier {
     art.update(bytes).then((changed) {
       if (changed) setup.log.mark('editor: ${art.images.length} app pictures shown');
     });
+    _syncIcons();
   }
+
+  /// The glass dock's square icons, decoded: each app's own as setup reads them, and the theme's (dock_icons).
+  final _icons = AppArtImages(), _ownIcons = AppArtImages();
+  Map<String, Object?>? _iconsFor;
+  Map<String, Uint8List> _iconsFrom = const {}, _ownFrom = const {};
+
+  DockIcons get dockIcons => DockIcons(apps: _icons.images, own: _ownIcons.images, corners: art.corners);
+
+  /// Asks for the icons of the apps the glass dock shows, and takes in what has come.
+  void _syncIcons() {
+    if (_disposed) return;
+    void shown(bool changed) {
+      if (changed && !_disposed) super.notifyListeners();
+    }
+
+    final got = setup.demo ? const <String, Uint8List>{} : setup.dockIcons;
+    if (!identical(got, _iconsFrom)) _icons.update(_iconsFrom = got).then(shown);
+    if (setup.demo || !editingGlassDock) return;
+    setup.wantDockIcons([for (final a in apps.take(math.min(dockedCount, dockPlaces))) a.package]);
+    if (identical(config, _iconsFor)) return;
+    _iconsFor = config;
+    // As the launcher reads it: {"package": "file"} or ["package=file"].
+    final named = switch (config['dock_icons']) {
+      final Map m => [for (final e in m.entries) '${e.key}=${e.value}'],
+      final List l => [for (final s in l) '$s'],
+      _ => const <String>[],
+    };
+    final own = {
+      for (final s in named)
+        if (s.indexOf('=') case final at when at > 0)
+          s.substring(0, at).trim(): ?theme.files[s.substring(at + 1).trim()],
+    };
+    if (!mapEquals(own, _ownFrom)) _ownIcons.update(_ownFrom = own).then(shown);
+  }
+
+  bool get editingGlassDock => glassLook.iconDock;
 
   bool _disposed = false;
 
@@ -249,7 +287,10 @@ class EditorController extends ChangeNotifier {
     _disposed = true;
     setup.removeListener(_syncArt);
     setup.removeListener(_syncTv);
+    removeListener(_syncIcons);
     art.dispose();
+    _icons.dispose();
+    _ownIcons.dispose();
     _prepareTimer?.cancel();
     _searchTimer?.cancel();
     _dockGlass.dispose();

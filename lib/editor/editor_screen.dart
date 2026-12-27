@@ -2,6 +2,7 @@
 // panel (300 px) on the right, all over the theme's wallpaper. The centre has no glass of its own, so the picture
 // stays the star; its cards are the darker kind that never stacks glass on glass.
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
@@ -140,21 +141,9 @@ class _Sidebar extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(c.demo ? 'Looking around' : c.tvName, style: Type.heading, maxLines: 2),
-                const SizedBox(height: Space.xs),
-                if (status.act case final act?)
-                  TextLink(label: act, onPressed: () => showSavedTvDialog(context, e))
-                else
-                  Semantics(
-                    liveRegion: true,
-                    child: Row(
-                      children: [
-                        Icon(status.icon, color: Palette.white, size: 16),
-                        const SizedBox(width: Space.s),
-                        Flexible(child: Text(status.text, style: Type.bodySmall)),
-                      ],
-                    ),
-                  ),
+                if (c.demo) Text('Looking around', style: Type.heading),
+                TvStatusBadge(e: e, lines: 2),
+                if (status.act case final act?) TextLink(label: act, onPressed: () => showSavedTvDialog(context, e)),
                 // What the TV is doing now: a page of its own, so it sits with the TV's name, not among the theme's pages.
                 if (!c.demo) ...[
                   const SizedBox(height: Space.xs),
@@ -376,18 +365,37 @@ class SendStatus extends StatelessWidget {
         : 'What your TV showed last time.';
   }
 
-  @override
-  Widget build(BuildContext context) {
+  String get _text {
     final c = e.setup;
-    final status = switch (e.send) {
+    return switch (e.send) {
       SendState.sending => 'Putting it on the TV',
       SendState.sent => e.sendMessage ?? 'On your TV now.',
       SendState.failed => e.sendMessage ?? 'It didn\'t reach the TV.',
       SendState.idle when c.demo => 'Connect a TV to apply this',
+      SendState.idle when c.reconnectNeedsAllow => 'Press Allow on your TV.',
       SendState.idle when c.keepingUnread => 'Your TV keeps its own theme until you replace it.',
       SendState.idle when e.tvLoad == TvLoad.saved => _saved(c),
       SendState.idle => e.unsent ? 'These changes aren\'t on the TV yet.' : 'This is what your TV shows.',
     };
+  }
+
+  /// What comes before the words, with its gap: the spinner or the problem mark, both 22 px.
+  double get _markWidth => e.send == SendState.sending || e.send == SendState.failed ? 22 + Space.m : 0;
+
+  /// How tall it is in [width]: the phone's sheet stops under it.
+  double heightIn(BuildContext context, double width) {
+    final t = TextPainter(
+      text: TextSpan(text: _text, style: Type.body),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout(maxWidth: math.max(0, width - _markWidth));
+    final h = t.height;
+    t.dispose();
+    return math.max(h, _markWidth > 0 ? 22 : 0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Row(
       children: [
         if (e.send == SendState.sending) ...[
@@ -400,7 +408,7 @@ class SendStatus extends StatelessWidget {
         Expanded(
           child: Semantics(
             liveRegion: true,
-            child: Text(status, style: Type.body.copyWith(shadows: editorTextShadow)),
+            child: Text(_text, style: Type.body.copyWith(shadows: editorTextShadow)),
           ),
         ),
       ],
@@ -408,19 +416,52 @@ class SendStatus extends StatelessWidget {
   }
 }
 
-class PutOnTvButton extends StatelessWidget {
-  const PutOnTvButton({super.key, required this.e, this.expand = false});
+/// Put on TV, while there is something to put there; a quiet "Up to date" when there isn't. Nothing in demo mode. While
+/// the TV itself isn't read yet nothing is claimed: the button is there, disabled.
+class PutOnTv extends StatelessWidget {
+  const PutOnTv({super.key, required this.e, this.short = false});
   final EditorController e;
-  final bool expand;
+
+  /// In the phone's sheet header, where the long label has no room.
+  final bool short;
 
   @override
   Widget build(BuildContext context) {
     final c = e.setup;
-    return AppButton(
-      label: c.keepingUnread ? 'Replace my theme with this' : 'Put on TV',
-      icon: AppIcons.send,
-      expand: expand,
-      onPressed: !c.demo && e.unsent && c.connected && e.canPut ? () => putOnTvAsking(context, e) : null,
+    if (c.demo) return const SizedBox.shrink();
+    final sending = e.send == SendState.sending;
+    final same = !e.unsent && !c.keepingUnread && (e.tvLoad == TvLoad.ready || e.tvLoad == TvLoad.none);
+    Widget quiet(Widget mark, String text) => SizedBox(
+      key: ValueKey(text),
+      height: Sizes.minTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          mark,
+          const SizedBox(width: Space.s),
+          Text(text, style: Type.bodySmall.copyWith(shadows: short ? null : editorTextShadow)),
+        ],
+      ),
+    );
+    return AnimatedSwitcher(
+      duration: Motion.fade(context, Motion.quick),
+      switchInCurve: Motion.curve,
+      switchOutCurve: Motion.curve,
+      layoutBuilder: (now, before) => Stack(alignment: Alignment.centerRight, children: [...before, ?now]),
+      child: sending
+          ? quiet(const Spinner(), 'Sending')
+          : same
+          ? quiet(const Icon(AppIcons.check, color: Palette.white, size: 18), 'Up to date')
+          : AppButton(
+              key: const ValueKey('put'),
+              label: !c.keepingUnread
+                  ? 'Put on TV'
+                  : short
+                  ? 'Replace theme'
+                  : 'Replace my theme with this',
+              icon: AppIcons.send,
+              onPressed: e.unsent && c.connected && e.canPut ? () => putOnTvAsking(context, e) : null,
+            ),
     );
   }
 }
@@ -469,6 +510,7 @@ class _Centre extends StatelessWidget {
                       wallpaper: wallpaperOf(c.selectedTheme),
                       apps: e.apps,
                       art: e.art.images,
+                      icons: e.dockIcons,
                       focus: e.tvFocus,
                       now: c.env.fixedTime,
                       photo: e.miniTvPhoto,
@@ -493,7 +535,7 @@ class _Centre extends StatelessWidget {
                     children: [
                       Expanded(child: SendStatus(e: e)),
                       // Without a TV there is nothing to put it on: only the note shows.
-                      if (!c.demo) ...[const SizedBox(width: Space.m), PutOnTvButton(e: e)],
+                      if (!c.demo) ...[const SizedBox(width: Space.m), PutOnTv(e: e)],
                     ],
                   ),
                 ],

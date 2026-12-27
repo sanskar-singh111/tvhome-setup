@@ -1,4 +1,4 @@
-// The editor on a saved TV while it connects in the background: the small status line, the few times it interrupts
+// The editor on a saved TV while it connects in the background: the status badge, the few times it interrupts
 // (Allow is needed, the TV can't be found, the TV has changed), and "Update the TV's launcher".
 import 'package:flutter/widgets.dart';
 
@@ -7,33 +7,140 @@ import '../setup/setup_controller.dart';
 import '../setup/step_card.dart';
 import '../ui/buttons.dart';
 import '../ui/dialog.dart';
-import '../ui/icons.dart';
+import '../ui/glass.dart';
 import '../ui/tokens.dart';
 import 'editor_back.dart';
 import 'editor_controller.dart';
 
-/// Where the TV stands, for the status line. [act] is set when the person can do something about it: the line is then
-/// a link that says what.
-({IconData icon, String text, String? act}) tvStatus(SetupController c) {
-  if (c.demo) return (icon: AppIcons.info, text: 'No TV connected', act: null);
+/// The badge's dot: green when the TV is connected, amber while it's on its way or needs something first, grey when it
+/// isn't connected.
+enum TvDot {
+  on(Palette.dotOn),
+  waiting(Palette.dotWaiting),
+  off(Palette.dotOff);
+
+  const TvDot(this.color);
+  final Color color;
+}
+
+/// Where the TV stands, for the status badge. [act] is set when the person can do something about it: tapping the badge
+/// then says what.
+({TvDot dot, String text, String? act}) tvStatus(SetupController c) {
+  if (c.demo) return (dot: TvDot.off, text: 'No TV connected', act: null);
   if (c.connected) {
     return c.tvChanges.isEmpty
-        ? (icon: AppIcons.wifi, text: 'Connected', act: null)
-        : (icon: AppIcons.info, text: 'TV has changed', act: 'TV has changed');
+        ? (dot: TvDot.on, text: 'Connected', act: null)
+        : (dot: TvDot.waiting, text: 'TV has changed', act: 'TV has changed');
   }
-  if (c.reconnectNeedsAllow) return (icon: AppIcons.key, text: 'Press Allow on your TV', act: null);
+  if (c.reconnectNeedsAllow) return (dot: TvDot.waiting, text: 'Press Allow on your TV', act: null);
   return switch (c.savedLink) {
-    SavedLink.looking => (icon: AppIcons.search, text: 'Looking for it', act: null),
+    SavedLink.looking => (dot: TvDot.waiting, text: 'Looking for it', act: null),
     SavedLink.connecting when c.reconnecting => (
-      icon: AppIcons.refresh,
+      dot: TvDot.waiting,
       text: c.savedReady > 0 ? 'Connecting again' : 'Connecting',
       act: null,
     ),
-    SavedLink.needsAllow => (icon: AppIcons.key, text: 'Allow is needed', act: 'Allow is needed'),
-    SavedLink.notFound || SavedLink.otherTv => (icon: AppIcons.warning, text: 'TV not found', act: 'TV not found'),
-    SavedLink.noPermission => (icon: AppIcons.warning, text: 'Not allowed to look', act: 'Not allowed to look'),
-    _ => (icon: AppIcons.warning, text: c.reconnecting ? 'Connecting again' : 'Not connected', act: null),
+    SavedLink.needsAllow => (dot: TvDot.waiting, text: 'Allow is needed', act: 'Allow is needed'),
+    SavedLink.notFound || SavedLink.otherTv => (dot: TvDot.off, text: 'TV not found', act: 'TV not found'),
+    SavedLink.noPermission => (dot: TvDot.off, text: 'Not allowed to look', act: 'Not allowed to look'),
+    _ when c.reconnecting => (dot: TvDot.waiting, text: 'Connecting again', act: null),
+    _ => (dot: TvDot.off, text: 'Not connected', act: null),
   };
+}
+
+/// The TV's name on a small dark piece of glass, with a dot for how it stands. It shows a status; it isn't a button and
+/// has no pressed look. A tap still helps: it says what the TV needs, or goes to Your TVs. Screen readers get the
+/// status in words.
+class TvStatusBadge extends StatefulWidget {
+  const TvStatusBadge({super.key, required this.e, this.lines = 1});
+  final EditorController e;
+
+  /// How many lines a long name may take: two in the desktop's narrow sidebar.
+  final int lines;
+
+  @override
+  State<TvStatusBadge> createState() => _TvStatusBadgeState();
+}
+
+class _TvStatusBadgeState extends State<TvStatusBadge> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.e, c = e.setup, status = tvStatus(c);
+    final VoidCallback? open = status.act != null
+        ? () => showSavedTvDialog(context, e)
+        : c.demo || c.saved.isEmpty
+        ? null
+        : () => goToYourTvs(context, e);
+    final name = c.demo ? status.text : c.tvName;
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: c.demo ? status.text : '$name, ${status.text}',
+      hint: open == null
+          ? null
+          : status.act != null
+          ? 'Says what to do'
+          : 'Opens Your TVs',
+      onTap: open,
+      excludeSemantics: true,
+      child: FocusableActionDetector(
+        enabled: open != null,
+        mouseCursor: open != null ? SystemMouseCursors.click : MouseCursor.defer,
+        onShowFocusHighlight: (v) => setState(() => _focused = v),
+        actions: {ActivateIntent: CallbackAction<ActivateIntent>(onInvoke: (_) => open?.call())},
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: open,
+          // 44 px to hit, whatever the badge's own height.
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Sizes.minTap),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              heightFactor: 1,
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(Sizes.badge / 2),
+                  border: Border.all(color: _focused ? Palette.focusRing : const Color(0x00000000), width: 2),
+                ),
+                child: GlassChip(
+                  radius: Sizes.badge / 2,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: Sizes.badge),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 9,
+                            height: 9,
+                            decoration: BoxDecoration(color: status.dot.color, shape: BoxShape.circle),
+                          ),
+                          const SizedBox(width: Space.s),
+                          Flexible(
+                            child: Text(
+                              name,
+                              style: Type.label,
+                              maxLines: widget.lines,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Shows the dialogs a saved TV needs, over the editor, once each time they're needed.

@@ -18,6 +18,9 @@ class AppArt {
   /// This TV's pictures, one `<package>@<versionCode>.png` each.
   final Directory folder;
 
+  /// The same apps' square icons for the glass dock, kept the same way (core/apk_icon.dart).
+  AppArt get icons => AppArt(Directory('${folder.path}/icons'));
+
   /// Where a TV's pictures live on this computer: `<support folder>/app-art/<tv id>`.
   static Directory folderFor(Directory support, String tvId) => Directory('${support.path}/app-art/$tvId');
 
@@ -119,7 +122,7 @@ class AppArt {
           final b = await tv.runBytes(command(launcher, p), timeout: const Duration(seconds: 20));
           if (pngSize(b) == null) continue;
           results[i] = b;
-          await _keep(p, versions[p]!, b);
+          await keep(p, versions[p]!, b);
         } catch (_) {
           // left out: the letter tile
         }
@@ -141,7 +144,7 @@ class AppArt {
 
   /// Written whole to a temporary name and flushed, then renamed: a picture here is never half written. Then the
   /// app's other versions go (and a picture kept before versions were, `<package>.png`).
-  Future<void> _keep(String package, int version, Uint8List b) async {
+  Future<void> keep(String package, int version, Uint8List b) async {
     try {
       await folder.create(recursive: true);
       final f = _file(package, version);

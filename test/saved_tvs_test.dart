@@ -224,6 +224,27 @@ void main() {
     expect(kept.toSet().intersection(personal), isEmpty);
   });
 
+  test('the glass dock\'s square icons are read once per app version, and shown before the TV answers', () async {
+    const youtube = 'com.google.android.youtube.tv';
+    final tv = net.at['192.168.1.50'] = tvA()..apks[youtube] = File('test/fixtures/icon/icon.apk');
+    final c = await setUpTv('192.168.1.50', open: false);
+    final e = edit(c)..chooseTheme(c.themes.firstWhere((t) => t.manifest.id == 'dusk-peaks'));
+    expect(c.dockIcons, isEmpty, reason: 'only the glass dock has them');
+    e.chooseTheme(c.themes.firstWhere((t) => t.manifest.id == 'glass'));
+    await until(() => e.dockIcons.apps.containsKey(youtube), c);
+    expect(c.dockIcons.keys, [youtube]);
+    int reads() => tv.commands.where((x) => x.startsWith('dd if=')).length;
+    expect(reads(), greaterThan(0));
+    // Another launch, the TV not there: from this computer.
+    final (again, _) = await launch();
+    tv.commands.clear();
+    final e2 = edit(again)..chooseTheme(again.themes.firstWhere((t) => t.manifest.id == 'glass'));
+    await until(() => e2.dockIcons.apps.containsKey(youtube), again);
+    expect(reads(), 0, reason: 'this version\'s icon is here already');
+    again.forget(again.saved.all.single);
+    expect(Directory('${folder.path}/app-art').listSync(recursive: true).whereType<File>(), isEmpty);
+  });
+
   test('the picture drawn from the scene is kept, but never with the person\'s own photo in it', () async {
     final tv = net.at['192.168.1.50'] = tvA();
     await setUpTv('192.168.1.50');

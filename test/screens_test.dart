@@ -795,6 +795,101 @@ void main() {
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p10b-editor-adjust-open.png'));
   });
+  final putOnTv = find.widgetWithText(AppButton, 'Put on TV');
+
+  /// The mini TV, the line under it and the sheet's top, from the top down.
+  (Rect, Rect, double) stack(WidgetTester t) => (
+    t.getRect(find.byType(MiniTv)),
+    t.getRect(find.byType(SendStatus)),
+    t.getRect(find.ancestor(of: pageName('Adjust'), matching: find.byType(Glass))).top,
+  );
+
+  testWidgets('p10d Put on TV in the open sheet\'s header, the line under the mini TV clear of the sheet', (t) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    await shootPhone(t, c, 'phone editor before Put on TV', compare: false);
+    expect(find.text('Up to date'), findsOneWidget);
+    expect(putOnTv, findsNothing);
+    await t.tap(pageName('Clock'));
+    await settle(t);
+    await t.tap(find.text('Ruska'), warnIfMissed: false); // under the sheet: nothing
+    final e = t.widget<EditorScreen>(find.byType(EditorScreen)).e;
+    e.setClockSize(40);
+    await settle(t);
+    final (tv, line, sheet) = stack(t);
+    expect(line.top - tv.bottom, greaterThanOrEqualTo(Space.m));
+    expect(sheet - line.bottom, greaterThanOrEqualTo(Space.m));
+    expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
+    // On the right of the theme's name, on the same line, and at least 44 px to hit.
+    final put = t.getRect(putOnTv), name = t.getRect(find.textContaining(', changed'));
+    expect(put.height, Sizes.minTap);
+    expect(put.left, greaterThan(name.left));
+    expect(put.center.dy, closeTo(name.center.dy, 1));
+    expect(put.top, greaterThan(sheet));
+    expect(putOnTv.hitTestable(), findsOneWidget);
+    // While it's on its way, that is what it says.
+    e.send = SendState.sending;
+    e.showPage(EditorPage.dock);
+    await settle(t);
+    expect(find.text('Sending'), findsOneWidget);
+    expect(putOnTv, findsNothing);
+    e.send = SendState.idle;
+    e.showPage(EditorPage.clock);
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p10d-editor-put-on-tv.png'));
+    // To a screen reader the button is a button of its own, not part of the header.
+    final semantics = t.ensureSemantics();
+    expect(
+      t.getSemantics(putOnTv),
+      matchesSemantics(label: 'Put on TV', isButton: true, hasTapAction: true, isEnabled: true, hasEnabledState: true),
+    );
+    semantics.dispose();
+  });
+  testWidgets('p10e on a small phone the line fades out under the open sheet, and a failure closes it', (t) async {
+    final c = controllerAt(SetupStep.done)..editing = true;
+    await shootPhone(t, c, 'small phone editor', size: const Size(360, 640), compare: false);
+    double shown() => t
+        .widget<FadeTransition>(find.ancestor(of: find.byType(SendStatus), matching: find.byType(FadeTransition)).first)
+        .opacity
+        .value;
+    final (tv, line, closed) = stack(t);
+    expect(shown(), 1);
+    expect(line.top - tv.bottom, greaterThanOrEqualTo(Space.m));
+    await t.tap(pageName('Adjust'));
+    await settle(t);
+    expect(shown(), 0, reason: 'never half under the sheet');
+    expect(stack(t).$3, lessThan(closed));
+    expect(find.text('Up to date').hitTestable(), findsOneWidget);
+    t.widget<EditorScreen>(find.byType(EditorScreen)).e.chooseTheme(env.themes[1]);
+    await settle(t);
+    await t.tap(putOnTv);
+    await settle(t);
+    expect(find.textContaining('isn\'t connected'), findsOneWidget);
+    expect(shown(), 1);
+    expect(stack(t).$3, greaterThan(stack(t).$2.bottom - 60), reason: 'the sheet is down');
+    expect(t.takeException(), isNull);
+  });
+  testWidgets('p10f the glass dock on a phone: the apps\' own square icons, never a cropped banner', (t) async {
+    final c = controllerAt(SetupStep.done, theme: 2)
+      ..editing = true
+      ..homeApps = MiniApps.demoApps;
+    final apps = MiniApps.forTv(MiniApps.demoApps);
+    await t.runAsync(() async {
+      c.appArt = {for (final a in apps) a.package: await pictureOf(a, banner: true)};
+      // The third app's icon can't be read: its banner lies across the tile, whole.
+      c.dockIcons = {
+        for (final (i, a) in apps.indexed)
+          if (i != 2) a.package: await pictureOf(a, banner: false),
+      };
+    });
+    await shootPhone(t, c, 'phone editor before the icons', compare: false);
+    await settle(t);
+    final icons = t.widget<MiniTv>(find.byType(MiniTv)).icons;
+    expect(icons.apps, hasLength(c.dockIcons.length));
+    expect(icons.corners[apps.first.package], const Color(0xFFF4F4F4));
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p10f-editor-glass-dock.png'));
+  });
   testWidgets('p12 look around without a TV on a phone: the note, no Put on TV', (t) async {
     final c = DemoController(env)
       ..demo = true
@@ -1378,9 +1473,15 @@ void main() {
       await shootPhone(t, c, 'p10c-editor-nav-bar', compare: name == 'three-button');
       final bottom = phone.height - bar;
       expect(t.getRect(find.text('Adjust')).bottom, lessThanOrEqualTo(bottom - Space.s));
-      await t.scrollUntilVisible(find.text('Put on TV'), 100, scrollable: find.byType(Scrollable).first);
-      await t.pump();
-      expect(t.getRect(find.widgetWithText(AppButton, 'Put on TV')).bottom, lessThanOrEqualTo(bottom - 92));
+      // In reach without scrolling, the sheet down or open.
+      expect(find.text('Up to date').hitTestable(), findsOneWidget);
+      await t.tap(find.text('Ruska'));
+      await settle(t);
+      expect(t.getRect(putOnTv).bottom, lessThanOrEqualTo(bottom - 2 * Sizes.minTap));
+      expect(putOnTv.hitTestable(), findsOneWidget);
+      await t.tap(pageName('Adjust'));
+      await settle(t);
+      expect(putOnTv.hitTestable(), findsOneWidget);
     });
   }
   for (final size in const [phone, Size(360, 640)]) {

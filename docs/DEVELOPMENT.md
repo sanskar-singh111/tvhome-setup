@@ -173,6 +173,19 @@ picture is read and replaces the old one. An older launcher is never asked. The 
 and arrive in the mini TV in one dock repaint; any app without one, and every app in Look around without a TV, keeps
 its letter tile.
 
+**The glass dock's square icons.** The launcher's icon dock doesn't use those tile pictures: it draws each app's own icon
+(`DockIcon.java`), and its provider has no way to hand that out. So for the apps the glass dock shows, and only while it's
+on, the app reads the icon from the app's APK on the TV (`lib/core/apk_icon.dart`): `pm path`, `stat` and a few `dd`
+reads of the zip's file list, `AndroidManifest.xml`, `resources.arsc` and the icon's own files, never the whole APK and
+nothing written or started on the TV. It takes the TV activity's icon, else the app's, at the highest density, and
+understands PNG, WebP and JPEG pictures, adaptive icons, layer lists, shapes and vectors. `lib/editor/icon_draw.dart`
+draws it by the launcher's rules (both layers of an adaptive icon full bleed; an old-style one trimmed and laid on its
+own edge's colour). One app at a time, after Model check's other reads, once per app version, kept beside the tile
+pictures (`app-art/<tv id>/icons/`) and so shown before a saved TV answers. The mini TV then chooses as the launcher
+does: the theme's own `dock_icons` picture, the icon, or, when the icon is too small to be sharp or can't be read, the
+banner laid whole across the square on the colour at its corner; a banner is never cropped. On tv-preview an app takes
+0.03 to 0.2 s (Settings, with a 13 MB resource table, 0.6 s). `test/apk_icon_test.dart` has a made-up APK for it.
+
 **The TV's own app names.** Launcher 2.9 also lists the apps Home shows with their labels (`content query` on
 `app_labels`: the app's own label in the TV's language, cleaned as a tile name is). The mini TV then shows exactly
 those apps, named and ordered as the TV has them (dock apps first, the rest by label). With an older launcher the
@@ -632,14 +645,23 @@ The same app, built for Android 8 and later (`io.github.sanskar_singh111.tvsetup
 
 - **Phone layout** (short side under 600 dp; `lib/ui/form_factor.dart`): each setup card fills the screen under a slim
   step bar (`lib/setup/step_bar.dart`), and buttons sit side by side when they fit, else stacked full width with the
-  main one at the bottom (`lib/ui/row_or_stack.dart`). The editor (`lib/editor/editor_phone.dart`) has the TV's name and
-  a More button on top, then the mini TV, theme picks and Put on TV, and Adjust as a glass sheet that rises to just
-  under the mini TV. The sheet's header shows the theme's name (", changed" once edited) above the nine pages' names, all
-  in two rows (Adjust, Dock, Wallpaper, Clock, Fonts; then Screensaver, Weather, Watchlist, Moods), so any page is one
+  main one at the bottom (`lib/ui/row_or_stack.dart`). The editor (`lib/editor/editor_phone.dart`) has the TV's status
+  badge and the round three-dots button on top, then the mini TV with the line saying what's on the TV right under it,
+  the theme picks, and Adjust as a glass sheet that rises to just under that line. Where a small phone has no room for
+  the line above the open sheet, it fades out as the sheet comes up, and a Put on TV that fails brings the sheet down
+  so its reason is seen. The sheet's header shows the theme's name (", changed" once edited) with Put on TV on its right,
+  so it's in reach whether the sheet is open or not, or a quiet "Up to date" when nothing here differs from the TV; until
+  a saved TV has been read the button is there, disabled, since nothing is known yet. Under them are the nine pages'
+  names, in two rows (Adjust, Dock, Wallpaper, Clock, Fonts; then Screensaver, Weather, Watchlist, Moods), so any page is one
   tap away with nothing to scroll sideways; on the narrowest phones, or with large text, every name shrinks by the same
   amount rather than wrap. Closed, the sheet shows its header above Android's navigation bar (three buttons or the gesture
   handle) and its glass runs on underneath; its controls are painted only once it moves. Phones stay upright. Tablets
   get the desktop layout.
+- **The status badge** (`TvStatusBadge`, `lib/editor/saved_tv_ui.dart`, on the desktop too): the TV's name on dark glass
+  with a dot, green when connected, amber while connecting, looking for it, waiting for Allow or when the TV has changed,
+  grey when it isn't connected. It's a status, not a button: no pressed look. A tap says what the TV needs, or goes to
+  Your TVs. Screen readers get the status in words. It and the three-dots button (`AppButton.dots`) share one piece of
+  glass (`GlassChip`), the badge with an edge and the button without; they are the only fully round shapes.
 - **Back in the editor** never closes the app (`lib/editor/editor_back.dart`): it closes the sheet if it is open, then
   goes back to the Theme page, and on the Theme page asks "Leave the editor?". Leave goes back to where the editor was
   opened from; the question says whether changes not yet on the TV would be lost.

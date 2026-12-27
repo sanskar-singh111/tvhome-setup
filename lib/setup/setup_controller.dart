@@ -10,6 +10,7 @@ import 'package:flutter_adb/adb_crypto.dart';
 import 'package:flutter_adb/adb_pairing.dart';
 
 import '../core/adb/key_store.dart';
+import '../core/apk_icon.dart';
 import '../core/app_art.dart';
 import '../core/app_labels.dart';
 import '../core/adb/tv_link.dart';
@@ -28,6 +29,7 @@ import '../core/theme_choice.dart';
 import '../core/theme_pack.dart';
 import '../core/tv_theme.dart';
 import '../core/update_check.dart';
+import '../editor/icon_draw.dart';
 import '../editor/mini_apps.dart';
 
 enum SetupStep { findTv, allow, modelCheck, review, installing, done }
@@ -80,7 +82,7 @@ final appClock = Stopwatch();
 
 /// What the app needs from its surroundings: where to keep files, and the launcher it installs.
 /// This app's version, as in pubspec.yaml (a test checks they match); the exported log starts with it.
-const tvSetupVersion = '1.0.5';
+const tvSetupVersion = '1.0.6';
 
 class SetupEnvironment {
   const SetupEnvironment({
@@ -314,6 +316,9 @@ class SetupController extends ChangeNotifier {
     _art = next;
     _artGot.clear();
     appArt = const {};
+    _versions = const {};
+    _iconGot.clear();
+    dockIcons = const {};
     appLabels = const {};
     homeApps = null;
   }
@@ -347,6 +352,7 @@ class SetupController extends ChangeNotifier {
 
   Future<void> _showKeptArt(SavedTv t) async {
     final art = _art;
+    if (_iconGot.isEmpty) await _keptIcons(t.art);
     final kept = await art?.cached(t.art) ?? const <String, Uint8List>{};
     if (kept.isEmpty || !identical(_art, art) || _artGot.isNotEmpty) return;
     for (final k in kept.keys) {
@@ -1186,6 +1192,8 @@ class SetupController extends ChangeNotifier {
       return;
     }
     if (!identical(_art, art)) return; // another TV since
+    _versions = versions;
+    unawaited(_readDockIcons());
     await _refreshLabels(link, launcher, art);
     if (!identical(_art, art)) return;
     final home = homeApps;
@@ -1225,6 +1233,73 @@ class SetupController extends ChangeNotifier {
     if (r.got.isNotEmpty) {
       appArt = {...appArt, ...r.got};
       _changed();
+    }
+  }
+
+  /// Each dock app's own square icon, by package, as the launcher's icon dock draws it (core/apk_icon.dart): its
+  /// provider hands out only the wide picture of an ordinary tile. Read for the apps the glass dock shows, once per
+  /// app version, and kept on this computer like the other pictures.
+  Map<String, Uint8List> dockIcons = const {};
+  final Map<String, int> _iconGot = {};
+  Map<String, int> _versions = const {};
+  List<String> _iconsWanted = const [];
+  bool _readingIcons = false;
+
+  /// The editor's glass dock shows [packages]: reads the icons it doesn't have yet, in the background.
+  void wantDockIcons(List<String> packages) {
+    if (demo || listEquals(packages, _iconsWanted)) return;
+    _iconsWanted = packages;
+    unawaited(_readDockIcons());
+  }
+
+  /// Shows the icons this computer has of [versions] (package to versionCode).
+  Future<void> _keptIcons(Map<String, int> versions) async {
+    final art = _art;
+    final kept = await art?.icons.cached(versions) ?? const <String, Uint8List>{};
+    if (kept.isEmpty || !identical(_art, art)) return;
+    for (final k in kept.keys) {
+      _iconGot[k] = versions[k]!;
+    }
+    dockIcons = {...dockIcons, ...kept};
+    _changed();
+  }
+
+  /// One app at a time, and one run: what is asked for meanwhile is read by the same run. An app whose icon can't be
+  /// read isn't tried again until the next connection.
+  Future<void> _readDockIcons() async {
+    if (_readingIcons) return;
+    _readingIcons = true;
+    final tried = <String>{};
+    try {
+      while (true) {
+        final art = _art, link = _live;
+        if (art == null || link == null) return;
+        final next = _iconsWanted
+            .where((p) => _versions[p] != null && _iconGot[p] != _versions[p] && !tried.contains(p))
+            .firstOrNull;
+        if (next == null) return;
+        tried.add(next);
+        final version = _versions[next]!;
+        await _keptIcons({next: version});
+        if (_iconGot[next] == version || !identical(_art, art)) continue;
+        final icon = await ApkIcon.read(link, next, sdk: profile?.info.sdk ?? 0, log: (s) => log.add('dock icon: $s'));
+        final png = icon == null ? null : await IconDraw.png(icon);
+        if (!identical(_art, art)) continue;
+        if (png == null || AppArt.pngSize(png) == null) {
+          log.add('dock icon: none for $next, its other picture stands in');
+          continue;
+        }
+        await art.icons.keep(next, version, png);
+        if (!identical(_art, art)) continue;
+        _iconGot[next] = version;
+        dockIcons = {...dockIcons, next: png};
+        log.add('dock icon: $next read from the TV');
+        _changed();
+      }
+    } catch (e) {
+      log.add('dock icon: stopped, $e'); // the connection dropped: read on the next one
+    } finally {
+      _readingIcons = false;
     }
   }
 

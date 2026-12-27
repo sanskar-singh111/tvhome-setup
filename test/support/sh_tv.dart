@@ -41,6 +41,9 @@ class ShTv {
   /// The version of the launcher on it.
   String version = LauncherInfo.current.versionName;
 
+  /// The apps whose APK it has, by package: files on this computer.
+  final apks = <String, File>{};
+
   /// What installing over the launcher answers.
   String installAnswer = 'Success';
 
@@ -115,6 +118,15 @@ content() { u=\$(echo "\$*" | sed -n 's|.*--uri content://\\([^ ]*\\)\\.theme/\\
         ).replaceFirst('/1234:', '/$firmware:'),
       );
     }
+    if (command.startsWith('pm list packages --show-versioncode')) {
+      return _bytes([for (final p in apks.keys) 'package:$p versionCode:7'].join('\n'));
+    }
+    if (command.startsWith('pm path ')) {
+      final apk = apks[command.substring(8)];
+      return _bytes(apk == null ? '' : 'package:${apk.absolute.path}\n');
+    }
+    // This computer's own stat may have other options than a TV's.
+    if (command.startsWith('stat -c %s ')) return _bytes('${File(command.split("'")[1]).lengthSync()}\n');
     if (command == Playback.command) {
       return _bytes(
         '@@front\n  mCurrentFocus=Window{1 u0 $home}\n@@media\n  Sessions Stack - have 0 sessions:\n'

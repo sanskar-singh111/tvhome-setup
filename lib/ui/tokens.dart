@@ -27,6 +27,16 @@ abstract final class Palette {
   /// Glass over the Night Wave's blurred copy: navy, rgba(10, 18, 40, 0.55), so cards read as blue glass.
   static const glassOnWave = Color(0x8C0A1228);
 
+  /// The small dark glass the TV's status badge and the round three-dots button share, and its solid stand-in when the
+  /// OS asks for reduced transparency.
+  static const chip = Color(0x8C2C2E36);
+  static const chipSolid = Color(0xFF34363F);
+
+  /// The badge's dot: connected, on its way (or waiting for Allow), not connected.
+  static const dotOn = Color(0xFF34C759);
+  static const dotWaiting = Color(0xFFFFB020);
+  static const dotOff = Color(0xFF9A9CA3);
+
   /// Used instead of glass when the OS asks for reduced transparency.
   static const glassSolid = Color(0xFF1B2130);
 
@@ -88,6 +98,10 @@ abstract final class Space {
 
 abstract final class Sizes {
   static const minTap = 44.0;
+
+  /// The TV's status badge.
+  static const badge = 36.0;
+
   static const sidebar = 210.0;
   static const adjustPanel = 300.0;
   static const stepCard = 560.0;
