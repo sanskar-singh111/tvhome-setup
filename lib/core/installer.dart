@@ -169,7 +169,12 @@ class Installer {
     required this.theme,
     required this.backupFolder,
     required this.log,
+    this.tvKey,
   });
+
+  /// The TV's identity (core/saved_tvs.dart), which its backup on this device is filed under; null when it couldn't be
+  /// told, and the backup is then filed under [tvId], as every backup was up to 1.0.4.
+  final String? tvKey;
 
   final TvShell tv;
   final DeviceProfile profile;
@@ -181,12 +186,49 @@ class Installer {
 
   DeviceInfo get info => profile.info;
 
-  /// Names this TV's backup and remembered choices. MD5 rather than hashCode, which Dart doesn't promise to keep the
-  /// same from one run to the next.
+  /// Names this kind of TV: two of the same model with the same firmware share it, and an update of the firmware
+  /// changes it. MD5 rather than hashCode, which Dart doesn't promise to keep the same from one run to the next.
   String get tvId => tvIdOf(info);
   static String tvIdOf(DeviceInfo info) =>
       md5.convert(utf8.encode('${info.manufacturer}-${info.model}-${info.fingerprint}')).toString().substring(0, 12);
-  File get _localBackup => File('${backupFolder.path}/$tvId.json');
+  File get _localBackup => File('${backupFolder.path}/${tvKey ?? tvId}.json');
+
+  /// Where 1.0.4 and earlier kept this TV's backup, and that of every TV like it.
+  File get _formerBackup => File('${backupFolder.path}/$tvId.json');
+
+  /// The record of this TV that isn't filed under its identity yet: the TV's own copy, which can only be this TV's;
+  /// else the one 1.0.4 filed under its model, which is taken only when the launcher is on the TV already. A TV without
+  /// the launcher was never set up, so that record is another TV's of the same model.
+  Future<String?> _unfiledRecord() async {
+    final onTv = (await tv.run('cat ${Backup.remotePath} 2>/dev/null')).trim();
+    if (onTv.startsWith('{')) {
+      log.add('backup: the TV already had a record from an earlier run; using that one');
+      return onTv;
+    }
+    if (tvKey == null || info.installedLauncherVersion == null || !_formerBackup.existsSync()) return null;
+    log.add('backup: using the record an earlier version of this app kept for this model');
+    return _formerBackup.readAsStringSync();
+  }
+
+  /// This device's copy of the saved theme file [name], whole (its MD5 is [sum]), or null. Also from where 1.0.4 kept
+  /// it, and from the folders it set aside although the record was still in use.
+  Uint8List? _savedThemeFile(String name, String sum) {
+    final former = '$tvId-theme';
+    final folders = [
+      _localTheme,
+      Directory('${backupFolder.path}/$former'),
+      if (backupFolder.existsSync())
+        for (final d in backupFolder.listSync().whereType<Directory>())
+          if (d.path.split(Platform.pathSeparator).last.startsWith('$former.undone-')) d,
+    ];
+    for (final d in folders) {
+      final f = File('${d.path}/$name');
+      if (!f.existsSync()) continue;
+      final b = f.readAsBytesSync();
+      if (md5.convert(b).toString() == sum) return b;
+    }
+    return null;
+  }
 
   /// Written whole to a temporary name and flushed, then renamed: a record on this computer is never half written.
   static void _writeLocal(File f, List<int> bytes) {
@@ -194,7 +236,11 @@ class Installer {
     t.renameSync(f.path);
   }
 
-  bool get _sameVersion => info.installedLauncherVersion == launcher.versionName;
+  /// The TV has this launcher version or a newer one (another device may have a newer app): it's never replaced by an
+  /// older one, which Android refuses anyway.
+  bool get _upToDate =>
+      info.installedLauncherVersion == launcher.versionName ||
+      (compareVersions(info.installedLauncherVersion, launcher.versionName) ?? -1) >= 0;
 
   /// Exactly what Make these changes will do, in order.
   /// [keeping] says the TV keeps its own theme (its pictures), so no theme is applied.
@@ -211,13 +257,13 @@ class Installer {
         'install',
         info.installedLauncherVersion == null
             ? 'Install the launcher'
-            : _sameVersion
+            : _upToDate
             ? 'Check the launcher'
             : 'Update the launcher',
         info.installedLauncherVersion == null
             ? 'Version ${launcher.versionName}.'
-            : _sameVersion
-            ? 'Version ${launcher.versionName} is already on the TV.'
+            : _upToDate
+            ? 'Version ${info.installedLauncherVersion} is already on the TV.'
             : 'From ${info.installedLauncherVersion} to ${launcher.versionName}.',
       ),
       const PlannedChange(
@@ -320,19 +366,19 @@ class Installer {
   // ---- backup ----
 
   Future<Backup> backup() async {
-    if (_localTheme.existsSync()) {
-      _localTheme.renameSync('${_localTheme.path}.undone-${DateTime.now().millisecondsSinceEpoch}');
-    }
     if (_localBackup.existsSync()) {
       log.add('backup: kept the first record from an earlier run');
       return Backup.fromJson(jsonDecode(_localBackup.readAsStringSync()) as Map<String, dynamic>);
     }
-    final onTv = await tv.run('cat ${Backup.remotePath} 2>/dev/null');
-    if (onTv.trim().startsWith('{')) {
-      log.add('backup: the TV already had a record from an earlier run; using that one');
+    if (await _unfiledRecord() case final record?) {
+      final b = Backup.fromJson(jsonDecode(record) as Map<String, dynamic>);
       backupFolder.createSync(recursive: true);
-      _localBackup.writeAsStringSync(onTv.trim());
-      return Backup.fromJson(jsonDecode(onTv) as Map<String, dynamic>);
+      _writeLocal(_localBackup, utf8.encode(record));
+      return b;
+    }
+    // A new record: theme files still here belong to one that was undone.
+    if (_localTheme.existsSync()) {
+      _localTheme.renameSync('${_localTheme.path}.undone-${DateTime.now().millisecondsSinceEpoch}');
     }
     final stock = profile.stockLauncher;
     final out = await tv.run(
@@ -432,7 +478,7 @@ class Installer {
     log.add('preview: ended, Home woken');
   }
 
-  Directory get _localTheme => Directory('${backupFolder.path}/$tvId-theme');
+  Directory get _localTheme => Directory('${backupFolder.path}/${tvKey ?? tvId}-theme');
 
   /// The files a theme can change: what the theme tools manage, and the revision marker.
   static bool themeOwned(String name) => managed(name) || name == 'theme_revision';
@@ -643,13 +689,13 @@ class Installer {
     final kept = await remoteSumsOf(keep) ?? const <String, String>{};
     for (final n in write) {
       if (kept[n] == saved[n]) continue;
-      final local = File('${_localTheme.path}/$n');
-      if (!local.existsSync())
+      final local = _savedThemeFile(n, saved[n]!);
+      if (local == null)
         throw StepFailed(
           'Part of the saved theme is missing, so it can\'t be put back.',
           detail: '$n missing locally and on the TV',
         );
-      await tv.push(local.readAsBytesSync(), '$keep/$n');
+      await tv.push(local, '$keep/$n');
     }
 
     await _writeThemeFiles(keep, write, saved, 'undo theme');
@@ -694,15 +740,15 @@ class Installer {
     if (_localBackup.existsSync()) {
       return Backup.fromJson(jsonDecode(_localBackup.readAsStringSync()) as Map<String, dynamic>);
     }
-    final onTv = await tv.run('cat ${Backup.remotePath} 2>/dev/null');
-    return onTv.trim().startsWith('{') ? Backup.fromJson(jsonDecode(onTv) as Map<String, dynamic>) : null;
+    final record = await _unfiledRecord();
+    return record == null ? null : Backup.fromJson(jsonDecode(record) as Map<String, dynamic>);
   }
 
   // ---- launcher ----
 
   Future<void> installLauncher() async {
-    if (_sameVersion) {
-      log.add('install: version ${launcher.versionName} already installed');
+    if (_upToDate) {
+      log.add('install: version ${info.installedLauncherVersion} already installed');
     } else {
       final out = await tv.install(apk);
       log.add('install: $out');
@@ -723,7 +769,11 @@ class Installer {
     );
     log.add('start: ${start.trim().split('\n').join(' | ')}');
     if (!start.contains('Status: ok') || RegExp(r'^Error', multiLine: true).hasMatch(start)) {
-      throw StepFailed('The launcher was installed but did not start. Home was left as it was.');
+      throw StepFailed(
+        profile.alreadyHome
+            ? 'The new launcher is on the TV but didn\'t start. Undo everything brings back the TV\'s own Home.'
+            : 'The launcher was installed but did not start. Home was left as it was.',
+      );
     }
   }
 
@@ -903,8 +953,12 @@ class Installer {
   Future<Map<String, String>?> remoteSumsOf(String dir) async =>
       parseSums(await tv.run(sumsCommand(dir), timeout: const Duration(minutes: 3)), dir);
 
+  /// Many files to one md5sum, which is far quicker than one each; one each where the TV's find can't, or a sum is
+  /// missing.
   static String sumsCommand(String dir) =>
-      'if cd $dir 2>/dev/null; then echo LISTED; find . -type f 2>/dev/null | while read f; do md5sum "\$f"; done; '
+      'if cd $dir 2>/dev/null; then echo LISTED; s=\$(find . -type f -exec md5sum {} + 2>/dev/null); '
+      'if [ "\$(echo "\$s" | grep -c .)" -eq "\$(find . -type f 2>/dev/null | wc -l)" ]; then echo "\$s"; else '
+      'find . -type f 2>/dev/null | while read f; do md5sum "\$f"; done; fi; '
       'echo "@end \$(find . -type f 2>/dev/null | wc -l)"; else echo "@end unreadable"; fi';
 
   static Map<String, String>? parseSums(String out, String dir) {
@@ -1090,6 +1144,53 @@ class Installer {
     return kept;
   }
 
+  static DateTime? _takenAt(File f) {
+    try {
+      return Backup.fromJson(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>).takenAt;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // ---- Update the TV's launcher ----
+
+  /// Whether this app brings a newer launcher than the TV has.
+  static bool canUpdate(DeviceInfo info, LauncherInfo launcher) =>
+      (compareVersions(launcher.versionName, info.installedLauncherVersion) ?? 0) > 0;
+
+  /// Installs the newer launcher over the TV's, on its own: behind the playback check, with the record of how the TV
+  /// was in place first, so Undo everything works as before. The theme isn't touched; its files are compared before and
+  /// after all the same.
+  Future<void> updateLauncher() async {
+    await guard('launcher update');
+    await backup();
+    final before = await remoteSums();
+    await installLauncher();
+    final now = RegExp(r'versionName=(\S+)')
+        .firstMatch(await tv.run('dumpsys package ${launcher.package} | grep -m1 versionName'))?[1];
+    if (now != launcher.versionName) {
+      throw StepFailed('The TV still has the old launcher. Try again.', detail: 'version after the update: $now');
+    }
+    await grants();
+    // The update is on; what's left presses Home, so it's left out if something started playing meanwhile.
+    final playing = Playback.parse(await tv.run(Playback.command)).block;
+    if (playing != null) {
+      log.add('launcher: not checking Home after the update, $playing');
+    } else {
+      if (profile.wantsHomeKeyService && !profile.launcherOnly) await enableHomeKeyService();
+      if (profile.alreadyHome) await homeCheck(expect: launcher.package);
+    }
+    final after = await remoteSums();
+    if (before != null && (after == null || !TvTheme.sameMark(TvTheme.mark(before), TvTheme.mark(after)))) {
+      throw StepFailed(
+        'The launcher was updated, but its theme isn\'t the same any more. Put your theme on the TV again.',
+      );
+    }
+    log.add(
+      'launcher: updated from ${info.installedLauncherVersion} to $now, theme ${before == null ? 'not readable' : 'unchanged'}',
+    );
+  }
+
   // ---- Undo everything ----
 
   /// What Undo everything will do, for its dialog.
@@ -1207,8 +1308,14 @@ class Installer {
     if (stock != null) await homeCheck(expect: stock);
     if (previous != null) await homeCheck(expect: previous.split('/').first);
     await tv.run('rm -f ${Backup.remotePath}; rm -rf ${Backup.themeRemoteDir} $sendStage');
-    if (_localBackup.existsSync())
-      _localBackup.renameSync('${_localBackup.path}.undone-${DateTime.now().millisecondsSinceEpoch}');
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    for (final f in {_localBackup.path, _formerBackup.path}.map(File.new)) {
+      // The one an earlier version filed under the model goes with it when it's the same record, or it would be offered
+      // again.
+      if (f.existsSync() && (f.path == _localBackup.path || _takenAt(f) == b.takenAt)) {
+        f.renameSync('${f.path}.undone-$stamp');
+      }
+    }
     log.add('undo: done');
   }
 }

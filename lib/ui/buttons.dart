@@ -236,11 +236,13 @@ class _TextLinkState extends State<TextLink> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        widget.label,
-                        style: Type.label.copyWith(
-                          decoration: TextDecoration.underline,
-                          decorationColor: Palette.white,
+                      Flexible(
+                        child: Text(
+                          widget.label,
+                          style: Type.label.copyWith(
+                            decoration: TextDecoration.underline,
+                            decorationColor: Palette.white,
+                          ),
                         ),
                       ),
                       const SizedBox(width: Space.s),

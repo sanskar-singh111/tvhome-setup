@@ -43,6 +43,54 @@ class DeviceInfo {
   /// wasn't asked (an older dump).
   final Set<String>? passthroughInputs;
 
+  /// What a saved TV keeps of this, so the editor can open before the TV answers (saved_tvs.dart): of the packages,
+  /// only those this app tells TVs apart by, never the list of everything installed.
+  Map<String, Object?> toSaved() => {
+    'manufacturer': manufacturer,
+    'brand': brand,
+    'model': model,
+    'device': device,
+    'android': android,
+    'sdk': sdk,
+    'fingerprint': fingerprint,
+    'home': homeComponent,
+    'claimants': homeClaimants.toList(),
+    'launcher': installedLauncherVersion,
+    'packages': packages.intersection(_kept).toList(),
+    'apps': tvApps,
+    'time': timeFormat,
+    'inputs': passthroughInputs?.toList(),
+  };
+
+  static const _kept = {
+    'com.amazon.tv.launcher',
+    'com.google.android.apps.tv.launcherx',
+    'com.skyworth.tv',
+    defaultLiveTv,
+    ...LauncherInfo.others,
+  };
+
+  /// Throws when [m] isn't what [toSaved] made.
+  factory DeviceInfo.fromSaved(Map<String, Object?> m) {
+    Set<String> set(Object? v) => {...(v as List).cast<String>()};
+    return DeviceInfo(
+      manufacturer: m['manufacturer'] as String,
+      brand: m['brand'] as String,
+      model: m['model'] as String,
+      device: m['device'] as String,
+      android: m['android'] as String,
+      sdk: m['sdk'] as int,
+      fingerprint: m['fingerprint'] as String,
+      homeComponent: m['home'] as String,
+      homeClaimants: set(m['claimants']),
+      installedLauncherVersion: m['launcher'] as String?,
+      packages: set(m['packages']),
+      tvApps: set(m['apps']).toList(),
+      timeFormat: m['time'] as String?,
+      passthroughInputs: m['inputs'] == null ? null : set(m['inputs']),
+    );
+  }
+
   /// Whether the launcher shows its Inputs pill on this TV with [config] (MainActivity.updateInputsButton): a Live TV
   /// app it can open, a source panel or Coocaa's source list set in the theme, or a passthrough input that isn't
   /// hidden. True when the TV wasn't asked, as the launcher's own default is to look.
@@ -289,7 +337,7 @@ class DeviceProfile {
       Capability(
         Support.yes,
         'Launcher',
-        v == launcher.versionName
+        (compareVersions(v, launcher.versionName) ?? (v == launcher.versionName ? 0 : -1)) >= 0
             ? 'Already installed, version $v.'
             : 'Already installed, version $v. Setup updates it to version ${launcher.versionName}.',
       )

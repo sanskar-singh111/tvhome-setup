@@ -62,10 +62,15 @@ class MainFlutterWindow: NSWindow {
     // Opens a folder of the app's own (the backups) in Finder, for the Dart side (lib/platform/reveal.dart).
     let files = FlutterMethodChannel(
       name: "tvsetup/files", binaryMessenger: flutterViewController.engine.binaryMessenger)
-    // openLink: TMDB's sign-in page in the person's browser (lib/platform/open_link.dart), https on themoviedb.org only.
+    // openLink: the person's browser (lib/platform/open_link.dart), for TMDB's sign-in page and this app's own releases
+    // on GitHub only.
     files.setMethodCallHandler { call, result in
       if call.method == "openLink", let text = call.arguments as? String, let url = URL(string: text),
-        url.scheme == "https", url.host == "www.themoviedb.org"
+        url.scheme == "https",
+        url.host == "www.themoviedb.org"
+          || (url.host == "github.com" && url.user == nil && url.port == nil && url.query == nil
+            && url.path.range(
+              of: "^/sanskar-singh111/tvhome-setup/releases/tag/v[0-9.]{1,32}$", options: .regularExpression) != nil)
       {
         result(NSWorkspace.shared.open(url))
         return

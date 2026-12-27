@@ -145,8 +145,9 @@ const adjustments = [
 
 enum SendState { idle, sending, sent, failed }
 
-/// Reading the TV's own theme: not asked for (no TV), being read, read, or it couldn't be.
-enum TvLoad { none, reading, ready, failed }
+/// Reading the TV's own theme: not asked for (no TV), a saved TV being opened, being read, shown from what this device
+/// kept of a saved TV while the TV itself isn't read yet, read, or it couldn't be.
+enum TvLoad { none, opening, reading, saved, ready, failed }
 
 /// The editor's pages: the theme and its Adjust controls, the dock's apps, the wallpaper, the clock and the screensaver.
 enum EditorPage { theme, dock, wallpaper, clock, fonts, screensaver, weather, watchlist, moods }
@@ -227,6 +228,7 @@ class EditorController extends ChangeNotifier {
     _onTvTheme = theme.manifest.id;
     setup.addListener(_syncArt);
     _syncArt();
+    setup.addListener(_syncTv);
   }
 
   /// The TV's app pictures for the mini TV, decoded off the UI thread. None in demo mode: the launcher's own dock
@@ -246,6 +248,7 @@ class EditorController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     setup.removeListener(_syncArt);
+    setup.removeListener(_syncTv);
     art.dispose();
     _prepareTimer?.cancel();
     _searchTimer?.cancel();
@@ -331,12 +334,15 @@ class EditorController extends ChangeNotifier {
   /// Reads what the TV has into the editor. Changes made here that the TV doesn't have yet are kept on top. False
   /// when it couldn't be read; nothing here changes then.
   Future<bool> loadFromTv() async {
-    if (tvLoad == TvLoad.reading || !setup.canReadTvTheme) return false;
-    final mine = _onTvTheme == theme.manifest.id
-        ? _unsentLook()
-        : theme.fromTv
-        ? <String, Object>{} // an earlier theme of the TV's, which it no longer has
-        : null;
+    if (tvLoad == TvLoad.reading || _refreshing) return false;
+    if (setup.fromSaved && !setup.connected && !_loaded) {
+      // Nothing is kept of its theme here yet: the saved TV has to answer first ([_syncTv] goes on).
+      loadProblem = null;
+      loadState.value = TvLoad.opening;
+      unawaited(setup.connectSaved());
+      return false;
+    }
+    if (!setup.canReadTvTheme) return false;
     loadState.value = TvLoad.reading;
     loadProblem = null;
     filesHere = filesOf = 0;
@@ -355,11 +361,15 @@ class EditorController extends ChangeNotifier {
           },
         );
         if (_disposed) return false;
-        await _take(t, mine);
+        await _take(t, _editsHere);
+        if (_disposed) return false;
+        setup.rememberTheme(t);
+        _keepPicture();
       } else {
         setup.log.add('editor: the TV\'s theme can\'t be read here');
+        setup.themeNotReadable();
       }
-      if (_disposed) return false;
+      _shown = null;
       _base = t;
       changedOnTv = null;
       send = SendState.idle;
@@ -380,6 +390,174 @@ class EditorController extends ChangeNotifier {
     }
   }
 
+  /// What was changed here and isn't on the TV, for [_take].
+  Map<String, Object>? _editsHere() => _onTvTheme == theme.manifest.id
+      ? _unsentLook()
+      : theme.fromTv
+      ? {} // an earlier theme of the TV's, which it no longer has
+      : null;
+
+  // ---- A saved TV ----
+
+  /// The theme shown from this device while the TV isn't read yet, and the files of it that aren't here: the person's
+  /// own photos and fonts are never kept on this device.
+  TvTheme? _shown;
+  Set<String> _missing = const {};
+  bool get missingOwn => tvLoad == TvLoad.saved && _missing.any(TvThemeReader.personal);
+
+  bool _refreshing = false;
+  int _refreshedFor = 0;
+
+  /// The TV answered, but its theme couldn't be read; Put on TV reads it again first.
+  bool refreshFailed = false;
+
+  /// Whether Put on TV can run: not while it's sending, or while the TV's own theme isn't known.
+  bool get canPut => send != SendState.sending && (tvLoad != TvLoad.saved || refreshFailed && !_refreshing);
+
+  /// What was kept is being opened: a moment, with nothing to say.
+  bool get openingKept => _openingKept;
+
+  /// Opens on what this device kept of the saved TV's theme; [_syncTv] goes on once the TV answers. Nothing can be put
+  /// on the TV before it's read: this theme may lack files, and the TV may have another by now.
+  Future<void> openFromSaved() async {
+    loadState.value = TvLoad.opening;
+    _openingKept = true;
+    await null; // the editor may be opening in a build
+    if (_disposed) return;
+    final kept = setup.current?.theme;
+    if (kept?.configBytes != null) {
+      try {
+        final t = TvTheme(
+          package: kept!.package,
+          sums: kept.sums,
+          configBytes: kept.configBytes,
+          removed: kept.removed,
+        );
+        final want = t.themeSums, files = await setup.fileCache.read(want);
+        files['config.json'] = t.configBytes!;
+        if (want.keys.any((n) => !files.containsKey(n))) {
+          // This app's own pictures aren't kept a second time.
+          final ours = {
+            for (final p in setup.env.themes)
+              for (final e in p.sums.entries) e.value: p.files[e.key]!,
+          };
+          for (final e in want.entries) {
+            if (ours[e.value] case final b?) files.putIfAbsent(e.key, () => b);
+          }
+        }
+        t.files = files;
+        if (setup.current?.picture case final p?) {
+          if ((await setup.fileCache.read({'picture': p.sum}))['picture'] case final b?) {
+            _drawn = (key: p.key, picture: b, own: false);
+          }
+        }
+        if (_disposed) return;
+        await _take(t, () => <String, Object>{});
+        if (_disposed) return;
+        _shown = t;
+        _missing = {...want.keys}..removeAll(files.keys);
+        _changedLocally();
+        loadState.value = TvLoad.saved;
+        setup.log.add(
+          'editor: shown from this device, ${_missing.length} of ${want.length} files still to come'
+          '${appClock.isRunning ? ', ${appClock.elapsedMilliseconds} ms after the app opened' : ''}',
+        );
+      } catch (e) {
+        setup.log.add('editor: what was kept of the TV\'s theme can\'t be shown (${e.runtimeType})');
+        if (_disposed) return;
+      }
+    }
+    _openingKept = false;
+    _syncTv();
+  }
+
+  /// Reads the TV once it answers; says so when it doesn't and there is nothing of its theme to show meanwhile.
+  void _syncTv() {
+    if (_disposed || !setup.fromSaved || tvLoad != TvLoad.opening && tvLoad != TvLoad.saved) return;
+    if (_openingKept) {
+      if (setup.connected && setup.savedLink == SavedLink.ready && setup.tvChanges.isEmpty && _early == null) {
+        _early = (ready: setup.savedReady, theme: setup.lookAtTvTheme()..ignore());
+      }
+      return;
+    }
+    if (setup.connected && setup.savedLink == SavedLink.ready && setup.tvChanges.isEmpty) {
+      if (_refreshing || _refreshedFor == setup.savedReady) return;
+      _refreshedFor = setup.savedReady;
+      unawaited(tvLoad == TvLoad.saved ? _refresh() : _loadFirst());
+    } else if (tvLoad == TvLoad.opening && setup.savedLink.stopped) {
+      loadProblem = 'The TV isn\'t connected, so its theme couldn\'t be read. Check that it\'s on.';
+      loadState.value = TvLoad.failed;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _loadFirst() async {
+    if (await loadFromTv()) _saidReady();
+  }
+
+  void _keepPicture() {
+    if (_drawn case (:final key, :final picture, own: false)) setup.rememberPicture(key, picture);
+  }
+
+  /// The TV's theme being listed already, while what was kept of it is still being opened.
+  ({int ready, Future<TvTheme?> theme})? _early;
+
+  /// What's kept of the theme is being opened; reading the TV waits for that.
+  bool _openingKept = false;
+
+  void _saidReady() => setup.log.add(
+    'editor: ready, the TV\'s theme is read'
+    '${appClock.isRunning ? ', ${appClock.elapsedMilliseconds} ms after the app opened' : ''}',
+  );
+
+  /// Reads the TV behind the editor. What was changed here meanwhile stays on top.
+  Future<void> _refresh() async {
+    _refreshing = true;
+    refreshFailed = false;
+    notifyListeners();
+    try {
+      final early = _early;
+      _early = null;
+      final t = await (early != null && early.ready == setup.savedReady ? early.theme : setup.lookAtTvTheme());
+      if (_disposed) return;
+      if (t == null) {
+        setup.themeNotReadable();
+      } else {
+        final same = t.sameAs(_shown!);
+        if (same && _missing.isEmpty) {
+          t.files = _shown!.files;
+        } else {
+          // What's shown already is checked: only what's new or was missing comes from the TV.
+          t.files = {
+            for (final e in _shown!.files.entries)
+              if (t.sums[e.key] == _shown!.sums[e.key]) e.key: e.value,
+          };
+          await setup.readTvFiles(t);
+          if (_disposed) return;
+          await _take(t, _editsHere);
+          if (_disposed) return;
+        }
+        setup.log.add('editor: the TV\'s theme is ${same ? 'as it was' : 'another one now, taken in'}');
+        setup.rememberTheme(t);
+      }
+      _base = t;
+      _shown = null;
+      _missing = const {};
+      _loaded = true;
+      _refreshing = false;
+      _changedLocally();
+      loadState.value = TvLoad.ready;
+      _saidReady();
+      _keepPicture();
+    } catch (e) {
+      setup.log.add('editor: the TV\'s theme wasn\'t read: $e');
+      refreshFailed = true;
+    } finally {
+      _refreshing = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   static const _pictureKeys = {'glass_strip', 'glass_rim', ClockGlass.key};
 
   /// The look's keys changed here since the TV last had them, with what they are here.
@@ -397,13 +575,20 @@ class EditorController extends ChangeNotifier {
     };
   }
 
-  /// Makes the editor show [t], with [mine] on top; null keeps the theme picked here, which isn't the TV's.
-  Future<void> _take(TvTheme t, Map<String, Object>? mine) async {
+  /// Makes the editor show [t], with what [changed] says on top; null keeps the theme picked here, which isn't the
+  /// TV's. [changed] is asked last, so a change made while [t]'s picture is prepared isn't lost.
+  Future<void> _take(TvTheme t, Map<String, Object>? Function() changed) async {
     final shipped = t.shippedLook(setup.env.themes);
     ThemePack? own;
     var luminance = 0.5;
     if (shipped == null && !t.isEmpty) {
-      final picture = await tvPicture(t.config, t.files, HomeLook.fromConfig(t.config).background);
+      final background = HomeLook.fromConfig(t.config).background;
+      final drawn = tvPictureKey(t.config, t.files, t.sums, background);
+      final picture = drawn != null && drawn.key == _drawn?.key
+          ? _drawn!.picture
+          : await tvPicture(t.config, t.files, background);
+      if (_disposed) return;
+      _drawn = drawn == null ? null : (key: drawn.key, picture: picture, own: drawn.own);
       try {
         luminance = await measureLuminance(picture);
       } catch (_) {}
@@ -428,6 +613,7 @@ class EditorController extends ChangeNotifier {
       );
     }
     if (_disposed) return;
+    final mine = changed();
     final from = theme.manifest.id;
     final select = mine == null ? theme : own ?? shipped ?? theme;
     final id = select.manifest.id;
@@ -455,7 +641,7 @@ class EditorController extends ChangeNotifier {
       if (_fontsChosen.remove(from) case final chosen? when mine.isNotEmpty) _fontsChosen[id] = chosen;
       if (mine.isNotEmpty) setup.log.add('editor: kept ${mine.length} changes made here: ${mine.keys.join(', ')}');
     }
-    final watchOnTv = watch.takeFromTv(t, setup.tvId!);
+    final watchOnTv = watch.takeFromTv(t, setup.tvId!, formerId: setup.formerTvId);
     setup.useTvTheme(own, select: select, luminance: luminance);
     photoShown.value++;
     final shown = own ?? shipped;
@@ -463,8 +649,11 @@ class EditorController extends ChangeNotifier {
     _onTvPhotos = {};
     _onTvConfig = t.config;
     _onTv = shown == null ? null : _keyOf(shown.manifest.id, const {}, watchOnTv);
-    setup.fileCache.keepOnly({...t.themeSums.values, ...?watch.data.tv?.files.values});
+    setup.fileCache.keepOnly({...t.themeSums.values, ...?watch.data.tv?.files.values, ...setup.saved.themeFiles});
   }
+
+  /// The last picture drawn from a scene, so the same one isn't drawn twice.
+  ({String key, Uint8List picture, bool own})? _drawn;
 
   /// The theme's fonts, so the mini TV draws the TV's words in them.
   Future<void> _loadTvFonts(TvTheme t) async {
@@ -1355,7 +1544,7 @@ class EditorController extends ChangeNotifier {
   /// Puts the theme as edited on the TV. When the TV has something else by now than what was last read from it,
   /// nothing is written and [changedOnTv] says what; [anyway] puts it on over that.
   Future<void> putOnTv({bool anyway = false}) async {
-    if (send == SendState.sending || tvLoad == TvLoad.reading) return;
+    if (send == SendState.sending || tvLoad == TvLoad.reading || tvLoad == TvLoad.opening || _refreshing) return;
     if (_base == null && tvLoad != TvLoad.ready && setup.canReadTvTheme && !await loadFromTv()) {
       send = SendState.failed;
       sendMessage = loadProblem;
@@ -1422,10 +1611,11 @@ class EditorController extends ChangeNotifier {
       );
     }
     final use24h = timeUnsent ? _use24h : null;
+    final sentPack = draft();
     if (use24h != null) setup.log.add('editor: the TV\'s clock to ${use24h ? 24 : 12}-hour time');
     final base = _base;
     final r = await setup.putThemeOnTv(
-      draft(),
+      sentPack,
       use24h: use24h,
       keepOwnFontsIn: fontPlacesToKeep,
       expect: anyway || base == null ? null : TvTheme.mark(base.sums),
@@ -1456,6 +1646,15 @@ class EditorController extends ChangeNotifier {
           sums: {...sums}..remove(TvTheme.removedFile),
           configBytes: _encode(now),
         );
+        // The next launch opens on it: its config as the TV has it, and the files this device may keep.
+        for (final e in sentPack.sums.entries) {
+          if (sums[e.key] == e.value && e.key != 'config.json' && !TvThemeReader.personal(e.key)) {
+            setup.fileCache.write(e.value, sentPack.files[e.key]!);
+          }
+        }
+        setup.rememberTheme(_base!);
+      } else {
+        setup.themeReplaced();
       }
       if (setup.tvId case final id?) watch.sentTo(id, now);
     }

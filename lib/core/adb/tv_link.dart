@@ -45,6 +45,13 @@ class TvLink implements TvShell {
   /// A quiet connection gets a keepalive this often.
   static const keepAliveEvery = Duration(seconds: 10);
 
+  /// Set to false before [open] to only try whether the TV already trusts this key: nothing ever shows on a TV that
+  /// doesn't, and [needsAllow] is true afterwards. Looking for a saved TV uses this, so no other TV is asked anything.
+  bool mayAsk = true;
+
+  /// The TV answered, but doesn't trust this key (only known after an [open] with [mayAsk] false).
+  bool needsAllow = false;
+
   Timer? _keepAlive;
   DateTime _lastUse = DateTime.now();
 
@@ -73,7 +80,7 @@ class TvLink implements TvShell {
   Future<bool> open({Duration within = approvalWindow}) async {
     if (_c != null) return isOpen;
     _set(LinkState.connecting);
-    final c = AdbConnection(host, port, crypto);
+    final c = AdbConnection(host, port, crypto, askApproval: mayAsk);
     _c = c;
     final awaiting = c.onAwaitingApproval.listen((_) => _set(LinkState.awaitingAllow));
     final answer = Completer<bool>();
@@ -105,7 +112,8 @@ class TvLink implements TvShell {
       _keepAlive = Timer.periodic(keepAliveEvery, (_) => _ping());
       return true;
     }
-    if (_now == LinkState.awaitingAllow) {
+    needsAllow = c.needsApproval;
+    if (_now == LinkState.awaitingAllow || needsAllow) {
       _set(LinkState.refused);
     } else if (_now != LinkState.timedOut) {
       _set(LinkState.unreachable);

@@ -61,28 +61,38 @@ ImageProvider wallpaperOf(ThemePack t) => t.fromTv && t.wallpaper != null
     ? MemoryImage(t.wallpaper!)
     : AssetImage('assets/themes/${t.manifest.id}/wallpaper.jpg');
 
-/// Everything the controller needs, read once at start.
+/// Everything the controller needs, read once at start; what doesn't wait for anything else at the same time.
 Future<SetupEnvironment> loadEnvironment() async {
-  final themes = [for (final id in shippedThemes) await loadShippedTheme(rootBundle, id)];
-  var launcher = LauncherInfo.current;
-  Uint8List? apk;
-  try {
-    launcher = LauncherInfo.fromJson(await rootBundle.loadString('assets/launcher/launcher.json'));
-    apk = (await rootBundle.load('assets/launcher/launcher.apk')).buffer.asUint8List();
-  } catch (_) {
-    // A build without the launcher: everything up to Model check still works.
-  }
-  final luminance = <String, double>{};
-  for (final t in themes) {
+  final android = Platform.isAndroid;
+  Future<ThemePack> theme(String id, Map<String, double> luminance) async {
+    final t = await loadShippedTheme(rootBundle, id);
     try {
       luminance[t.manifest.id] = await measureLuminance(t.files['wallpaper.jpg']!);
     } catch (_) {
       luminance[t.manifest.id] = 0.5;
     }
+    return t;
   }
-  final support = await getApplicationSupportDirectory();
-  final android = Platform.isAndroid;
-  if (android) lowEndDevice.value = await androidLowEndReason();
+
+  Future<(LauncherInfo, Uint8List?)> bundled() async {
+    var launcher = LauncherInfo.current;
+    try {
+      launcher = LauncherInfo.fromJson(await rootBundle.loadString('assets/launcher/launcher.json'));
+      return (launcher, (await rootBundle.load('assets/launcher/launcher.apk')).buffer.asUint8List());
+    } catch (_) {
+      // A build without the launcher: everything up to Model check still works.
+      return (launcher, null);
+    }
+  }
+
+  final luminance = <String, double>{};
+  final (themes, (launcher, apk), support, lowEnd) = await (
+    Future.wait([for (final id in shippedThemes) theme(id, luminance)]),
+    bundled(),
+    getApplicationSupportDirectory(),
+    android ? androidLowEndReason() : Future.value(),
+  ).wait;
+  if (android) lowEndDevice.value = lowEnd;
   return SetupEnvironment(
     supportFolder: support,
     secrets: android ? const AndroidSecretStore() : platformSecretStore(),
@@ -116,7 +126,8 @@ class TvSetupApp extends StatefulWidget {
 
 /// Owns the setup controller, so the whole app (dialogs included) can follow the shown wallpaper.
 class _TvSetupAppState extends State<TvSetupApp> {
-  late SetupController c = widget.controller ?? SetupController(widget.env);
+  /// A TV that finished setup here before opens straight in the editor.
+  late SetupController c = widget.controller ?? (SetupController(widget.env)..openAtLaunch());
 
   /// The brightness of the photo the editor shows in place of the theme's wallpaper, when it shows one.
   final _photoLuminance = ValueNotifier<double?>(null);
@@ -368,7 +379,11 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
       _editor?.dispose();
       _editor = EditorController(c);
       // The editor starts from what the TV has now.
-      if (c.canReadTvTheme) unawaited(_editor!.loadFromTv());
+      if (c.fromSaved) {
+        unawaited(_editor!.openFromSaved());
+      } else if (c.canReadTvTheme) {
+        unawaited(_editor!.loadFromTv());
+      }
     }
     return _editor;
   }

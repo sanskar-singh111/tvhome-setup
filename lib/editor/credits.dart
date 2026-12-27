@@ -6,10 +6,12 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../setup/setup_controller.dart' show SetupEnvironment;
 import '../ui/buttons.dart';
 import '../ui/dialog.dart';
 import '../ui/tokens.dart';
 import 'privacy.dart';
+import 'update_ui.dart';
 
 abstract final class TmdbCredit {
   static const notice = 'This product uses the TMDB API but is not endorsed or certified by TMDB.';
@@ -80,8 +82,8 @@ class TmdbNotice extends StatelessWidget {
   );
 }
 
-/// The Credits dialog: this app's name first and largest, then what it uses, TMDB last and small.
-Future<void> showCredits(BuildContext context) => showGlassDialog<void>(
+/// The Credits dialog: this app's name first and largest, with its version, then what it uses, TMDB last and small.
+Future<void> showCredits(BuildContext context, SetupEnvironment env) => showGlassDialog<void>(
   context,
   builder: (dialog) => GlassDialog(
     title: 'TV Setup',
@@ -89,6 +91,21 @@ Future<void> showCredits(BuildContext context) => showGlassDialog<void>(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: Space.m,
+          children: [
+            Text('Version ${env.appVersion}', style: Type.body),
+            TextLink(
+              label: 'Check for updates',
+              onPressed: () {
+                Navigator.of(dialog).pop();
+                showUpdateCheck(context, env);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.m),
         Text('Credits', style: Type.label),
         const SizedBox(height: Space.s),
         for (final line in const [

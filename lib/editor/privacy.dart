@@ -1,8 +1,9 @@
 // Privacy: what this app keeps, where, and which servers it talks to. The README's Privacy section says the same.
 // Checked against the code for 1.0: the only hosts are the TV, TMDB (api.themoviedb.org, api.tmdb.org as its
-// fallback, image.tmdb.org for posters, www.themoviedb.org for the sign-in page and its reachability check) and
-// Open-Meteo's geocoding (geocoding-api.open-meteo.com). "Where it streams" picks the country out of TMDB's answer on
-// this device, so the country is never sent.
+// fallback, image.tmdb.org for posters, www.themoviedb.org for the sign-in page and its reachability check),
+// Open-Meteo's geocoding (geocoding-api.open-meteo.com), and GitHub (api.github.com, only when Check for updates is
+// pressed; github.com only ever opens in the browser). Checked again for 1.0.5. "Where it streams" picks the country
+// out of TMDB's answer on this device, so the country is never sent.
 import 'package:flutter/widgets.dart';
 
 import '../ui/buttons.dart';
@@ -25,6 +26,10 @@ abstract final class Privacy {
         'TV Setup\'s own folder holds how each TV was before setup and a copy of its theme (for Undo everything), '
             'your watchlist and its posters, pictures from your TV\'s theme and its apps, and a log with no addresses, '
             'names or keys.',
+        'For each TV you set up, so the next start is quick: its name, model and last address, its apps\' names, the '
+            'settings of its theme, and a code that tells it from other TVs. The code is made from the TV\'s serial '
+            'number and Android ID; those themselves are never kept, and none of it is shown, logged or sent. Forget '
+            'this TV, under Your TVs, removes it.',
       ],
     ),
     (
@@ -41,6 +46,8 @@ abstract final class Privacy {
         'TMDB, for the watchlist: what you search for, your key, and the posters. Signing in to TMDB happens on its '
             'own website, in your browser.',
         'Open-Meteo, when you look up a place on the Weather page: only what you type.',
+        'GitHub, only when you press Check for updates: which version is the latest. Nothing about you or your TV goes '
+            'along.',
         'Nothing else. Your TV asks Open-Meteo for the weather itself, for the place you chose.',
       ],
     ),

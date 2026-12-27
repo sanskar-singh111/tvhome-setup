@@ -2,13 +2,41 @@
 // TV, the glass. A plain wallpaper is used as it is; a scene's layers (SceneLayers: the sky filling the screen, the
 // clouds from the top, the far and front hills on the bottom edge, each as wide as the screen) are drawn into one
 // picture. Never sent to the TV, which keeps its layers.
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart';
+
 import '../core/theme_pack.dart';
+import '../core/tv_theme.dart';
 import 'wallpaper_photo.dart';
+
+/// A sky without holes hides the wallpaper under it.
+bool _covers(Uint8List? sky) => sky != null && sky.length > 2 && sky[0] == 0xFF && sky[1] == 0xD8; // a JPEG
+
+/// Tells the picture [tvPicture] draws from any other, by the files it's drawn from ([sums], names to MD5), and whether
+/// one of them is the person's own; null when it's a file as it is, which needs no drawing.
+({String key, bool own})? tvPictureKey(
+  Map<String, Object?> config,
+  Map<String, Uint8List> files,
+  Map<String, String> sums,
+  ui.Color background,
+) {
+  final layers = {for (final e in ThemePicture.layers(config).entries) e.key: ?files[e.value]};
+  final wall = ThemePicture.file(config, files.keys);
+  if (layers.isEmpty && wall != null && !wall.endsWith('.webp')) return null;
+  final names = ThemePicture.layers(config);
+  final from = {for (final l in layers.keys) l: names[l]!, if (wall != null && !_covers(layers['sky'])) 'wall': wall};
+  final text = [
+    'picture 1',
+    background.toARGB32(),
+    for (final e in from.entries) '${e.key} ${sums[e.value]}',
+  ].join('\n');
+  return (key: md5.convert(utf8.encode(text)).toString(), own: from.values.any(TvThemeReader.personal));
+}
 
 /// What [config] shows behind Home from [files], as a JPEG or PNG; a picture of [background] alone when there is
 /// nothing.
@@ -51,7 +79,7 @@ Future<Uint8List> tvPicture(Map<String, Object?> config, Map<String, Uint8List> 
     );
   }
 
-  if (wall != null) await draw(files[wall]!, cover: true);
+  if (wall != null && !_covers(layers['sky'])) await draw(files[wall]!, cover: true);
   if (layers['sky'] case final b?) await draw(b, cover: true);
   if (layers['clouds'] case final b?) await draw(b, cover: false, top: true);
   if (layers['far'] case final b?) await draw(b, cover: false);

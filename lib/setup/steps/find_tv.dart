@@ -120,6 +120,7 @@ class _FindTvStepState extends State<FindTvStep> {
         Wrap(
           spacing: Space.l,
           children: [
+            if (!c.saved.isEmpty) TextLink(label: 'Your TVs', onPressed: c.showPicker),
             TextLink(label: 'Look around without a TV', onPressed: c.openDemo),
             TextLink(label: 'Privacy', onPressed: () => showPrivacy(context)),
           ],

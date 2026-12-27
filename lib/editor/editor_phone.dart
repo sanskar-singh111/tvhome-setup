@@ -35,6 +35,8 @@ import 'mini_tv_shelf.dart';
 import 'monitor_page.dart';
 import 'privacy.dart';
 import 'moods_page.dart';
+import 'saved_tv_ui.dart';
+import 'update_ui.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
 import 'watchlist_page.dart';
@@ -215,11 +217,35 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
       builder: (context) {
         void close() => Navigator.of(context).pop();
         return GlassDialog(
-          title: c.demo ? 'Looking around' : c.profile?.info.displayName ?? 'Your TV',
+          title: c.demo ? 'Looking around' : c.tvName,
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (c.canUpdateLauncher || c.updatingLauncher) ...[
+                AppButton.secondary(
+                  label: 'Update the TV\'s launcher',
+                  icon: AppIcons.download,
+                  expand: true,
+                  onPressed: () {
+                    close();
+                    showLauncherUpdate(this.context, c);
+                  },
+                ),
+                const SizedBox(height: Space.s),
+              ],
+              if (!c.saved.isEmpty) ...[
+                AppButton.secondary(
+                  label: 'Your TVs',
+                  icon: AppIcons.tv,
+                  expand: true,
+                  onPressed: () {
+                    close();
+                    goToYourTvs(this.context, e);
+                  },
+                ),
+                const SizedBox(height: Space.s),
+              ],
               if (canRevealFolders) ...[
                 AppButton.secondary(
                   label: 'Backup folder',
@@ -253,7 +279,7 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
                 label: 'Undo everything',
                 icon: AppIcons.undo,
                 expand: true,
-                onPressed: c.demo
+                onPressed: !c.canUndo
                     ? null
                     : () {
                         close();
@@ -271,12 +297,22 @@ class _EditorPhoneState extends State<EditorPhone> with SingleTickerProviderStat
               ),
               const SizedBox(height: Space.s),
               AppButton.secondary(
+                label: 'Check for updates',
+                icon: AppIcons.refresh,
+                expand: true,
+                onPressed: () {
+                  close();
+                  showUpdateCheck(this.context, c.env);
+                },
+              ),
+              const SizedBox(height: Space.s),
+              AppButton.secondary(
                 label: 'Credits',
                 icon: AppIcons.info,
                 expand: true,
                 onPressed: () {
                   close();
-                  showCredits(this.context);
+                  showCredits(this.context, c.env);
                 },
               ),
               const SizedBox(height: Space.s),
@@ -424,7 +460,7 @@ class _Content extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = e.setup;
+    final c = e.setup, status = tvStatus(c);
     final shadow = Type.bodySmall.copyWith(shadows: editorTextShadow);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -433,33 +469,27 @@ class _Content extends StatelessWidget {
           height: Sizes.minTap,
           child: Row(
             children: [
-              Icon(
-                c.demo
-                    ? AppIcons.info
-                    : c.connected
-                    ? AppIcons.wifi
-                    : c.reconnectNeedsAllow
-                    ? AppIcons.key
-                    : AppIcons.warning,
-                color: Palette.white,
-                size: 18,
-              ),
+              Icon(status.icon, color: Palette.white, size: 18),
               const SizedBox(width: Space.s),
               Expanded(
-                child: Text(
-                  c.demo
-                      ? 'Looking around, no TV connected'
-                      : c.reconnectNeedsAllow
-                      ? 'Press Allow on your TV'
-                      : '${c.profile?.info.displayName ?? 'Your TV'}, ${c.connected
-                            ? 'connected'
-                            : c.reconnecting
-                            ? 'connecting again'
-                            : 'not connected'}',
-                  style: shadow,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                child: status.act != null
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextLink(label: status.act!, onPressed: () => showSavedTvDialog(context, e)),
+                      )
+                    : Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          c.demo
+                              ? 'Looking around, no TV connected'
+                              : c.reconnectNeedsAllow
+                              ? status.text
+                              : '${c.tvName}, ${status.text[0].toLowerCase()}${status.text.substring(1)}',
+                          style: shadow,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
               ),
               AppButton.secondary(label: 'More', icon: AppIcons.more, iconOnly: true, onPressed: onMore),
             ],

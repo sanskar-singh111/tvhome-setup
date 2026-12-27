@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_adb/adb_crypto.dart';
 import 'package:tvsetup/core/adb/tv_link.dart';
+import 'package:tvsetup/core/discovery.dart';
 import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/playback_guard.dart';
@@ -26,6 +27,22 @@ class ShTv {
   final Directory root;
   final LauncherInfo launcher;
   final commands = <String>[];
+
+  /// Who this TV is (core/saved_tvs.dart); without either it doesn't say, as an older box may not.
+  void identify({String serial = '', String androidId = '', String? name}) {
+    File('${root.path}/serial').writeAsStringSync('$serial\n');
+    if (androidId.isNotEmpty) File('${root.path}/set-android_id').writeAsStringSync('$androidId\n');
+    if (name != null) File('${root.path}/set-device_name').writeAsStringSync('$name\n');
+  }
+
+  /// Its firmware: the number in its fingerprint.
+  String firmware = '1234';
+
+  /// The version of the launcher on it.
+  String version = LauncherInfo.current.versionName;
+
+  /// What installing over the launcher answers.
+  String installAnswer = 'Success';
 
   /// The next transfers of files ([TvShell.runBytes] over 1 command) that are cut off part way, the link going too.
   int cutReads = 0;
@@ -67,6 +84,7 @@ class ShTv {
   String get _standIns =>
       '''
 R='${root.path}'
+getprop() { cat "\$R/serial" 2>/dev/null; }
 wc() { command wc "\$@" | tr -d ' '; }
 sync() { :; }
 sleep() { :; }
@@ -76,7 +94,7 @@ settings() { f="\$R/set-\$3"; case "\$1" in
   put) echo "\$4" > "\$f" ;;
   delete) rm -f "\$f" ;;
 esac; }
-dumpsys() { echo "  mCurrentFocus=Window{1 u0 \$(cat "\$R/home")}"; }
+dumpsys() { [ "\$1" = package ] && [ -f "\$R/installed" ] && echo "    versionName=$version"; echo "  mCurrentFocus=Window{1 u0 \$(cat "\$R/home")}"; }
 am() { case "\$*" in *-W*) echo "Status: ok" ;; esac; }
 pm() { case "\$1" in uninstall) rm -rf "\$R/installed" "\$R/data/\$2"; echo Success ;; esac; }
 cmd() { case "\$*" in
@@ -90,7 +108,12 @@ content() { u=\$(echo "\$*" | sed -n 's|.*--uri content://\\([^ ]*\\)\\.theme/\\
   Future<Uint8List> run(String command) async {
     commands.add(command);
     if (command.contains('@@props')) {
-      return _bytes(deviceDump(home: home, launcherLine: installed ? '    versionName=${launcher.versionName}' : ''));
+      return _bytes(
+        deviceDump(
+          home: home,
+          launcherLine: installed ? '    versionName=$version' : '',
+        ).replaceFirst('/1234:', '/$firmware:'),
+      );
     }
     if (command == Playback.command) {
       return _bytes(
@@ -178,7 +201,9 @@ class ShLink extends TvLink {
 
   @override
   Future<String> install(Uint8List apk) async {
+    if (tv.installAnswer != 'Success') return tv.installAnswer;
     tv.installed = true;
+    tv.version = tv.launcher.versionName;
     return 'Success';
   }
 }
@@ -186,3 +211,64 @@ class ShLink extends TvLink {
 /// Opens links to [tv], for SetupEnvironment.openLink.
 TvLink Function(String, int, AdbCrypto) linksTo(ShTv tv) =>
     (host, port, crypto) => ShLink(tv, host, port, crypto);
+
+/// A home network with fake TVs at addresses, for SetupEnvironment.openLink and .scan. A TV lets in only who it trusts;
+/// a link that may ask shows Allow there ([ShTv] counts in [asked]) and gets [allow]'s answer.
+class ShNetwork {
+  final at = <String, ShTv>{};
+  final trusting = <ShTv>{};
+  final asked = <ShTv>[];
+  final opened = <String>[];
+  Completer<bool> allow = Completer<bool>()..complete(true);
+
+  /// Every link opened, so a test can cut one.
+  final links = <NetLink>[];
+
+  static const port = 5555;
+
+  TvLink open(String host, int port, AdbCrypto crypto) {
+    final l = NetLink(this, at[host] ?? ShTv(), host, port, crypto);
+    links.add(l);
+    return l;
+  }
+
+  Stream<FoundTv> scan() async* {
+    for (final host in at.keys.toList()) {
+      yield FoundTv(host: host, port: port, name: 'Android TV', by: FoundBy.networkDebugging);
+    }
+  }
+}
+
+class NetLink extends ShLink {
+  NetLink(this.net, super.tv, super.host, super.port, super.crypto);
+  final ShNetwork net;
+
+  void drop() => _set(LinkState.lost);
+
+  @override
+  Future<bool> open({Duration within = TvLink.approvalWindow}) async {
+    net.opened.add(host);
+    await Future<void>.delayed(const Duration(milliseconds: 1));
+    if (!identical(net.at[host], tv)) {
+      _set(LinkState.unreachable);
+      return false;
+    }
+    if (!net.trusting.contains(tv)) {
+      needsAllow = true;
+      if (!mayAsk) {
+        _set(LinkState.refused);
+        return false;
+      }
+      net.asked.add(tv);
+      _set(LinkState.awaitingAllow);
+      if (!await net.allow.future) {
+        _set(LinkState.refused);
+        return false;
+      }
+      net.trusting.add(tv);
+      needsAllow = false;
+    }
+    _set(LinkState.connected);
+    return true;
+  }
+}

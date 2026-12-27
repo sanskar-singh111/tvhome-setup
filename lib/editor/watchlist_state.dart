@@ -504,9 +504,10 @@ class WatchlistState extends ChangeNotifier {
   }
 
   /// Takes in the lists the TV [tvId] has now ([WatchlistMerge.merge]). Returns the config they make as they are on
-  /// the TV, to tell what was changed here since.
-  Map<String, Object> takeFromTv(TvTheme t, String tvId) {
+  /// the TV, to tell what was changed here since. [formerId] is what the TV was filed under before 1.0.5.
+  Map<String, Object> takeFromTv(TvTheme t, String tvId, {String? formerId}) {
     final before = data.titles.length;
+    if (data.synced case final s? when s.tv == formerId) data.synced = SyncedLists(tvId, s.config);
     data = WatchlistMerge.merge(data, t.watchConfig, tvId: tvId, sums: t.sums, removed: t.removed);
     final named = {...?data.tv?.files.keys};
     tvPictures = {

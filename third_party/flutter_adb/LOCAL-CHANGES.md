@@ -12,3 +12,6 @@ This is a modified copy of flutter_adb 1.0.0 by Pepe Tiebosch (byme.dev), BSD-3-
   (tvhome-setup's Android app).
 - adb_connection.dart: the socket connect waits 5 s, not 1 s (a phone on Wi-Fi was often refused on the first try);
   `--dart-define=ADB_TRACE=true` prints one line per ADB message in and out (never payloads), off by default.
+- adb_connection.dart: `askApproval: false` never sends the public key, so a device that doesn't trust it shows no
+  "Allow USB debugging?"; the connection ends and `needsApproval` says why (tvhome-setup looks for a saved TV this way).
+- `lib/adb_connection.dart`: a failed connection prints the kind of error only, not the address it was to (Android puts prints in the system log).

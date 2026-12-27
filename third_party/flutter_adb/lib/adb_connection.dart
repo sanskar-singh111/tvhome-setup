@@ -62,7 +62,13 @@ class AdbConnection {
   final StreamController<void> _awaitingApprovalController = StreamController<void>.broadcast();
   Stream<void> get onAwaitingApproval => _awaitingApprovalController.stream;
 
-  AdbConnection(this.ip, this.port, this.crypto, {this.verbose = false});
+  /// Whether this connection may send the public key when the device doesn't accept the signature, which makes the
+  /// device ask its owner. False: it ends there instead, nothing shows on the device, and [needsApproval] is true.
+  final bool askApproval;
+  bool get needsApproval => _needsApproval;
+  bool _needsApproval = false;
+
+  AdbConnection(this.ip, this.port, this.crypto, {this.verbose = false, this.askApproval = true});
 
   bool get connected => _socketConnected;
 
@@ -148,7 +154,7 @@ class AdbConnection {
       // wait for adbConnected
       return await _adbConnectedController.stream.first;
     } catch (e) {
-      print('Failed to connect to ADB: $e');
+      print('Failed to connect to ADB: ${e.runtimeType}');
       return false;
     }
   }
@@ -272,7 +278,10 @@ class AdbConnection {
         // Drop non-token messages
         if (message.arg0 != AdbProtocol.AUTH_TYPE_TOKEN) return;
         // Send the token to the remote peer
-        if (_sentSignature) {
+        if (_sentSignature && !askApproval) {
+          _needsApproval = true;
+          _adbConnectedController.add(false);
+        } else if (_sentSignature) {
           await _sendRaw(AdbProtocol.generateAuth(AdbProtocol.AUTH_TYPE_RSA_PUBLIC, crypto.getAdbPublicKeyPayload()));
           _awaitingApprovalController.add(null);
         } else if (message.payload != null) {

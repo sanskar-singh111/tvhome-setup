@@ -91,6 +91,52 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
 (`test/support/sh_tv.dart`), and `tool/emulator_start_from_tv_test.dart` on tv-preview, checking TV Studio's files by
 MD5 after every stage.
 
+## Saved TVs
+
+Up to 1.0.4 nothing recorded that a TV had finished setup: only the ADB key, the backup and the picture caches stayed,
+and the note of an unfinished setup is deleted at Done. So each launch started at Find TV. "Always allow" lives on the
+TV and only saved the prompt.
+
+- **The record** (`lib/core/saved_tvs.dart`, `saved-tvs.json` in the support folder): name, model, last address, what
+  Model check last saw, app names, and the theme's config and file MD5s; its files are in `tv-files/`. Never the person's
+  own photos and fonts, nor a scene picture drawn with one of them in it. Written when setup reaches Done; Undo everything
+  and Forget this TV remove it.
+- **Identity** (`TvIdentity`): an HMAC-SHA256 of the serial number and Android ID under a random key kept on this device
+  (`tv-id-key`). Null when neither number tells the TV from others, or the answer isn't whole; such a TV isn't
+  remembered. Never logged. Backups are filed under it since 1.0.5; one filed under the model (1.0.4 and earlier) is used
+  only when the launcher is already on the TV, since two TVs of a model share that name.
+- **Launch** (`SetupController.openAtLaunch`): one saved TV opens the editor, several open Your TVs, none or a cut-off
+  setup opens Find TV. `EditorController.openFromSaved` shows the kept theme (`TvLoad.saved`); Put on TV waits until the
+  TV was read (`_refresh`), because the kept theme may lack files, and edits made meanwhile stay on top.
+- **Connecting** (`connectSaved`): the last address first, then every TV with debugging on that a scan finds. Each is
+  asked who it is, and the link is used only on a match. These probes set `TvLink.mayAsk` to false: the public key is
+  never sent, so a TV that doesn't trust this device shows nothing. Only when no TV matches and the last address has a TV
+  that doesn't trust this device is Allow asked for there, and the identity is checked again after it.
+- **Changes** (`TvChange`): another firmware fingerprint, another launcher version, or Home gone from the launcher send
+  the person through Model check and Review changes; until then Put on TV refuses.
+- **Update the TV's launcher** (`Installer.updateLauncher`): offered when the bundled launcher is newer. Playback check,
+  backup (the first record always stays), install, start check, and the theme's MD5s before and after. Undo everything goes
+  back to before setup; there is no way back to the older launcher alone. A launcher newer than the bundled one is never
+  replaced.
+- **Check for updates** (`lib/core/update_check.dart`): one request to `api.github.com` per press. The page's address is
+  made from the version, never taken from the answer, and only this repository's release pages open (`mayOpen`, and the
+  same rule in `TvSetupPlugin.kt` and `MainFlutterWindow.swift`).
+
+Measured on 2026-12-27 against tv-preview with `tool/emulator_launch_test.dart` (the wizard with no scan and no taps, so
+its real time was longer). The TV's files are listed many to one `md5sum` since 1.0.5 (`Installer.sumsCommand`), which
+alone takes the wizard's way from 3.2 to 1.8 s:
+
+| | Editor shown | TV read, Put on TV ready |
+|---|---|---|
+| Through the wizard, 1.0.4 | 3.2 to 3.3 s | 3.2 to 3.3 s |
+| Saved TV | 0.22 to 0.24 s | 0.32 to 0.34 s |
+| Saved TV, the real app on the phone emulator (profile build) | 1.3 to 2.2 s | 1.9 to 2.6 s, once 3.7 s |
+
+`test/saved_tvs_test.dart` drives it on fake TVs on a fake network (`ShNetwork`), `test/saved_tv_screens_test.dart` the
+screens. The phone emulator passes mDNS on to the home network: before opening the app there, block everything but this
+Mac (`su 0 iptables -I OUTPUT 1 -o lo -j ACCEPT; iptables -I OUTPUT 2 -d 10.0.2.2 -j ACCEPT; iptables -I OUTPUT 3 -j
+DROP`). A profile build is a separate app (`.profile`).
+
 ## Look
 
 Setup runs over "Night Wave", drawn in code (`lib/ui/night_wave.dart`): a navy base, three waves with light only along

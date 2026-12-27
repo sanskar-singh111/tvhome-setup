@@ -133,7 +133,7 @@ class MonitorController extends ChangeNotifier {
       _changed();
       return;
     }
-    if (_busy() || setup.undoing) {
+    if (_busy() || setup.undoing || setup.updatingLauncher) {
       status = MonitorStatus.paused;
       pausedBecause = 'Waiting while changes go to the TV.';
       _changed();

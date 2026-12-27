@@ -17,6 +17,7 @@ import 'steps/find_tv.dart';
 import 'steps/installing.dart';
 import 'steps/model_check.dart';
 import 'steps/review_changes.dart';
+import 'steps/your_tvs.dart';
 
 class SetupFlow extends StatelessWidget {
   const SetupFlow({
@@ -37,6 +38,22 @@ class SetupFlow extends StatelessWidget {
     return ListenableBuilder(
       listenable: c,
       builder: (context, _) {
+        final phone = FormFactor.of(context).isPhone;
+        // Choosing among saved TVs isn't a step of setup: the same card, without the path beside it.
+        if (c.picking) {
+          return Padding(
+            padding: phone
+                ? const EdgeInsets.fromLTRB(Space.m, Space.s, Space.m, Space.m)
+                : const EdgeInsets.symmetric(vertical: Space.xl, horizontal: Space.l),
+            child: Center(
+              child: _StepSwitcher(
+                stepKey: 'your-tvs',
+                fill: phone,
+                child: YourTvs(c: c),
+              ),
+            ),
+          );
+        }
         final card = switch (c.step) {
           SetupStep.findTv => FindTvStep(c: c),
           SetupStep.allow => AllowStep(c: c),
@@ -48,7 +65,7 @@ class SetupFlow extends StatelessWidget {
         // The path counts a step as finished once the next one is showing; Done counts as reached.
         final current = c.step == SetupStep.installing && c.installFinished ? c.step.index + 1 : c.step.index;
         // A phone: the step bar across the top and the card filling the rest of the screen.
-        if (FormFactor.of(context).isPhone) {
+        if (phone) {
           return Padding(
             padding: const EdgeInsets.fromLTRB(Space.m, Space.s, Space.m, Space.m),
             child: Column(

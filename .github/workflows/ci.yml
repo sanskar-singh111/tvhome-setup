@@ -133,7 +133,7 @@ jobs:
           echo "$SHA256  assets/launcher/launcher.apk" | shasum -a 256 -c -
       # Renders every screen (and the real Keychain test runs here too). The pictures are kept for review.
       - name: Screens and Keychain
-        run: flutter test --update-goldens test/screens_test.dart test/start_from_tv_screens_test.dart test/key_store_test.dart
+        run: flutter test --update-goldens test/screens_test.dart test/start_from_tv_screens_test.dart test/saved_tv_screens_test.dart test/key_store_test.dart
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screens

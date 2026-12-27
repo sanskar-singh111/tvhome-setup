@@ -336,7 +336,11 @@ abstract final class TvThemeReader {
     void Function(int have, int of)? progress,
   }) async {
     final want = t.themeSums;
-    final got = await cache?.read(want) ?? <String, Uint8List>{};
+    // What [t] has already was checked when it was read.
+    final got = {for (final n in want.keys) n: ?t.files[n]};
+    if (cache != null && got.length < want.length) {
+      got.addAll(await cache.read({...want}..removeWhere((n, _) => got.containsKey(n))));
+    }
     if (t.configBytes case final c?) got['config.json'] = c;
     progress?.call(got.length, want.length);
     final dir = Installer.themeDirOf(t.package);

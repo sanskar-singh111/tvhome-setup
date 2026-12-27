@@ -172,7 +172,12 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
         }
     }
 
-    /** TMDB's sign-in page in the person's browser (lib/platform/open_link.dart); https on themoviedb.org only. */
+    /** The person's browser (lib/platform/open_link.dart): TMDB's sign-in page, and this app's releases on GitHub. */
+    private fun mayOpen(uri: Uri): Boolean = uri.scheme == "https" &&
+        (uri.host == "www.themoviedb.org" ||
+            (uri.host == "github.com" && uri.userInfo == null && uri.port == -1 && uri.query == null &&
+                RELEASE_PAGE.matches(uri.path ?: "")))
+
     /** The display mode at the screen's current resolution whose refresh rate is nearest [hz]; 0 (none) if unknown. */
     private fun displayModeNear(a: Activity, hz: Float): Int {
         val display = (if (Build.VERSION.SDK_INT >= 30) a.display else null)
@@ -187,7 +192,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
 
     private fun openLink(url: String?, result: MethodChannel.Result) {
         val uri = url?.let { Uri.parse(it) }
-        if (uri == null || uri.scheme != "https" || uri.host != "www.themoviedb.org") {
+        if (uri == null || !mayOpen(uri)) {
             result.success(false)
             return
         }
@@ -432,6 +437,7 @@ class TvSetupPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHand
     }
 
     private companion object {
+        val RELEASE_PAGE = Regex("/sanskar-singh111/tvhome-setup/releases/tag/v[0-9.]{1,32}")
         const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
         const val REQUEST_LOCAL_NETWORK = 4701
         const val REQUEST_SAVE = 4703

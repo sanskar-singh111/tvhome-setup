@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 
 import '../core/theme_pack.dart';
+import '../setup/setup_controller.dart';
 import '../setup/step_card.dart';
 import '../platform/reveal.dart';
 import '../setup/theme_picks.dart';
@@ -30,6 +31,7 @@ import 'monitor_page.dart';
 import 'moods_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
+import 'saved_tv_ui.dart';
 import 'tv_theme_ui.dart';
 import 'watchlist_page.dart';
 import 'weather_page.dart';
@@ -53,15 +55,18 @@ class EditorScreen extends StatelessWidget {
   ImageProvider _shown(ThemePack t) => e.photoImageOf(t) ?? wallpaperOf(t);
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: e.loadState,
-    builder: (context, load, _) => switch (load) {
-      TvLoad.reading || TvLoad.failed => EditorBack(
-        e: e,
-        child: TvThemeLoading(e: e),
-      ),
-      _ => _editor(context),
-    },
+  Widget build(BuildContext context) => SavedTvWatcher(
+    e: e,
+    child: ValueListenableBuilder(
+      valueListenable: e.loadState,
+      builder: (context, load, _) => switch (load) {
+        TvLoad.opening || TvLoad.reading || TvLoad.failed => EditorBack(
+          e: e,
+          child: TvThemeLoading(e: e),
+        ),
+        _ => _editor(context),
+      },
+    ),
   );
 
   Widget _editor(BuildContext context) {
@@ -124,7 +129,7 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = e.setup;
+    final c = e.setup, status = tvStatus(c);
     return Glass(
       padding: const EdgeInsets.fromLTRB(Space.l, Space.xl, Space.l, Space.l),
       child: Column(
@@ -135,42 +140,21 @@ class _Sidebar extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  c.demo ? 'Looking around' : c.profile?.info.displayName ?? 'Your TV',
-                  style: Type.heading,
-                  maxLines: 2,
-                ),
+                Text(c.demo ? 'Looking around' : c.tvName, style: Type.heading, maxLines: 2),
                 const SizedBox(height: Space.xs),
-                Row(
-                  children: [
-                    Icon(
-                      c.demo
-                          ? AppIcons.info
-                          : c.connected
-                          ? AppIcons.wifi
-                          : c.reconnectNeedsAllow
-                          ? AppIcons.key
-                          : AppIcons.warning,
-                      color: Palette.white,
-                      size: 16,
+                if (status.act case final act?)
+                  TextLink(label: act, onPressed: () => showSavedTvDialog(context, e))
+                else
+                  Semantics(
+                    liveRegion: true,
+                    child: Row(
+                      children: [
+                        Icon(status.icon, color: Palette.white, size: 16),
+                        const SizedBox(width: Space.s),
+                        Flexible(child: Text(status.text, style: Type.bodySmall)),
+                      ],
                     ),
-                    const SizedBox(width: Space.s),
-                    Flexible(
-                      child: Text(
-                        c.demo
-                            ? 'No TV connected'
-                            : c.connected
-                            ? 'Connected'
-                            : c.reconnectNeedsAllow
-                            ? 'Press Allow on your TV'
-                            : c.reconnecting
-                            ? 'Connecting again'
-                            : 'Not connected',
-                        style: Type.bodySmall,
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
                 // What the TV is doing now: a page of its own, so it sits with the TV's name, not among the theme's pages.
                 if (!c.demo) ...[
                   const SizedBox(height: Space.xs),
@@ -247,6 +231,15 @@ class _Sidebar extends StatelessWidget {
               ),
             ),
           ),
+          if (c.canUpdateLauncher || c.updatingLauncher) ...[
+            AppButton.secondary(
+              label: 'Update launcher',
+              icon: AppIcons.download,
+              onPressed: () => showLauncherUpdate(context, c),
+              expand: true,
+            ),
+            const SizedBox(height: Space.s),
+          ],
           if (canRevealFolders) ...[
             AppButton.secondary(
               label: 'Backup folder',
@@ -260,18 +253,22 @@ class _Sidebar extends StatelessWidget {
           const SizedBox(height: Space.s),
           AppButton.secondary(
             label: 'Undo everything',
-            onPressed: c.demo ? null : () => showUndoDialog(context, c),
+            onPressed: c.canUndo ? () => showUndoDialog(context, c) : null,
             expand: true,
           ),
           const SizedBox(height: Space.s),
-          AppButton.secondary(
-            label: c.demo ? 'Find a TV' : 'Set up another TV',
-            onPressed: onSetUpAnother,
-            expand: true,
-          ),
+          // Your TVs has Set up another TV too, so the two share one place and the pages above keep their room.
+          if (!c.demo && !c.saved.isEmpty)
+            AppButton.secondary(label: 'Your TVs', onPressed: () => goToYourTvs(context, e), expand: true)
+          else
+            AppButton.secondary(
+              label: c.demo ? 'Find a TV' : 'Set up another TV',
+              onPressed: onSetUpAnother,
+              expand: true,
+            ),
           const SizedBox(height: Space.s),
           Center(
-            child: TextLink(label: 'Credits and privacy', onPressed: () => showCredits(context)),
+            child: TextLink(label: 'Credits and privacy', onPressed: () => showCredits(context, c.env)),
           ),
         ],
       ),
@@ -369,6 +366,16 @@ class SendStatus extends StatelessWidget {
   const SendStatus({super.key, required this.e});
   final EditorController e;
 
+  /// The TV isn't read yet: what shows is from the last time.
+  String _saved(SetupController c) {
+    if (e.refreshFailed) return 'Your TV\'s theme couldn\'t be read just now. Put on TV reads it again first.';
+    if (c.connected && c.tvChanges.isEmpty) return 'Checking what your TV shows now.';
+    if (e.unsent) return 'These changes can go on the TV once it\'s connected.';
+    return e.missingOwn
+        ? 'What your TV showed last time. Your own photos and fonts come back once it\'s connected.'
+        : 'What your TV showed last time.';
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = e.setup;
@@ -378,6 +385,7 @@ class SendStatus extends StatelessWidget {
       SendState.failed => e.sendMessage ?? 'It didn\'t reach the TV.',
       SendState.idle when c.demo => 'Connect a TV to apply this',
       SendState.idle when c.keepingUnread => 'Your TV keeps its own theme until you replace it.',
+      SendState.idle when e.tvLoad == TvLoad.saved => _saved(c),
       SendState.idle => e.unsent ? 'These changes aren\'t on the TV yet.' : 'This is what your TV shows.',
     };
     return Row(
@@ -412,9 +420,7 @@ class PutOnTvButton extends StatelessWidget {
       label: c.keepingUnread ? 'Replace my theme with this' : 'Put on TV',
       icon: AppIcons.send,
       expand: expand,
-      onPressed: !c.demo && e.unsent && c.connected && e.send != SendState.sending
-          ? () => putOnTvAsking(context, e)
-          : null,
+      onPressed: !c.demo && e.unsent && c.connected && e.canPut ? () => putOnTvAsking(context, e) : null,
     );
   }
 }

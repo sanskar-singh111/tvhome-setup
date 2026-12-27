@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_adb/adb_crypto.dart';
 import 'package:flutter_adb/adb_pairing.dart';
@@ -18,6 +19,7 @@ import '../core/host_services.dart';
 import '../core/installer.dart';
 import '../core/launcher_info.dart';
 import '../core/playback_guard.dart';
+import '../core/saved_tvs.dart';
 import '../core/secrets/secret_store.dart';
 import '../core/setup_journal.dart';
 import '../core/tv_shell.dart';
@@ -25,6 +27,7 @@ import '../core/setup_log.dart';
 import '../core/theme_choice.dart';
 import '../core/theme_pack.dart';
 import '../core/tv_theme.dart';
+import '../core/update_check.dart';
 import '../editor/mini_apps.dart';
 
 enum SetupStep { findTv, allow, modelCheck, review, installing, done }
@@ -42,9 +45,42 @@ extension SetupStepName on SetupStep {
 
 enum TaskStatus { waiting, running, done, failed }
 
+/// Where connecting to a saved TV stands (SetupController.connectSaved).
+enum SavedLink {
+  idle,
+
+  /// Trying the address it had last, or the TV has just answered there.
+  connecting,
+
+  /// It isn't there: looking on the network for the TV with its identity.
+  looking,
+
+  /// The TV shows "Allow USB debugging?" now.
+  askingAllow,
+  ready,
+
+  /// Allow wasn't pressed.
+  needsAllow,
+
+  /// The TV that pressed Allow is another one, and was let go of.
+  otherTv,
+  notFound,
+
+  /// The phone doesn't let the app look on the network.
+  noPermission;
+
+  bool get stopped => const {needsAllow, otherTv, notFound, noPermission}.contains(this);
+}
+
+/// What is different on a saved TV since it was last checked: Model check and Review changes come back for these only.
+enum TvChange { firmware, launcher, home }
+
+/// Runs from the app's start (main), so the log can say how long opening took; not running in tests.
+final appClock = Stopwatch();
+
 /// What the app needs from its surroundings: where to keep files, and the launcher it installs.
 /// This app's version, as in pubspec.yaml (a test checks they match); the exported log starts with it.
-const tvSetupVersion = '1.0.4';
+const tvSetupVersion = '1.0.5';
 
 class SetupEnvironment {
   const SetupEnvironment({
@@ -59,7 +95,15 @@ class SetupEnvironment {
     this.network,
     this.work = const NoWorkGuard(),
     this.openLink = TvLink.new,
+    this.scan,
+    this.updates = UpdateCheck.httpGet,
   });
+
+  /// Looks for TVs on the network; null is the real one (Discovery.scan). Tests give their own.
+  final Stream<FoundTv> Function()? scan;
+
+  /// How "Check for updates" asks GitHub.
+  final UpdateGet updates;
 
   /// Makes the connection to a TV; tests give one that can drop part way.
   final TvLink Function(String host, int port, AdbCrypto crypto) openLink;
@@ -178,7 +222,501 @@ class SetupController extends ChangeNotifier {
     _changed();
   }
 
+  // ---- Saved TVs ----
+
+  /// The TVs that finished setup on this device.
+  late final saved = SavedTvs(env.supportFolder);
+
+  /// The saved record of the TV in hand; null for one that isn't saved.
+  SavedTv? current;
+
+  /// The TV's identity ([TvIdentity]); null when it couldn't be told. Never logged.
+  String? _identity;
+  String? _givenName;
+
+  /// The editor was opened on a saved TV, without setup.
+  bool fromSaved = false;
+
+  /// "Your TVs" is showing in place of a setup step.
+  bool picking = false;
+
+  SavedLink savedLink = SavedLink.idle;
+
+  /// Counts how often a saved TV became ready, so what waits for it runs once each time.
+  int savedReady = 0;
+
+  /// Whether not finding the TV is worth a dialog: when it was just opened or Try again was pressed. A TV that goes
+  /// off later only shows in the status line.
+  bool tellWhenStopped = false;
+
+  /// What changed on the TV since it was last checked. Nothing is put on it until Model check and Review changes ran.
+  List<TvChange> tvChanges = const [];
+
+  /// The changes Model check is running for now.
+  List<TvChange> checkingChanges = const [];
+
+  /// Whether Undo everything can be offered: a saved TV has to be connected first.
+  bool get canUndo => !demo && (!fromSaved || connected);
+
+  /// What the TV is called here.
+  String get tvName => current?.name ?? profile?.info.displayName ?? 'Your TV';
+
+  /// The app has just opened: straight to the editor on the saved TV, or to the choice when there are several. Without
+  /// a saved TV, or with a setup that was cut off, it's Find TV.
+  void openAtLaunch() {
+    if (unfinished != null || saved.isEmpty) return;
+    saved.all.length == 1 ? openSaved(saved.all.single) : showPicker();
+  }
+
+  /// "Your TVs"; Find TV when there are none.
+  void showPicker() {
+    _leaveTv();
+    editing = false;
+    demo = false;
+    step = SetupStep.findTv;
+    picking = !saved.isEmpty;
+    log.add(picking ? 'saved TVs: ${saved.all.length} to choose from' : 'step: ${step.label}');
+    _changed();
+  }
+
+  void leavePicker() {
+    picking = false;
+    goTo(SetupStep.findTv);
+  }
+
+  /// Lets go of the TV in hand and everything known about it.
+  void _leaveTv() {
+    _startOver();
+    unawaited(_link?.close());
+    unawaited(_trying?.close());
+    _link = _trying = null;
+    linkState = LinkState.idle;
+    current = null;
+    _identity = _givenName = null;
+    fromSaved = false;
+    savedLink = SavedLink.idle;
+    tvChanges = const [];
+    target = null;
+    profile = null;
+    playback = null;
+    _installer = null;
+    _tvTimeKnown = false;
+    reconnectError = checkError = failure = null;
+    themeChoice = null;
+    existingPictures = null;
+    foundTheme = null;
+    tvTheme = null;
+    selectedTheme = env.defaultTheme;
+    _clearArt(null);
+  }
+
+  void _clearArt(AppArt? next) {
+    _art = next;
+    _artGot.clear();
+    appArt = const {};
+    appLabels = const {};
+    homeApps = null;
+  }
+
+  /// Opens the editor on [t] as this device last saw it, and connects in the background.
+  void openSaved(SavedTv t) {
+    _leaveTv();
+    unawaited(_scan?.cancel());
+    scanning = false;
+    picking = false;
+    demo = false;
+    current = t.copyWith(lastUsed: DateTime.now());
+    _save();
+    _identity = t.id;
+    fromSaved = true;
+    editing = true;
+    target = _savedAt(t);
+    profile = DeviceProfile(t.info, env.launcher);
+    if (t.themeUnread) _keepUnread();
+    _clearArt(AppArt(AppArt.folderFor(env.supportFolder, Installer.tvIdOf(t.info))));
+    appLabels = t.labels;
+    homeApps = t.homeApps;
+    log.add('saved TV: opening the editor, ${t.theme == null ? 'no theme kept yet' : 'with the theme it last had'}');
+    _changed();
+    unawaited(_showKeptArt(t));
+    unawaited(connectSaved(tell: true));
+  }
+
+  static FoundTv _savedAt(SavedTv t) =>
+      FoundTv(host: t.host, port: t.port, name: t.name, by: t.wireless ? FoundBy.wirelessDebugging : FoundBy.typed);
+
+  Future<void> _showKeptArt(SavedTv t) async {
+    final art = _art;
+    final kept = await art?.cached(t.art) ?? const <String, Uint8List>{};
+    if (kept.isEmpty || !identical(_art, art) || _artGot.isNotEmpty) return;
+    for (final k in kept.keys) {
+      _artGot[k] = t.art[k]!;
+    }
+    appArt = kept;
+    _changed();
+  }
+
+  /// A connection being tried that isn't known to be the saved TV yet. Never used for anything but asking who it is.
+  TvLink? _trying;
+
+  /// Connects to the saved TV in hand, in the background. The address it had last is only where to look first: whatever
+  /// answers there is asked who it is, and used only when it's this TV. When it isn't there, every TV with debugging
+  /// on that the network shows is asked the same, without anything showing on a TV that doesn't know this device. Only
+  /// when it's nowhere, and the last address does have a TV that doesn't know this device, is Allow asked for there.
+  Future<void> connectSaved({bool tell = false}) async {
+    final tv = current;
+    if (tv == null || demo || connected || _reconnecting) return;
+    if (tell) tellWhenStopped = true;
+    if (_inBackground || _connecting || preparingReview || _installing) {
+      _reconnectWanted = true;
+      log.add('saved TV: connecting waits');
+      return;
+    }
+    final epoch = _epoch;
+    _reconnecting = true;
+    _setSaved(SavedLink.connecting);
+    try {
+      if (env.network != null && !await env.network!.ensureAllowed()) {
+        if (epoch == _epoch) _setSaved(SavedLink.noPermission);
+        return;
+      }
+      final found = await _findSaved(tv, epoch);
+      if (epoch != _epoch) {
+        await found?.link.close();
+        return;
+      }
+      if (found == null) {
+        if (_inBackground) {
+          // A paused app's network is cut off: that says nothing about the TV. Again once in front.
+          _reconnectWanted = true;
+          _setSaved(SavedLink.idle);
+        }
+        return;
+      }
+      await _useSaved(found.link, found.at, found.name);
+    } catch (e) {
+      log.add('saved TV: connecting stopped (${e.runtimeType})');
+      if (epoch == _epoch) {
+        await _link?.close();
+        _setSaved(SavedLink.notFound);
+      }
+    } finally {
+      // Left meanwhile: another TV's connecting may be running by now, and this flag is then its own.
+      if (epoch == _epoch) {
+        _reconnecting = false;
+        if (savedLink == SavedLink.ready) tellWhenStopped = false;
+        _changed();
+      }
+    }
+  }
+
+  void _setSaved(SavedLink s) {
+    if (savedLink == s) return;
+    savedLink = s;
+    log.add('saved TV: ${s.name}');
+    _changed();
+  }
+
+  /// Who the TV on [link] is; nulls when it doesn't say.
+  Future<({String? id, String? name})> _whoIs(TvLink link) async {
+    try {
+      final out = await link.run(TvIdentity.command, timeout: const Duration(seconds: 10));
+      return (id: TvIdentity.of(out, saved.key), name: TvIdentity.nameIn(out));
+    } catch (_) {
+      return (id: null, name: null);
+    }
+  }
+
+  /// Opens a link to [at] and asks who is there. The link comes back only when it's the TV [id]; any other is closed.
+  Future<({TvLink? link, String? name, bool needsAllow, bool other})> _tryFor(
+    String id,
+    FoundTv at, {
+    bool ask = false,
+  }) async {
+    final link = env.openLink(at.host, at.port, await crypto)..mayAsk = ask;
+    const none = (link: null, name: null, needsAllow: false, other: false);
+    StreamSubscription<LinkState>? states;
+    if (ask) {
+      _trying = link;
+      states = link.states.listen((s) {
+        if (s == LinkState.awaitingAllow && identical(link, _trying)) _setSaved(SavedLink.askingAllow);
+      });
+    }
+    try {
+      if (!await link.open(within: reconnectTimeout)) {
+        return (link: null, name: null, needsAllow: link.needsAllow, other: false);
+      }
+      final who = await _whoIs(link);
+      if (who.id == id) return (link: link, name: who.name, needsAllow: false, other: false);
+      await link.close();
+      return who.id == null ? none : (link: null, name: null, needsAllow: false, other: true);
+    } finally {
+      await states?.cancel();
+      if (identical(_trying, link)) _trying = null;
+    }
+  }
+
+  Future<({TvLink link, FoundTv at, String? name})?> _findSaved(SavedTv tv, int epoch) async {
+    final last = _savedAt(tv);
+    final first = await _tryFor(tv.id, last);
+    if (first.link case final l?) return (link: l, at: last, name: first.name);
+    if (epoch != _epoch) return null;
+    log.add(
+      'saved TV: ${first.needsAllow
+          ? 'the TV at its last address doesn\'t know this device'
+          : first.other
+          ? 'another TV is at its last address'
+          : 'no answer at its last address'}, looking on the network',
+    );
+    _setSaved(SavedLink.looking);
+
+    final match = Completer<({TvLink link, FoundTv at, String? name})?>();
+    final tried = {if (first.needsAllow || first.other) last.address};
+    final tries = <Future<void>>[];
+    var needsAllow = first.needsAllow;
+    Future<void> tryOne(FoundTv t) async {
+      try {
+        final r = await _tryFor(tv.id, t);
+        if (t.address == last.address) needsAllow = r.needsAllow;
+        final l = r.link;
+        if (l == null) return;
+        match.isCompleted || epoch != _epoch ? await l.close() : match.complete((link: l, at: t, name: r.name));
+      } catch (_) {} // the next one may be it
+    }
+
+    final scan = _scanNow().listen(
+      (t) {
+        if (t.debuggingOn && !match.isCompleted && tried.add(t.address)) tries.add(tryOne(t));
+      },
+      onError: (Object _) {},
+      onDone: () async {
+        await Future.wait(tries);
+        if (!match.isCompleted) match.complete(null);
+      },
+    );
+    final found = await match.future;
+    unawaited(scan.cancel());
+    if (epoch != _epoch) {
+      await found?.link.close();
+      return null;
+    }
+    if (found != null) {
+      log.add('saved TV: found at another address');
+      return found;
+    }
+    if (!needsAllow) {
+      _setSaved(SavedLink.notFound);
+      return null;
+    }
+    final asked = await _tryFor(tv.id, last, ask: true);
+    if (epoch != _epoch) {
+      await asked.link?.close();
+      return null;
+    }
+    if (asked.link case final l?) return (link: l, at: last, name: asked.name);
+    _setSaved(asked.other ? SavedLink.otherTv : SavedLink.needsAllow);
+    return null;
+  }
+
+  /// [link] is the saved TV: from here on it's the connection, and what the TV is now is compared with what was saved.
+  Future<void> _useSaved(TvLink link, FoundTv at, String? name) async {
+    final before = current!;
+    _link = link;
+    _checkingWho = true; // not used until it's known whether the TV changed
+    linkState = LinkState.connected;
+    target = at;
+    _watch(link);
+    final DeviceInfo info;
+    try {
+      info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
+    } finally {
+      if (identical(link, _link)) _checkingWho = false;
+    }
+    if (!identical(link, _link)) return;
+    if (info.fingerprint.isEmpty) throw const LinkDropped('the TV didn\'t say what it is');
+    profile = DeviceProfile(info, env.launcher);
+    _tvTimeKnown = false;
+    final was = before.info;
+    tvChanges = [
+      if (info.fingerprint != was.fingerprint) TvChange.firmware,
+      if (info.installedLauncherVersion != was.installedLauncherVersion) TvChange.launcher,
+      if (was.homePackage == env.launcher.package && info.homePackage != was.homePackage) TvChange.home,
+    ];
+    if (_installer != null) _installer = _makeInstaller();
+    // What was last checked stays in the record until Model check and Review ran again.
+    current = (current ?? before).copyWith(
+      name: _named(name, info),
+      host: at.host,
+      port: at.port,
+      wireless: at.needsPairing,
+      info: tvChanges.isEmpty ? info : null,
+    );
+    _save();
+    log.add(
+      'saved TV: it\'s this one, launcher ${info.installedLauncherVersion}, '
+      '${tvChanges.isEmpty ? 'nothing changed' : 'changed: ${tvChanges.map((c) => c.name).join(', ')}'}',
+    );
+    savedReady++;
+    _setSaved(SavedLink.ready);
+    unawaited(refreshAppArt());
+  }
+
+  /// Remembers the TV setup has just finished on, as it is now.
+  Future<void> _remember() async {
+    final id = _identity, t = target, link = _link;
+    if (link == null || t == null) return;
+    if (id == null) {
+      log.add('saved TV: this TV doesn\'t say which one it is, so it isn\'t remembered');
+      return;
+    }
+    try {
+      final info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
+      if (info.fingerprint.isEmpty) throw const LinkDropped();
+      profile = DeviceProfile(info, env.launcher);
+      tvChanges = const [];
+      savedLink = SavedLink.ready;
+      current = SavedTv(
+        id: id,
+        name: _named(_givenName, info),
+        host: t.host,
+        port: t.port,
+        wireless: t.needsPairing,
+        lastUsed: DateTime.now(),
+        info: info,
+        themeUnread: keepingUnread,
+      );
+      saved.put(current!);
+      log.add('saved TV: remembered');
+    } catch (e) {
+      // Setup itself is done; only the next launch goes through it again.
+      log.add('saved TV: not remembered (${e.runtimeType})');
+    }
+  }
+
+  /// The name the person gave the TV; its maker and model when it only has its model's.
+  static String _named(String? given, DeviceInfo info) =>
+      given == null || given == info.model || given == info.device ? info.displayName : given;
+
+  void _keepUnread() {
+    existingPictures = const ExistingPictures.unreadable();
+    themeChoice = ThemeChoice.keep;
+  }
+
+  /// The editor read [t] from the TV, or put it there: what the next launch opens on.
+  void rememberTheme(TvTheme t) => _update((c) => c.copyWith(theme: t, themeUnread: false));
+
+  /// Keeps the picture drawn from the theme's scene, so the next launch needn't draw it.
+  void rememberPicture(String key, Uint8List bytes) {
+    if (current == null || current!.picture?.key == key) return;
+    final sum = md5.convert(bytes).toString();
+    fileCache.write(sum, bytes);
+    _update((c) => c.copyWith(picture: (key: key, sum: sum)));
+  }
+
+  /// The TV doesn't let its theme be read: Put on TV asks before it replaces it.
+  void themeNotReadable() {
+    if (!fromSaved || !(current?.themeUnread ?? false)) return;
+    _keepUnread();
+  }
+
+  /// A theme was put on a TV whose own can't be read: it's this app's now.
+  void themeReplaced() => _update((c) => c.themeUnread ? c.copyWith(themeUnread: false) : c);
+
+  void _update(SavedTv Function(SavedTv) change) {
+    final c = current;
+    if (c == null) return;
+    final next = change(c);
+    if (identical(next, c)) return;
+    current = next;
+    _save();
+  }
+
+  void _save() {
+    try {
+      saved.put(current!);
+    } on FileSystemException catch (e) {
+      log.add('saved TV: couldn\'t be written (${e.osError?.errorCode})');
+    }
+  }
+
+  /// Forgets [t]: its record, its theme's pictures and its apps' pictures here. The TV isn't touched, and the copy for
+  /// Undo everything stays.
+  void forget(SavedTv t) {
+    saved.forget(t.id);
+    fileCache.keepOnly(saved.themeFiles);
+    final model = Installer.tvIdOf(t.info);
+    if (!saved.all.any((o) => Installer.tvIdOf(o.info) == model)) {
+      try {
+        AppArt.folderFor(env.supportFolder, model).deleteSync(recursive: true);
+      } on FileSystemException {
+        // never had any
+      }
+    }
+    log.add('saved TV: forgotten, ${saved.all.length} left');
+    if (picking && saved.isEmpty) return leavePicker();
+    _changed();
+  }
+
+  /// The saved TV changed, and the person goes through the checks: Model check, then Review changes.
+  Future<void> checkChangedTv() async {
+    if (!connected || tvChanges.isEmpty) return;
+    editing = false;
+    fromSaved = false;
+    selectedTheme = env.defaultTheme;
+    tvTheme = null;
+    log.add('saved TV: checking it again');
+    checkingChanges = tvChanges;
+    goTo(SetupStep.modelCheck);
+    await checkModel();
+  }
+
+  // ---- Update the TV's launcher ----
+
+  /// The bundled launcher is newer than the one on this saved TV, and can be put on now.
+  bool get canUpdateLauncher =>
+      current != null &&
+      connected &&
+      tvChanges.isEmpty &&
+      env.launcherApk != null &&
+      (profile?.canInstall ?? false) &&
+      Installer.canUpdate(profile!.info, env.launcher);
+
+  bool updatingLauncher = false;
+
+  /// Updates the launcher on the TV and nothing else (Installer.updateLauncher). Null when it's done, or what went
+  /// wrong in words.
+  Future<String?> updateLauncher() async {
+    await reconnectIfLost();
+    if (!canUpdateLauncher) return 'The TV isn\'t connected. Try again once it is.';
+    final link = _link!, i = _makeInstaller();
+    updatingLauncher = true;
+    _changed();
+    try {
+      await _guarded('launcher', i.updateLauncher);
+      return null;
+    } catch (e) {
+      log.add('launcher update failed: $e');
+      return e is StepFailed
+          ? e.message
+          : 'The update stopped before the end. Try it again; Export log has what the TV answered.';
+    } finally {
+      // Whatever happened, the version there now is this app's own doing, not a change to check.
+      try {
+        final info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
+        if (identical(link, _link) && info.fingerprint == profile?.info.fingerprint) {
+          profile = DeviceProfile(info, env.launcher);
+          _update((c) => c.copyWith(info: info));
+        }
+      } catch (_) {}
+      updatingLauncher = false;
+      _changed();
+      unawaited(refreshAppArt());
+    }
+  }
+
   // ---- Find TV ----
+
+  Stream<FoundTv> _scanNow() => env.scan?.call() ?? _discovery.scan();
 
   void startScan() {
     if (scanning) return;
@@ -187,7 +725,7 @@ class SetupController extends ChangeNotifier {
     found.clear();
     log.add('scan: started');
     _changed();
-    _scan = _discovery.scan().listen(
+    _scan = _scanNow().listen(
       onError: (Object e) {
         if (e is LocalNetworkRefused) {
           findError = 'TV Setup needs the Nearby devices permission to look on your network. Allow it in Settings, then choose Look again.';
@@ -261,6 +799,12 @@ class SetupController extends ChangeNotifier {
   /// Bumped whenever the person starts over with a TV (connect, Back to Find TV): work begun before it was for a
   /// connection that's gone, and stops instead of moving the steps on.
   int _epoch = 0;
+  void _startOver() {
+    _epoch++;
+    checkingChanges = const [];
+    _reconnecting = _checkingWho = false;
+  }
+
   bool _connecting = false;
 
   /// One attempt at a time (Phase 0: the TV shows one Allow prompt at a time); a second tap while one runs is ignored.
@@ -276,7 +820,7 @@ class SetupController extends ChangeNotifier {
   }
 
   Future<void> _connect(FoundTv t) async {
-    _epoch++;
+    _startOver();
     reconnectError = null;
     confirmingStop = false;
     await _scan?.cancel();
@@ -289,6 +833,11 @@ class SetupController extends ChangeNotifier {
       return;
     }
     await _link?.close();
+    _identity = _givenName = null;
+    current = null;
+    fromSaved = false;
+    savedLink = SavedLink.idle;
+    tvChanges = const [];
     final same = target != null && target!.host == t.host && target!.port == t.port;
     allowAsks = same ? allowAsks + 1 : 1;
     target = t;
@@ -313,6 +862,9 @@ class SetupController extends ChangeNotifier {
     if (s == LinkState.lost) {
       if (_quietSteps.contains(step) && !editing) {
         // Nothing on the TV changes before Make these changes: connect again quietly, here.
+        unawaited(reconnectIfLost());
+      } else if (editing && fromSaved) {
+        // The editor goes on without it; only the status line says so.
         unawaited(reconnectIfLost());
       } else if (step != SetupStep.done && !editing) {
         failure = 'The connection to the TV was lost.';
@@ -345,6 +897,7 @@ class SetupController extends ChangeNotifier {
     final t = target;
     if (t == null || demo || profile == null || connected || _reconnecting) return;
     if (!_quietSteps.contains(step) && !editing) return;
+    if (current != null && (editing || step == SetupStep.done)) return connectSaved();
     if (_inBackground) {
       // A paused app's network is cut off on Android: attempts now would fail and use up the tries. Back in front,
       // [resumed] connects.
@@ -385,7 +938,7 @@ class SetupController extends ChangeNotifier {
         log.add('link: could not reconnect on ${step.label} after $reconnectAttempts attempts');
       }
     } finally {
-      _reconnecting = false;
+      if (epoch == _epoch) _reconnecting = false;
       _changed();
     }
   }
@@ -415,7 +968,8 @@ class SetupController extends ChangeNotifier {
   }
 
   /// While a reconnect waits on the TV's Allow (this device's key isn't kept there): the notice says so.
-  bool get reconnectNeedsAllow => _reconnecting && linkState == LinkState.awaitingAllow;
+  bool get reconnectNeedsAllow =>
+      savedLink == SavedLink.askingAllow || _reconnecting && linkState == LinkState.awaitingAllow;
 
   /// The app is back in front: check the connection now (a phone may have closed it while the app was paused), and
   /// open it again if it has gone.
@@ -432,6 +986,12 @@ class SetupController extends ChangeNotifier {
     }
   }
 
+  /// The link is open, but not known to be to the same TV yet.
+  bool _checkingWho = false;
+
+  /// The link, when it can be used now.
+  TvLink? get _live => (_link?.isOpen ?? false) && !_checkingWho ? _link : null;
+
   /// Opens the link to the same TV again after it dropped during [epoch]'s work, quietly: the key is trusted by then.
   /// False when it can't, or when the person has moved on meanwhile.
   Future<bool> _reopen(int epoch, {int attempt = 1}) async {
@@ -442,7 +1002,19 @@ class SetupController extends ChangeNotifier {
     final link = env.openLink(t.host, t.port, await crypto);
     _link = link;
     _watch(link);
-    final ok = await link.open(within: reconnectTimeout);
+    // Whoever answers at the address is only used once it's known to be the same TV.
+    _checkingWho = _identity != null;
+    var ok = false;
+    try {
+      ok = await link.open(within: reconnectTimeout);
+      if (ok && _identity != null && (await _whoIs(link)).id != _identity) {
+        log.add('link: not the same TV any more, closed');
+        await link.close();
+        ok = false;
+      }
+    } finally {
+      if (identical(link, _link)) _checkingWho = false;
+    }
     if (epoch != _epoch) return false;
     if (ok) {
       failure = null;
@@ -501,16 +1073,13 @@ class SetupController extends ChangeNotifier {
   }
 
   Future<void> backToFind() async {
-    _epoch++;
+    _startOver();
     reconnectError = null;
     confirmingStop = false;
     if (_link != null) log.add('link: closed by Back on ${step.label}');
     await _link?.close();
     _link = null;
-    _art = null;
-    appArt = const {};
-    appLabels = const {};
-    homeApps = null;
+    _clearArt(null);
     linkState = LinkState.idle;
     goTo(SetupStep.findTv);
   }
@@ -525,12 +1094,12 @@ class SetupController extends ChangeNotifier {
     _changed();
     try {
       final info = DeviceInfo.parse(await link.run(DeviceInfo.command(env.launcher.package)));
+      final who = await _whoIs(link);
+      _identity = who.id;
+      _givenName = who.name;
+      current = saved.byId(who.id);
       profile = DeviceProfile(info, env.launcher);
-      _art = AppArt(AppArt.folderFor(env.supportFolder, Installer.tvIdOf(info)));
-      _artGot.clear();
-      appArt = const {};
-      appLabels = const {};
-      homeApps = null;
+      _clearArt(AppArt(AppArt.folderFor(env.supportFolder, Installer.tvIdOf(info))));
       themeChoice = null;
       existingPictures = null;
       foundTheme = null;
@@ -594,14 +1163,19 @@ class SetupController extends ChangeNotifier {
     final run = () async {
       await before;
       await _refreshAppArt();
+      _update(
+        (c) => mapEquals(c.labels, appLabels) && listEquals(c.homeApps, homeApps) && mapEquals(c.art, _artGot)
+            ? c
+            : c.copyWith(labels: appLabels, homeApps: homeApps, art: {..._artGot}),
+      );
     }();
     _artRun = run;
     return run;
   }
 
   Future<void> _refreshAppArt() async {
-    final art = _art, link = _link, p = profile;
-    if (art == null || link == null || p == null || !link.isOpen) return;
+    final art = _art, link = _live, p = profile;
+    if (art == null || link == null || p == null) return;
     Map<String, int> versions;
     String? launcher;
     try {
@@ -699,6 +1273,7 @@ class SetupController extends ChangeNotifier {
     theme: keepingTheme ? null : selectedTheme,
     backupFolder: backupFolder,
     log: log,
+    tvKey: _identity,
   );
 
   List<PlannedChange> _plan() =>
@@ -883,6 +1458,7 @@ class SetupController extends ChangeNotifier {
         }
       }
       _journal.clear();
+      await _remember();
       goTo(SetupStep.done);
     }).whenComplete(() {
       _installing = false;
@@ -937,6 +1513,11 @@ class SetupController extends ChangeNotifier {
       await _guarded('undo', () => i.undoEverything(removeLauncher: removeLauncher));
       _journal.clear();
       unfinished = null;
+      // The TV isn't set up any more: the next launch starts from the beginning.
+      if (current case final tv?) {
+        current = null;
+        forget(tv);
+      }
       return null;
     } catch (e) {
       log.add('undo failed: $e');
@@ -971,7 +1552,10 @@ class SetupController extends ChangeNotifier {
   }
 
   /// This TV, for what's kept about it on this device.
-  String? get tvId => profile == null ? null : Installer.tvIdOf(profile!.info);
+  String? get tvId => profile == null ? null : _identity ?? formerTvId;
+
+  /// What it was filed under up to 1.0.4: the same for every TV of its model and firmware.
+  String? get formerTvId => profile == null ? null : Installer.tvIdOf(profile!.info);
 
   /// Whether this setup has connected to a TV whose theme the editor can read.
   bool get canReadTvTheme => !demo && _link != null && profile != null;
@@ -989,8 +1573,8 @@ class SetupController extends ChangeNotifier {
   Future<T> _reading<T>(Future<T> Function(TvLink link) read) async {
     for (var attempt = 1; ; attempt++) {
       await reconnectIfLost();
-      final link = _link;
-      if (link == null || !link.isOpen) throw const LinkDropped('not connected to the TV');
+      final link = _live;
+      if (link == null) throw const LinkDropped('not connected to the TV');
       try {
         return await read(link);
       } catch (e) {
@@ -1011,11 +1595,21 @@ class SetupController extends ChangeNotifier {
     _changed();
   }
 
+  /// Back to where the editor was opened from: Your TV is ready, Your TVs, or Find TV.
   void closeEditor() {
+    if (fromSaved || _demoFromPicker) {
+      _demoFromPicker = false;
+      return showPicker();
+    }
     editing = false;
     demo = false;
     _changed();
   }
+
+  bool _demoFromPicker = false;
+
+  /// Whether leaving the editor goes to Your TVs.
+  bool get leavesToPicker => (fromSaved || _demoFromPicker) && !saved.isEmpty;
 
   /// The editor without a TV ("Look around without a TV"): themes, Adjust and the mini TV work; nothing can be sent
   /// to a TV or undone, and the mini TV shows the launcher's own dock apps.
@@ -1027,22 +1621,24 @@ class SetupController extends ChangeNotifier {
     scanning = false;
     demo = true;
     editing = true;
+    _demoFromPicker = picking;
+    picking = false;
     log.add('editor: opened without a TV');
     _changed();
   }
 
-  bool get connected => _link?.isOpen ?? false;
+  bool get connected => _live != null;
 
   /// The open link for TV Monitor's reads, or null: no TV, looking around without one, or not connected now.
-  TvShell? get monitorShell => demo || !connected ? null : _link;
+  TvShell? get monitorShell => demo ? null : _live;
 
   /// Sends [t] to the TV as a delta, after the playback guard. Null when it's on the TV, or what went wrong in plain
   /// words (the detail goes to the log).
   /// Puts [t] on the TV, and with [use24h] the TV's own 12 or 24-hour setting, which the launcher's clocks follow.
   /// An installer on the open link for the editor's own reads, or null without a TV.
   Installer? _editorInstaller(ThemePack t) {
-    final link = _link, p = profile;
-    if (link == null || !link.isOpen || p == null) return null;
+    final link = _live, p = profile;
+    if (link == null || p == null) return null;
     return Installer(
       tv: link,
       profile: p,
@@ -1051,6 +1647,7 @@ class SetupController extends ChangeNotifier {
       theme: t,
       backupFolder: backupFolder,
       log: log,
+      tvKey: _identity,
     );
   }
 
@@ -1076,10 +1673,12 @@ class SetupController extends ChangeNotifier {
     Map<String, String>? expect,
   }) async {
     await reconnectIfLost();
-    final link = _link, p = profile;
-    if (link == null || !link.isOpen || p == null) {
+    final link = _live, p = profile;
+    if (link == null || p == null || tvChanges.isNotEmpty) {
       return (
-        error: 'The TV isn\'t connected. Set it up again to reconnect.',
+        error: link != null && p != null
+            ? 'The TV changed since it was last checked. Check it first.'
+            : 'The TV isn\'t connected. Set it up again to reconnect.',
         changed: false,
         sums: null,
         keptFonts: const <String, Object?>{},
@@ -1094,6 +1693,7 @@ class SetupController extends ChangeNotifier {
       theme: t,
       backupFolder: backupFolder,
       log: log,
+      tvKey: _identity,
     );
     try {
       await _guarded('theme', () async {
@@ -1154,8 +1754,8 @@ class SetupController extends ChangeNotifier {
   Future<String?> previewScreensaver({Duration tick = const Duration(seconds: 1)}) async {
     if (previewing) return null;
     await reconnectIfLost();
-    final link = _link, p = profile;
-    if (link == null || !link.isOpen || p == null) return 'The TV isn\'t connected. Set it up again to reconnect.';
+    final link = _live, p = profile;
+    if (link == null || p == null) return 'The TV isn\'t connected. Set it up again to reconnect.';
     final i = Installer(
       tv: link,
       profile: p,
@@ -1164,6 +1764,7 @@ class SetupController extends ChangeNotifier {
       theme: null,
       backupFolder: backupFolder,
       log: log,
+      tvKey: _identity,
     );
     previewing = true;
     previewLeft = previewSeconds;
@@ -1206,8 +1807,10 @@ class SetupController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _epoch++;
     _scan?.cancel();
     _link?.close();
+    _trying?.close();
     super.dispose();
   }
 }

@@ -48,3 +48,17 @@ class LauncherInfo {
   /// are kept as they are: never switched off or removed.
   static const others = {'com.gathin.tvhome'};
 }
+
+/// [a] against [b] as version numbers ("2.10" is newer than "2.9"): negative, zero or positive. Null when either isn't
+/// a plain version number, which is never taken as newer or older.
+int? compareVersions(String? a, String? b) {
+  List<int>? parts(String? v) =>
+      v != null && RegExp(r'^\d{1,6}(\.\d{1,6}){0,4}$').hasMatch(v) ? v.split('.').map(int.parse).toList() : null;
+  final x = parts(a), y = parts(b);
+  if (x == null || y == null) return null;
+  for (var i = 0; i < x.length || i < y.length; i++) {
+    final d = (i < x.length ? x[i] : 0) - (i < y.length ? y[i] : 0);
+    if (d != 0) return d;
+  }
+  return 0;
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../core/device_profile.dart';
+import '../../editor/saved_tv_ui.dart' show changesInWords;
 import '../../ui/buttons.dart';
 import '../../ui/glass.dart';
 import '../../ui/icons.dart';
@@ -42,6 +43,12 @@ class ModelCheckStep extends StatelessWidget {
           ),
         if (c.checkError != null) MarkLine(mark: const Mark.problem(), title: c.checkError!),
         if (p != null) ...[
+          if (c.checkingChanges.isNotEmpty)
+            MarkLine(
+              mark: const Mark.info(),
+              title: 'Changed since last time',
+              detail: changesInWords(c.checkingChanges, p.info, c.current?.info).join(' '),
+            ),
           for (final cap in p.capabilities)
             MarkLine(
               mark: switch (cap.support) {

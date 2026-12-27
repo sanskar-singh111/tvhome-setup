@@ -3,6 +3,7 @@
 // the TV is ever written over without one of these being answered.
 import 'package:flutter/widgets.dart';
 
+import '../setup/setup_controller.dart';
 import '../setup/step_card.dart';
 import '../setup/theme_question.dart';
 import '../ui/buttons.dart';
@@ -10,6 +11,7 @@ import '../ui/dialog.dart';
 import '../ui/form_factor.dart';
 import '../ui/tokens.dart';
 import 'editor_controller.dart';
+import 'saved_tv_ui.dart';
 
 /// In place of the editor while the TV's theme is read, or when it couldn't be.
 class TvThemeLoading extends StatelessWidget {
@@ -22,7 +24,11 @@ class TvThemeLoading extends StatelessWidget {
     child: Center(
       child: ListenableBuilder(
         listenable: Listenable.merge([e, e.setup]),
-        builder: (context, _) => e.tvLoad == TvLoad.failed ? _failed(context) : _reading(context),
+        builder: (context, _) => switch (e.tvLoad) {
+          TvLoad.failed => _failed(context),
+          TvLoad.opening => e.openingKept ? const Spinner(size: 22) : _connecting(context),
+          _ => _reading(context),
+        },
       ),
     ),
   );
@@ -59,6 +65,40 @@ class TvThemeLoading extends StatelessWidget {
     );
   }
 
+  /// A saved TV whose theme isn't kept here yet: the editor needs the TV first.
+  Widget _connecting(BuildContext context) {
+    final c = e.setup, changed = c.connected && c.tvChanges.isNotEmpty;
+    return StepCard(
+      title: changed ? 'Your TV has changed' : 'Connecting to ${c.tvName}',
+      lead: 'The editor opens on what your TV has now. Nothing on the TV changes.',
+      actions: ButtonRow(
+        leading: AppButton.secondary(label: 'Your TVs', onPressed: c.closeEditor),
+        children: [if (changed) AppButton(label: 'Check the TV', autofocus: true, onPressed: c.checkChangedTv)],
+      ),
+      children: [
+        if (changed)
+          Text(changesInWords(c.tvChanges, c.profile!.info, c.current?.info).join(' '), style: Type.label)
+        else
+          Row(
+            children: [
+              const Spinner(size: 22),
+              const SizedBox(width: Space.m),
+              Expanded(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(switch (c.savedLink) {
+                    SavedLink.askingAllow => 'Press Allow on your TV',
+                    SavedLink.looking => 'Looking for it on your network',
+                    _ => 'Connecting',
+                  }, style: Type.label),
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
   Widget _failed(BuildContext context) => StepCard(
     title: 'Your TV\'s theme wasn\'t read',
     lead: e.loadProblem,
@@ -81,6 +121,7 @@ class TvThemeLoading extends StatelessWidget {
 /// Put on TV, with its questions.
 Future<void> putOnTvAsking(BuildContext context, EditorController e) async {
   final c = e.setup;
+  if (c.tvChanges.isNotEmpty) return showSavedTvDialog(context, e);
   if (c.keepingUnread) {
     if (!await askThemeQuestion(context, c)) return;
   } else if (e.replacesTvTheme && !await _confirmReplace(context, e)) {

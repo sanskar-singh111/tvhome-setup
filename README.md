@@ -18,6 +18,9 @@ It runs on Android phones (Android 8 or newer), Macs (macOS 12 or newer) and Win
 
 - **Setup in six steps:** Find TV, Allow on TV, Model check, Review changes, Installing, Done. Nothing on the TV
   changes until you press **Make these changes** on Review changes, which lists every change first.
+- **Set up once.** After that TV Setup opens straight on your TV's theme and connects in the background. It asks again
+  only when it needs to: Allow isn't remembered on the TV, the TV can't be found, or its firmware or launcher changed.
+  With several TVs you choose from a list, and a newer launcher is offered as an update of its own.
 - **A live preview of your TV.** The editor shows a mini TV drawn by the launcher's own rules, with your TV's real app
   names, order and pictures. Nine pages to adjust: Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather,
   Watchlist and Moods. **Put on TV** sends only what changed.
@@ -91,7 +94,8 @@ Then, in TV Setup, **Find TV** lists your TV (or type the address from the TV's 
 **Allow USB debugging?**: tick **Always allow from this computer** and choose **Allow**.
 
 When you're done, turn USB debugging (and Network or Wireless debugging) off again in Developer options. Turn it back
-on whenever you want to change the theme.
+on whenever you want to change the theme: until then TV Setup opens on the theme your TV had last, and says the TV wasn't
+found.
 
 ## Safety
 
@@ -109,6 +113,9 @@ TV Setup is careful with your TV. These rules are built in and covered by tests:
 - **Nothing is replaced silently.** If the TV's theme changed since the app read it (another phone, or a title taken off
   on the TV), Put on TV says what changed and sends nothing until you choose. Undo everything puts the first theme back
   file by file.
+- **Never the wrong TV.** A saved TV is recognised by who it is, not by its address. Another TV at the same address is
+  let go of before anything is read or changed, and looking for your TV shows nothing on other TVs. If the only answer
+  is from a TV that doesn't know your device, that TV shows Allow once, and is let go of if it isn't yours.
 - **Changes that must not stop half way run as one command on the TV,** so a dropped Wi-Fi connection can't leave the
   TV without a Home screen. A setup that was cut off is offered again, and every step is safe to run twice.
 - **Only apps you installed** can be stopped or cleared from TV Monitor, and each action asks first.
@@ -133,12 +140,17 @@ text is in the app under **Privacy**.
 - **Kept in TV Setup's own folder:** how each TV was before setup (for Undo everything), the watchlist and its posters,
   pictures from the TV's theme and its apps, and a log with no addresses, names or keys. Android's backup leaves all of
   it out.
+- **Kept for each TV you set up,** in the same folder, so the next start is quick: its name, model and last address, its
+  apps' names, the settings of its theme, and a code that tells it from other TVs. The code is made from the TV's serial
+  number and Android ID with a random key that stays on your device; the numbers themselves are never kept, and none of
+  it is shown, logged or sent. **Forget this TV**, under Your TVs, removes it.
 - **Sent only to the TV:** your own photos and fonts. Photos go as a fresh JPEG with no location, camera details or
   date.
 - **The only servers it talks to:** your TV on the home network; TMDB (`api.themoviedb.org`, `api.tmdb.org`,
-  `image.tmdb.org`, `www.themoviedb.org`), only if you use the Watchlist or Moods; and Open-Meteo's place search
-  (`geocoding-api.open-meteo.com`), with only the place name you type on the Weather page. The TV itself asks
-  Open-Meteo for the weather. The launcher never calls TMDB.
+  `image.tmdb.org`, `www.themoviedb.org`), only if you use the Watchlist or Moods; Open-Meteo's place search
+  (`geocoding-api.open-meteo.com`), with only the place name you type on the Weather page; and GitHub
+  (`api.github.com`), only when you press **Check for updates**, with nothing about you or your TV. A new version's page
+  opens in your browser. The TV itself asks Open-Meteo for the weather. The launcher never calls TMDB.
 
 ## Building
 
