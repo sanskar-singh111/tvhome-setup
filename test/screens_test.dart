@@ -38,6 +38,7 @@ import 'package:tvsetup/editor/wallpaper_page.dart';
 import 'package:tvsetup/editor/watchlist_state.dart';
 import 'package:tvsetup/core/watchlist.dart';
 import 'package:tvsetup/ui/field.dart';
+import 'package:tvsetup/platform/cut_out.dart';
 import 'package:tvsetup/setup/setup_flow.dart';
 import 'package:tvsetup/setup/step_card.dart';
 import 'package:tvsetup/setup/theme_question.dart';
@@ -60,6 +61,7 @@ import 'support/fonts.dart';
 import 'support/night_wave.dart';
 import 'support/photos.dart';
 import 'support/monitor_tv.dart';
+import 'support/cutter.dart';
 import 'support/posters.dart';
 import 'support/tmdb_account.dart';
 import 'watchlist_test.dart' show fakeToken, fakeV3, goodTmdb;
@@ -95,6 +97,14 @@ class DemoController extends SetupController {
           ],
           canRemove: true,
         );
+}
+
+/// Vision's stand-in with its pictures drawn beforehand: a widget test can't wait for them.
+class _StillCutter extends FakeCutter {
+  _StillCutter(List<Uint8List> figures, this.behind) : super(figures: figures);
+  final Uint8List behind;
+  @override
+  Future<Uint8List> scene(Uint8List picture) async => behind;
 }
 
 void main() {
@@ -1577,6 +1587,7 @@ void main() {
     await settle(t);
     await t.tap(toggle('Watchlist'));
     await settle(t);
+    expect(find.text('Cut-outs can be made in TV Setup on a Mac (macOS 14 or newer).'), findsOneWidget);
     await addTitles(t, ['the', 'orbit', 'laugh', 'harbour']);
     final tv = t.widget<MiniTvShelf>(find.byType(MiniTvShelf));
     expect(tv.shows, ShelfShows.watchlist);
@@ -1593,6 +1604,7 @@ void main() {
     expect(t.widget<MiniTvShelf>(find.byType(MiniTvShelf)).picked, 'movie-900002');
     expect(find.text('These changes aren\'t on the TV yet.'), findsOneWidget);
     expect(t.takeException(), isNull);
+    expect(find.text('Cut out the character'), findsNothing);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/20b-editor-watchlist.png'));
 
     // The mood cards, from the same titles.
@@ -1636,6 +1648,7 @@ void main() {
     await t.ensureVisible(find.text('Your watchlist'));
     await settle(t);
     expect(t.takeException(), isNull);
+    expect(find.text('Cut-outs can be made in TV Setup on a Mac (macOS 14 or newer).'), findsOneWidget);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p21-editor-watchlist.png'));
     await t.tap(pageName('Moods'));
     await settle(t);
@@ -1644,6 +1657,83 @@ void main() {
     expect(t.widget<MiniTvShelf>(find.byType(MiniTvShelf)).shows, ShelfShows.deck);
     expect(t.takeException(), isNull);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/p22-editor-moods.png'));
+  });
+
+  testWidgets('a character cut out on a Mac: found, picked, moved; not offered elsewhere', (t) async {
+    await fakeWatchlist(t);
+    final figures = (await t.runAsync(() async => [for (var i = 0; i < 4; i++) placeholderFigure(i, w: 200, h: 400)]))!;
+    WatchlistState.client = picturesTmdb().client();
+    final scene = (await t.runAsync(() async => WatchPictures.scene(placeholderPicture(2, w: 320, h: 180))))!;
+    WatchlistState.cutter = _StillCutter(figures, scene);
+    addTearDown(() => WatchlistState.cutter = CutOutMaker());
+    final c = await dockTv(t);
+    await shoot(t, c, 'editor before the cut-outs', compare: false);
+    await settle(t);
+    await t.tap(find.text('Watchlist').first);
+    await settle(t);
+    await saveKey(t);
+    await Scrollable.ensureVisible(t.element(toggle('Watchlist')), alignment: 0.5);
+    await settle(t);
+    await t.tap(toggle('Watchlist'));
+    await settle(t);
+    await addTitles(t, ['the', 'orbit', 'laugh', 'harbour']);
+    expect(find.textContaining('Cut-outs can be made in TV Setup on a Mac'), findsNothing);
+    await t.ensureVisible(find.text('Orbit Nine'));
+    await t.tap(find.text('Orbit Nine'));
+    await settle(t);
+    await t.ensureVisible(find.text('Cut out the character'));
+    await settle(t);
+    await t.tap(find.text('Cut out the character'));
+    await settle(t);
+    expect(find.textContaining('Pick one.'), findsOneWidget);
+    await t.tap(find.bySemanticsLabel('Cut-out 2 of 4'));
+    await settle(t);
+    MiniTvShelf shelf() => t.widget<MiniTvShelf>(find.byType(MiniTvShelf));
+    Map<Object?, Object?> item() =>
+        (shelf().config[WatchlistKeys.items] as List).cast<Map>().firstWhere((i) => i['key'] == 'movie-900002');
+    expect(item()['image'], 'watchlist/movie-900002.png');
+    expect(shelf().figures.keys, ['movie-900002']);
+
+    // Dragged on the mini TV: it moves by as much as the pointer did.
+    final x = item()['x'] as double, bottom = item()['bottom'] as double;
+    final tv = t.getSize(find.byType(MiniTvShelf));
+    await t.drag(find.byType(MiniTvShelf), Offset(-tv.width * 0.1, -tv.height * 0.05), touchSlopX: 0, touchSlopY: 0);
+    await settle(t);
+    expect(item()['x'] as double, closeTo(x - 0.1, 0.02));
+    expect(item()['bottom'] as double, lessThan(bottom));
+    // A slider under the title moves the figure, never the title's place in the list.
+    final order = [for (final i in (shelf().config[WatchlistKeys.items] as List).cast<Map>()) i['key']];
+    final size = find.byWidgetPredicate((w) => w is GlassSlider && w.label == 'Size of the cut-out');
+    await t.ensureVisible(size);
+    await settle(t);
+    await t.dragFrom(t.getTopLeft(size) + const Offset(70, 20), const Offset(60, 0));
+    await settle(t);
+    expect(t.widget<GlassSlider>(size).value, greaterThan(100));
+    expect([for (final i in (shelf().config[WatchlistKeys.items] as List).cast<Map>()) i['key']], order);
+    await t.tap(find.text('Reset size and place'));
+    await settle(t);
+    expect(item()['x'], x);
+    await Scrollable.ensureVisible(t.element(find.text('Character')), alignment: 0.1);
+    await settle(t);
+    expect(t.takeException(), isNull);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/20e-editor-watchlist-cut-out.png'));
+
+    await t.ensureVisible(find.text('Back to the poster'));
+    await t.tap(find.text('Back to the poster'));
+    await settle(t);
+    expect(item()['image'], 'watchlist/movie-900002.jpg');
+
+    // No one in its pictures.
+    WatchlistState.cutter = _StillCutter(const [], scene);
+    await t.ensureVisible(find.text('Laugh Lines'));
+    await t.tap(find.text('Laugh Lines'));
+    await settle(t);
+    await t.ensureVisible(find.text('Cut out the character'));
+    await settle(t);
+    await t.tap(find.text('Cut out the character'));
+    await settle(t);
+    expect(find.text('No character found in its pictures, so the poster stays.'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   /// A TMDB account with a watchlist (the fake's), for Import my TMDB watchlist. Never polled: the test presses

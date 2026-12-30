@@ -1,14 +1,18 @@
 // The Watchlist page: Keep watching (Android TV's own row, no key needed), the person's TMDB key, and the watchlist
 // itself: TMDB search, add, remove, reorder (drag with a mouse, touch and hold on a phone, or the arrow buttons), and
-// each title's app and moods. Every change shows on the mini TV, which shows the watchlist's page of the launcher
+// each title's app and moods, and on a Mac (macOS 14 or newer) its character cut out of its pictures, to stand on the
+// TV instead of its poster. Every change shows on the mini TV, which shows the watchlist's page of the launcher
 // while this page is open. TMDB's notice and logo end the page (credits.dart).
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 
+import '../core/cut_out.dart';
 import '../core/tmdb.dart';
 import '../core/watchlist.dart';
+import '../core/watchlist_tv.dart';
+import '../platform/cut_out.dart';
 import '../setup/step_card.dart';
 import '../ui/buttons.dart';
 import '../ui/controls.dart';
@@ -138,6 +142,10 @@ class _WatchlistPageState extends State<WatchlistPage> {
                                   'to move it.',
                         style: Type.bodySmall,
                       ),
+                      if (w.canCutOut == false) ...[
+                        const SizedBox(height: Space.xs),
+                        Text('Cut-outs can be made in TV Setup on a Mac (macOS 14 or newer).', style: Type.bodySmall),
+                      ],
                       const SizedBox(height: Space.s),
                     ],
                   ],
@@ -149,20 +157,21 @@ class _WatchlistPageState extends State<WatchlistPage> {
                   onReorderItem: w.move,
                   itemBuilder: (context, i) {
                     final t = w.titles[i];
-                    final row = _TitleRow(
-                      w: w,
-                      t: t,
-                      index: i,
-                      picked: w.picked == t.key,
-                      handle: !hold,
-                      onTap: () => w.pick(w.picked == t.key ? null : t.key),
-                    );
                     return Padding(
                       key: ValueKey(t.key),
                       padding: const EdgeInsets.only(bottom: Space.xs),
-                      child: hold
-                          ? ReorderableDelayedDragStartListener(index: i, child: row)
-                          : ReorderableDragStartListener(index: i, child: row),
+                      child: _TitleRow(
+                        w: w,
+                        t: t,
+                        index: i,
+                        picked: w.picked == t.key,
+                        handle: !hold,
+                        onTap: () => w.pick(w.picked == t.key ? null : t.key),
+                        // Only the title's own line drags it: the sliders under it drag too.
+                        drag: (line) => hold
+                            ? ReorderableDelayedDragStartListener(index: i, child: line)
+                            : ReorderableDragStartListener(index: i, child: line),
+                      ),
                     );
                   },
                 ),
@@ -647,12 +656,16 @@ class _TitleRow extends StatelessWidget {
     required this.picked,
     required this.handle,
     required this.onTap,
+    required this.drag,
   });
   final WatchlistState w;
   final WatchTitle t;
   final int index;
   final bool picked, handle;
   final VoidCallback onTap;
+
+  /// Makes the title's line one that can be dragged to another place.
+  final Widget Function(Widget line) drag;
 
   @override
   Widget build(BuildContext context) {
@@ -682,42 +695,47 @@ class _TitleRow extends StatelessWidget {
         child: GlassCard(
           selected: picked,
           padding: const EdgeInsets.all(Space.s),
-          child: ExcludeSemantics(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    if (handle) ...[
-                      const Icon(AppIcons.drag, color: Palette.white, size: 18),
-                      const SizedBox(width: Space.xs),
-                    ],
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: SizedBox(
-                        width: 32,
-                        height: 48,
-                        child: poster == null
-                            ? const DecoratedBox(decoration: BoxDecoration(color: Color(0x22FFFFFF)))
-                            : Image.memory(poster, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: 96),
-                      ),
-                    ),
-                    const SizedBox(width: Space.m),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(t.tmdb.title, style: Type.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-                          const SizedBox(height: 2),
-                          Text(status, style: Type.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ExcludeSemantics(
+                child: drag(
+                  ColoredBox(
+                    color: const Color(0x00000000),
+                    child: Row(
+                      children: [
+                        if (handle) ...[
+                          const Icon(AppIcons.drag, color: Palette.white, size: 18),
+                          const SizedBox(width: Space.xs),
                         ],
-                      ),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: SizedBox(
+                            width: 32,
+                            height: 48,
+                            child: poster == null
+                                ? const DecoratedBox(decoration: BoxDecoration(color: Color(0x22FFFFFF)))
+                                : Image.memory(poster, fit: BoxFit.cover, gaplessPlayback: true, cacheWidth: 96),
+                          ),
+                        ),
+                        const SizedBox(width: Space.m),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(t.tmdb.title, style: Type.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              const SizedBox(height: 2),
+                              Text(status, style: Type.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
-                if (picked) _TitleDetail(w: w, t: t, index: index),
-              ],
-            ),
+              ),
+              if (picked) _TitleDetail(w: w, t: t, index: index),
+            ],
           ),
         ),
       ),
@@ -795,6 +813,7 @@ class _TitleDetail extends StatelessWidget {
             ),
             const SizedBox(height: Space.s),
           ],
+          if (w.canFindCutOut(t)) ...[_CutOutSection(w: w, t: t), const SizedBox(height: Space.m)],
           Row(
             children: [
               AppButton.secondary(
@@ -818,6 +837,176 @@ class _TitleDetail extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Cutting out the title's character: the button, what was found in its pictures to pick from, and the size and place of
+/// the one picked. Only on a Mac that can (WatchlistState.canCutOut).
+class _CutOutSection extends StatelessWidget {
+  const _CutOutSection({required this.w, required this.t});
+  final WatchlistState w;
+  final WatchTitle t;
+
+  @override
+  Widget build(BuildContext context) {
+    final search = w.cutting?.key == t.key ? w.cutting : null;
+    final cut = t.cutOut, found = search?.found;
+    final searching = search != null && found == null && search.problem == null;
+    final raw = t.tvKey == null ? null : w.data.tv?.item(t.key);
+    final tvHasOne = raw != null && !TvLists.isPoster(raw);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Character', style: Type.label),
+        const SizedBox(height: Space.xs),
+        if (searching)
+          MarkLine(
+            mark: const Mark.waiting(),
+            title: search.total == 0
+                ? 'Fetching its pictures from TMDB'
+                : 'Looking for the character, picture ${(search.done + 1).clamp(1, search.total)} of ${search.total}',
+          )
+        else if (search?.problem case final p?)
+          MarkLine(mark: const Mark.problem(), title: p)
+        else if (found != null && found.isEmpty)
+          MarkLine(
+            mark: const Mark.problem(),
+            title: w.isCutOut(t)
+                ? 'No character found in its pictures, so the cut-out it has stays.'
+                : 'No character found in its pictures, so the poster stays.',
+          )
+        else if (found == null && cut == null)
+          Text(
+            tvHasOne
+                ? 'It has a cut-out from your TV. Cut it out again to pick another, or to move it.'
+                : 'Stands on the TV cut out of one of its pictures, instead of its poster.',
+            style: Type.bodySmall,
+          ),
+        if (found != null && found.isNotEmpty) ...[
+          Text(
+            cut == null ? 'Pick one. The mini TV shows it at once.' : 'Pick another any time.',
+            style: Type.bodySmall,
+          ),
+          const SizedBox(height: Space.s),
+          Wrap(
+            spacing: Space.xs,
+            runSpacing: Space.xs,
+            children: [
+              for (final (i, f) in found.indexed)
+                _CutOutTile(
+                  f: f,
+                  label: 'Cut-out ${i + 1} of ${found.length}',
+                  on: w.isChosen(t.key, f),
+                  onTap: () => w.chooseCutOut(t.key, i),
+                ),
+            ],
+          ),
+        ],
+        if (cut != null) ...[
+          const SizedBox(height: Space.s),
+          for (final (label, value, min, max, set) in [
+            ('Size', cut.size, CutOut.sizeMin, CutOut.sizeMax, (int v) => w.adjustCutOut(t.key, size: v)),
+            ('Left or right', (cut.dx * 100).round(), -40, 40, (int v) => w.adjustCutOut(t.key, dx: v / 100)),
+            // Up is more, as it looks; the TV counts down from the top.
+            ('Down or up', (-cut.dy * 100).round(), -40, 40, (int v) => w.adjustCutOut(t.key, dy: -v / 100)),
+          ])
+            ControlRow(
+              label: label,
+              stacked: true,
+              control: LayoutBuilder(
+                builder: (context, box) => GlassSlider(
+                  value: value.clamp(min, max),
+                  min: min,
+                  max: max,
+                  step: label == 'Size' ? 5 : 1,
+                  width: (box.maxWidth - Space.m - 44).clamp(80, 220),
+                  label: '$label of the cut-out',
+                  format: (v) => '$v%',
+                  onChanged: set,
+                ),
+              ),
+            ),
+          Text('Or drag it on the mini TV.', style: Type.bodySmall),
+        ],
+        const SizedBox(height: Space.s),
+        if (!w.hasKey)
+          Text('Cutting one out needs your TMDB key, above.', style: Type.bodySmall)
+        else
+          Wrap(
+            spacing: Space.xs,
+            runSpacing: Space.xs,
+            children: [
+              if (found == null || found.isEmpty)
+                AppButton.secondary(
+                  label: search?.problem != null
+                      ? 'Try again'
+                      : w.isCutOut(t)
+                      ? 'Cut out again'
+                      : 'Cut out the character',
+                  onPressed: searching ? null : () => w.findCutOuts(t.key),
+                ),
+              if (cut?.adjusted ?? false)
+                AppButton.secondary(
+                  label: 'Reset size and place',
+                  onPressed: () => w.adjustCutOut(t.key, dx: 0, dy: 0, size: 100),
+                ),
+              if (cut != null)
+                AppButton.secondary(
+                  label: tvHasOne ? 'Back to the TV\'s cut-out' : 'Back to the poster',
+                  onPressed: () => w.dropCutOut(t.key),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// One cut-out to pick, on black as the TV shows it; a white edge on the one picked.
+class _CutOutTile extends StatelessWidget {
+  const _CutOutTile({required this.f, required this.label, required this.on, required this.onTap});
+  final FoundCutOut f;
+  final String label;
+  final bool on;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: on,
+    label: label,
+    excludeSemantics: true,
+    child: FocusableActionDetector(
+      mouseCursor: SystemMouseCursors.click,
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            onTap();
+            return null;
+          },
+        ),
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Builder(
+          builder: (context) => Container(
+            width: 84,
+            height: 112,
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: const Color(0xFF000000),
+              borderRadius: BorderRadius.circular(Radii.button),
+              border: Border.all(
+                color: on || Focus.of(context).hasPrimaryFocus ? Palette.white : Palette.cardBorder,
+                width: on ? 2 : 1,
+              ),
+            ),
+            child: Image.memory(f.png, fit: BoxFit.contain, gaplessPlayback: true, cacheHeight: 224),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// A small on/off choice: glass, white edge when on.

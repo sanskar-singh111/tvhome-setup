@@ -78,7 +78,8 @@ One pure-Dart ADB client on every platform, a patched copy of [flutter_adb](http
 - **The lists stay word for word.** Watchlist items and mood cards are kept as the TV's own JSON (TV Studio's cut-outs,
   glows, effects and deep links too) and laid out again only where something changed: taking a title off closes the gap
   on its page, moving one swaps places, and each figure keeps its size, row and feet. New titles are posters, on a page
-  after the cut-outs. Without a TMDB key the lists can still be moved, removed and switched; finding titles needs one.
+  after TV Studio's cut-outs; a page that has posters too is this app's own, so they join it, and a cut-out made there on
+  a Mac keeps its size, row and feet. Without a TMDB key the lists can still be moved, removed and switched; finding titles needs one.
 - **Two sides.** `WatchlistMerge` compares three lists: what the TV had when this device last read or sent it, what it
   has now, and what's here. Each side's changes stay. A list this device had for no TV, or another one, is put aside
   and offered on the Watchlist page, never mixed in.
@@ -503,8 +504,8 @@ and `17e-editor-screensaver-big-home-clock`).
 
 ## The Watchlist and Moods pages
 
-The eighth and ninth pages, ported from TV Studio's Watchlist and Moods, less what needs a Mac (the cut-out characters
-from Apple's Vision): here each title stands in the lineup as its poster. They are the same on every theme: the list
+The eighth and ninth pages, ported from TV Studio's Watchlist and Moods. Each title stands in the lineup as its poster,
+or as its character cut out on a Mac (see Cut-outs below). They are the same on every theme: the list
 and its settings are kept in this app's support folder (`watchlist.json`, `watchlist-pictures/`) and laid over the
 theme being edited, so the mini TV shows them and Put on TV sends them with the theme.
 
@@ -568,6 +569,30 @@ the TV's pictures once, off the UI thread: a 300 x 450 poster and a 1280 x 720 s
 be fetched isn't sent until they are (Try again). The Moods page turns on the cards and their options, and each mood's
 card on or off with how many titles it has.
 
+**Cut-outs.** On a Mac with macOS 14 or newer an open title offers **Cut out the character**. It's TV Studio's own way
+of doing it (`Cutout.swift` and `WLLayout` there), so what lands on the TV is the same:
+
+- *Pictures* (`TmdbClient.cutOutPictures`): the title's posters without words, then its backdrops, then its English
+  posters, best voted first, and the lead's portrait to recognise them by. They're looked at on this Mac and never kept.
+- *Vision* (`macos/Runner/CutOut.swift`, behind the channel `tvsetup/cutout` in `CutOutChannel.swift`, on a queue of its
+  own): people and faces are found, `VNGenerateForegroundInstanceMaskRequest` masks the figure, and the best are ranked
+  and shown as previews, up to eight. When no picture has a person, the biggest subject in the foreground is offered
+  instead (animals and cartoons; TV Studio doesn't do this). Nothing found: the page says so and the poster stays.
+- *Placing* (`lib/core/cut_out.dart`): TV Studio's sizes from the face, its rows and its cut at the screen's edge.
+  `test/cut_out_test.dart` holds numbers made by TV Studio's own code. The figure moves with the sliders or by dragging it
+  on the mini TV. Size is this app's addition: 100% is TV Studio's size, 50 to 160% scales it from the top of the face.
+- *What's sent*: `image` `watchlist/KEY.png` (clear background, at its exact size on a 1080-line screen), `glow`
+  `watchlist/KEY-glow.png`, `scene` `watchlist/KEY-bg.jpg` (1280 x 720), `color`, `row`, `x`, `bottom`, `height` and
+  `head`. A title on the mood cards also keeps its poster and poster scene there. The figure is made for the TV when a
+  move has settled, or at Put on TV; if it can't be made nothing is sent.
+
+A title that's a poster on the TV, or one of TV Studio's cut-outs, can be cut out again: its place in the list, its row,
+its link and any key this app doesn't know stay. **Back to the poster** (or to the TV's cut-out) undoes it. The cut-out
+stays adjustable on the Mac that made it until another device changes the TV's list; from then on it's the TV's, kept
+word for word, and has to be cut out again to change. Phones, Windows and older Macs show one line about it and treat a
+cut-out like TV Studio's: its files and keys stay as they are, and only `x` changes when its page has more or fewer
+titles. That holds for 1.0.4 and newer; 1.0.3 and older never read the TV's list and replace it.
+
 **The mini TV** shows the launcher's own watchlist and mood deck on these pages (`lib/editor/mini_tv_shelf.dart`,
 from `WatchlistView` and `MoodDeckView`): the selected title's scene, the posters grey and dimmed unless selected,
 the shade, the heading, the title and its app; the deck's glow, the cards peeking behind, the fanned posters, the name
@@ -580,7 +605,11 @@ pictures drawn in code (`test/support/posters.dart`): no real TMDB image is in t
 `20-editor-watchlist-no-key`, `20b-editor-watchlist`, `21-editor-moods`, `22-credits`, `24-privacy`, `p24-privacy`, `p21-editor-watchlist` and
 `p22-editor-moods`. `tool/emulator_watchlist_test.dart` (tv-preview only, the same fake TMDB and placeholders) puts
 the watchlist and the cards on the TV, checks the key isn't there, opens both with the remote, takes a title off "on
-the TV", and checks Undo everything.
+the TV", and checks Undo everything. Cut-outs are covered by `test/cut_out_test.dart` with a stand-in for Vision that draws
+plain figures (`test/support/cutter.dart`), the screenshot `20e-editor-watchlist-cut-out`, and
+`tool/emulator_cut_out_test.dart` (tv-preview only): Put on TV is refused while something plays, the cut-outs go on, a
+phone's edit leaves them alone, and Undo everything brings the theme back. The Swift side runs only on a Mac, so no test
+covers Vision itself.
 
 ## TV Monitor
 

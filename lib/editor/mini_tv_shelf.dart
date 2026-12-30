@@ -5,7 +5,9 @@
 // The watchlist: the selected title's scene behind (cover), its page's posters where watchlist_items puts them (back
 // row first, then the front, the selected one last and 6 % bigger), grey and dimmed to 62 % unless selected, the
 // shade over all (darker at the top for the heading, black at the bottom), the heading in capitals at 60, 54 dp, the
-// selected title in 34 sp above it with its app's name over that, and a dot a page when there is more than one.
+// selected title in 34 sp above it with its app's name over that, and a dot a page when there is more than one. A
+// cut-out has its glow in its colour behind it while selected; one cut out here is drawn from its own picture, so moving
+// it (here too, by dragging it) shows at once.
 //
 // The deck: the top card's backdrop, a soft glow in its colour, the heading centred at 8.8 % of the height, two cards
 // peeking out behind (smaller, higher, darker), the top card with its first three posters fanned out, its name and
@@ -14,6 +16,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/widgets.dart';
 
 import '../core/watchlist.dart';
@@ -33,6 +36,8 @@ class MiniTvShelf extends StatefulWidget {
     required this.pictures,
     this.picked,
     this.frame = true,
+    this.figures = const {},
+    this.onMove,
   });
 
   final ShelfShows shows;
@@ -46,6 +51,12 @@ class MiniTvShelf extends StatefulWidget {
   /// The title open on the page, selected on the TV; null for the first.
   final String? picked;
   final bool frame;
+
+  /// The cut-outs made here, by title: the whole figure, and how much of it from the top the TV gets.
+  final Map<String, ({Uint8List png, double share})> figures;
+
+  /// The selected cut-out dragged, by shares of the screen; null when it can't be moved here.
+  final void Function(double dx, double dy)? onMove;
 
   /// What the mini TV shows on [page]-like states: the watchlist when it has titles, the deck when it has a card.
   static ShelfShows? of(Map<String, Object?> config, {required bool moods}) {
@@ -121,7 +132,10 @@ class _MiniTvShelfState extends State<MiniTvShelf> {
         painter = _WatchlistPainter(
           w,
           scene: _image(widget.pictures[w.selected?.scene], wanted),
-          posters: {for (final i in w.onPage) i.key: _image(widget.pictures[i.image], wanted)},
+          posters: {
+            for (final i in w.onPage) i.key: _image(widget.figures[i.key]?.png ?? widget.pictures[i.image], wanted),
+          },
+          shares: {for (final e in widget.figures.entries) e.key: e.value.share},
         );
         label = 'Preview of your TV\'s watchlist with ${w.selected?.title ?? 'no title'} selected';
       case ShelfShows.deck:
@@ -148,7 +162,20 @@ class _MiniTvShelfState extends State<MiniTvShelf> {
         ),
       ),
     );
-    return widget.frame ? miniTvFramed(screen) : screen;
+    final move = widget.onMove;
+    final shown = move == null || widget.shows != ShelfShows.watchlist
+        ? screen
+        : LayoutBuilder(
+            builder: (context, box) => MouseRegion(
+              cursor: SystemMouseCursors.move,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanUpdate: (d) => move(d.delta.dx / box.maxWidth, d.delta.dy / (box.maxWidth * 9 / 16)),
+                child: screen,
+              ),
+            ),
+          );
+    return widget.frame ? miniTvFramed(shown) : shown;
   }
 }
 
@@ -165,6 +192,7 @@ typedef _Item = ({
   double x,
   double bottom,
   double height,
+  Color? glow,
 });
 
 class _WatchlistScene {
@@ -214,6 +242,7 @@ class _WatchlistScene {
             x: (m['x'] as num?)?.toDouble() ?? 0.5,
             bottom: (m['bottom'] as num?)?.toDouble() ?? 0.9,
             height: (m['height'] as num?)?.toDouble() ?? 0.5,
+            glow: m['glow'] is String ? HomeLook.parseColor(m['color']) ?? const Color(0xFFFFFFFF) : null,
           ),
     ];
     var sel = items.indexWhere((i) => i.key == picked);
@@ -287,24 +316,29 @@ void _text(
 }
 
 class _WatchlistPainter extends CustomPainter {
-  _WatchlistPainter(this.w, {required this.scene, required this.posters});
+  _WatchlistPainter(this.w, {required this.scene, required this.posters, this.shares = const {}});
   final _WatchlistScene w;
   final ui.Image? scene;
   final Map<String, ui.Image?> posters;
 
+  /// How much of each figure cut out here is on the screen, from its top.
+  final Map<String, double> shares;
+
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
+    canvas.clipRect(Offset.zero & size);
     canvas.scale(size.width / _tv.width, size.height / _tv.height);
     const s = _tv;
     final all = Offset.zero & s;
     canvas.drawRect(all, Paint()..color = const Color(0xFF000000));
     if (scene case final img?) _cover(canvas, img, s);
 
+    double rowsOf(_Item i, ui.Image img) => img.height * (shares[i.key] ?? 1);
     Rect figure(_Item i, {bool grown = false}) {
       final img = posters[i.key];
       final dh = i.height * s.height * (grown ? 1 + _grow : 1);
-      final dw = img == null ? dh * 0.5 : img.width * dh / img.height;
+      final dw = img == null ? dh * 0.5 : img.width * dh / rowsOf(i, img);
       final cx = i.x * s.width, bottom = i.bottom * s.height;
       return Rect.fromLTRB(cx - dw / 2, bottom - dh, cx + dw / 2, bottom);
     }
@@ -314,10 +348,24 @@ class _WatchlistPainter extends CustomPainter {
       final img = posters[i.key];
       if (img == null) continue;
       final on = i == sel;
+      final src = Rect.fromLTWH(0, 0, img.width.toDouble(), rowsOf(i, img)), dst = figure(i, grown: on);
+      if (on && i.glow != null) {
+        // The launcher's glow is the figure's outline blurred by 9 pixels at a quarter of its size (KEY-glow.png), so
+        // by 36 of the TV's 1080 rows, in the title's colour at 90 %.
+        final sigma = 18.0 * (1 + _grow);
+        canvas.saveLayer(
+          dst.inflate(sigma * 3),
+          Paint()
+            ..color = const Color.fromARGB(230, 0, 0, 0)
+            ..imageFilter = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.decal),
+        );
+        canvas.drawImageRect(img, src, dst, Paint()..colorFilter = ColorFilter.mode(i.glow!, BlendMode.srcIn));
+        canvas.restore();
+      }
       canvas.drawImageRect(
         img,
-        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
-        figure(i, grown: on),
+        src,
+        dst,
         Paint()
           ..filterQuality = FilterQuality.medium
           ..colorFilter = _figureFilter(on ? 1 : 0),
@@ -388,7 +436,10 @@ class _WatchlistPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WatchlistPainter old) =>
-      old.scene != scene || !_sameImages(old.posters, posters) || !_sameItems(old.w, w);
+      old.scene != scene ||
+      !_sameImages(old.posters, posters) ||
+      !_sameItems(old.w, w) ||
+      !mapEquals(old.shares, shares);
 }
 
 bool _sameImages(Map<String, ui.Image?> a, Map<String, ui.Image?> b) =>
@@ -639,12 +690,26 @@ class MiniTvWithShelf extends StatelessWidget {
       EditorPage.moods => MiniTvShelf.of(config, moods: true),
       _ => null,
     };
+    final w = e.watch, picked = w.titles.where((t) => t.key == w.picked).firstOrNull;
+    final move = picked?.cutOut == null
+        ? null
+        : (double dx, double dy) {
+            final cut = w.titles.where((t) => t.key == picked!.key).firstOrNull?.cutOut;
+            if (cut != null) w.adjustCutOut(picked!.key, dx: cut.dx + dx, dy: cut.dy + dy);
+          };
     return Stack(
       children: [
         ExcludeSemantics(excluding: shows != null, child: tv),
         if (shows != null)
           Positioned.fill(
-            child: MiniTvShelf(shows: shows, config: config, pictures: e.watch.files, picked: e.watch.picked),
+            child: MiniTvShelf(
+              shows: shows,
+              config: config,
+              pictures: w.files,
+              picked: w.picked,
+              figures: w.liveFigures,
+              onMove: move,
+            ),
           ),
       ],
     );

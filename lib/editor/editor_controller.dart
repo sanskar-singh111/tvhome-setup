@@ -689,7 +689,7 @@ class EditorController extends ChangeNotifier {
     _onTvTheme = shown?.manifest.id;
     _onTvPhotos = {};
     _onTvConfig = t.config;
-    _onTv = shown == null ? null : _keyOf(shown.manifest.id, const {}, watchOnTv);
+    _onTv = shown == null ? null : _keyOf(shown.manifest.id, const {}, watchOnTv, cutOuts: watch.cutOutMarksOnTv);
     setup.fileCache.keepOnly({...t.themeSums.values, ...?watch.data.tv?.files.values, ...setup.saved.themeFiles});
   }
 
@@ -1553,7 +1553,8 @@ class EditorController extends ChangeNotifier {
   /// The glass pictures: only those made for the look as it is now go, never the theme's own for another look.
   static const _glassFiles = {GlassLook.stripFile, GlassLook.rimFile, ClockGlass.file};
 
-  String _key() => _keyOf(theme.manifest.id, _mine, watch.config, photo: photo, saver: _sentSaverPhoto);
+  String _key() =>
+      _keyOf(theme.manifest.id, _mine, watch.config, photo: photo, saver: _sentSaverPhoto, cutOuts: watch.cutOutMarks);
 
   static String _keyOf(
     String themeId,
@@ -1561,9 +1562,11 @@ class EditorController extends ChangeNotifier {
     Map<String, Object> watch, {
     ThemePhoto? photo,
     ThemePhoto? saver,
+    Map<String, String> cutOuts = const {},
   }) =>
       '$themeId:${canonicalJson(mine)}:${_watchJson[watch] ??= canonicalJson(watch)}'
-      '${photo == null ? '' : ':photo ${_photoMark(photo)}'}${saver == null ? '' : ':saver ${_photoMark(saver)}'}';
+      '${photo == null ? '' : ':photo ${_photoMark(photo)}'}${saver == null ? '' : ':saver ${_photoMark(saver)}'}'
+      '${cutOuts.isEmpty ? '' : ':cut-outs ${canonicalJson(cutOuts)}'}';
 
   /// The lists' JSON, made once for each config they make.
   static final _watchJson = Expando<String>();
@@ -1619,6 +1622,8 @@ class EditorController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    // A cut-out moved while the fonts were read is made again.
+    if (watch.cutOutsMissing) await watch.settled();
     // Last, so nothing is awaited between them and the draft: the glass made for the wallpaper and look as they are.
     await glassReady();
     if (glassMissing) {
@@ -1628,6 +1633,14 @@ class EditorController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (watch.cutOutsMissing) {
+      setup.log.add('editor: not sent, a cut-out isn\'t made for the TV');
+      send = SendState.failed;
+      sendMessage = 'A cut-out couldn\'t be made for the TV. Try Put on TV again.';
+      notifyListeners();
+      return;
+    }
+    final cutOuts = watch.cutOutMarks;
     final key = _key();
     final sent = _sentConfig(), before = _onTvConfig;
     final changed = before == null
@@ -1697,7 +1710,7 @@ class EditorController extends ChangeNotifier {
       } else {
         setup.themeReplaced();
       }
-      if (setup.tvId case final id?) watch.sentTo(id, now);
+      if (setup.tvId case final id?) watch.sentTo(id, now, cutOuts: cutOuts);
     }
     send = error == null ? SendState.sent : SendState.failed;
     sendMessage = error ?? keptFontsLine(r.keptFonts.keys);

@@ -1,10 +1,10 @@
 // The watchlist and the mood cards, as launcher 2.9 reads them (Config.java watchlistItems and moodDeck, Watchlist,
-// MoodDeck, WatchlistRemovals; config.xml for the defaults). Ported from TV Studio's Watchlist and Moods, less what
-// needs a Mac (cut-out characters from Apple's Vision): here each title stands in the lineup as its poster.
+// MoodDeck, WatchlistRemovals; config.xml for the defaults). Ported from TV Studio's Watchlist and Moods. Each
+// title stands in the lineup as its poster, or as a character cut out of its pictures on a Mac (cut_out.dart).
 //
 // What the launcher reads, all from the theme's config.json and its watchlist/ folder:
-//   watchlist (false), watchlist_heading, watchlist_items: [{title, image, scene, color, page, row, x, bottom, height,
-//     package, uri, component, flags, extras, app, key}], at most 140, up to 7 a page (this app puts 6);
+//   watchlist (false), watchlist_heading, watchlist_items: [{title, image, glow, scene, color, page, row, x, bottom,
+//     height, head, package, uri, component, flags, extras, app, key}], at most 140, up to 7 a page (this app puts 6);
 //   watchlist_remove (false), watchlist_remove_hold (1 to 30 s, 5): hold OK to take a title off on the TV, which
 //     lists it in watchlist_removed.json for this app to take off the list;
 //   mood_deck (false, needs the watchlist), mood_deck_heading, mood_deck_titles: [{key, title, poster, backdrop,
@@ -20,6 +20,7 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
+import 'cut_out.dart';
 import 'tmdb.dart';
 import 'watchlist_tv.dart';
 
@@ -177,7 +178,7 @@ abstract final class Moods {
 
 /// A title on the watchlist: TMDB's facts, the app it opens in, and its moods when chosen by hand.
 class WatchTitle {
-  const WatchTitle(this.tmdb, {this.app, this.moods, this.tvKey});
+  const WatchTitle(this.tmdb, {this.app, this.moods, this.tvKey, this.cutOut});
   final TmdbTitle tmdb;
 
   /// The key the TV had this title under when it came from there (watchlist_tv.dart): its picture, place and link are
@@ -190,6 +191,9 @@ class WatchTitle {
   /// Chosen by hand; null means from its genres (Moods.automatic).
   final List<String>? moods;
 
+  /// The character cut out for it on this Mac, instead of its poster (or of the picture the TV has).
+  final CutOut? cutOut;
+
   String get key => tvKey ?? tmdb.key;
 
   List<String> get moodsShown {
@@ -201,13 +205,27 @@ class WatchTitle {
     ];
   }
 
-  WatchTitle copyWith({String? app, List<String>? moods, bool autoMoods = false}) =>
-      WatchTitle(tmdb, app: app ?? this.app, moods: autoMoods ? null : moods ?? this.moods, tvKey: tvKey);
+  WatchTitle copyWith({String? app, List<String>? moods, bool autoMoods = false}) => WatchTitle(
+    tmdb,
+    app: app ?? this.app,
+    moods: autoMoods ? null : moods ?? this.moods,
+    tvKey: tvKey,
+    cutOut: cutOut,
+  );
+
+  /// The same title standing as [c], or as its poster (or the TV's picture) with null.
+  WatchTitle withCutOut(CutOut? c) => WatchTitle(tmdb, app: app, moods: moods, tvKey: tvKey, cutOut: c);
 
   /// The same title with what TMDB says about it.
-  WatchTitle withFacts(TmdbTitle facts) => WatchTitle(facts, app: app, moods: moods, tvKey: tvKey);
+  WatchTitle withFacts(TmdbTitle facts) => WatchTitle(facts, app: app, moods: moods, tvKey: tvKey, cutOut: cutOut);
 
-  Map<String, Object?> toJson() => {...tmdb.toJson(), 'app': ?app, 'moods': ?moods, 'tv': ?tvKey};
+  Map<String, Object?> toJson() => {
+    ...tmdb.toJson(),
+    'app': ?app,
+    'moods': ?moods,
+    'tv': ?tvKey,
+    'cut': ?cutOut?.toJson(),
+  };
 
   static WatchTitle? fromJson(Object? j) {
     final t = TmdbTitle.fromJson(j);
@@ -222,6 +240,7 @@ class WatchTitle {
             ]
           : null,
       tvKey: j['tv'] is String ? j['tv'] as String : null,
+      cutOut: CutOut.fromJson(j['cut']),
     );
   }
 }
@@ -410,6 +429,9 @@ class WatchlistData {
 /// (the darkened black-and-white backdrop behind both).
 typedef TitlePictures = ({Uint8List poster, Uint8List? scene});
 
+/// A cut-out's files as sent: the figure at its size on the TV, its glow, and its scene.
+typedef CutOutFiles = ({Uint8List image, Uint8List glow, Uint8List? scene});
+
 abstract final class WatchlistKeys {
   static const watchlist = 'watchlist',
       heading = 'watchlist_heading',
@@ -558,7 +580,7 @@ abstract final class WatchlistKeys {
     };
   }
 
-  /// [t]'s place in the lineup, as a poster.
+  /// [t]'s place in the lineup, as a poster or the character cut out for it.
   static Map<String, Object> itemEntry(
     WatchTitle t,
     TitlePictures p, {
@@ -575,6 +597,7 @@ abstract final class WatchlistKeys {
     'bottom': slot.bottom,
     'height': slot.height,
     ...linkJson(t),
+    ...?t.cutOut?.item(t.key, row: slot.row, x: slot.x),
   };
 
   /// [t] on the mood cards; null without an app to open it.
@@ -653,15 +676,21 @@ abstract final class WatchlistKeys {
     return out;
   }
 
-  /// The theme files [config] names: posters and scenes made here ([pictures], by title), and the TV's own ([onTv],
-  /// by path).
+  /// The theme files [config] names: posters and scenes made here ([pictures], by title), the cut-outs made here
+  /// ([cutOuts]), and the TV's own ([onTv], by path).
   static Map<String, Uint8List> files(
     Map<String, Object?> config,
     Map<String, TitlePictures> pictures, {
     Map<String, Uint8List> onTv = const {},
+    Map<String, CutOutFiles> cutOuts = const {},
   }) {
     final made = <String, Uint8List>{
       for (final e in pictures.entries) ...{posterFile(e.key): e.value.poster, sceneFile(e.key): ?e.value.scene},
+      for (final e in cutOuts.entries) ...{
+        CutOut.imageFile(e.key): e.value.image,
+        CutOut.glowFile(e.key): e.value.glow,
+        CutOut.sceneFile(e.key): ?e.value.scene,
+      },
     };
     return {for (final p in pathsIn(config)) p: ?made[p] ?? onTv[p]};
   }

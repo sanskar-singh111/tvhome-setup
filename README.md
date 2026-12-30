@@ -27,7 +27,8 @@ It runs on Android phones (Android 8 or newer), Macs (macOS 12 or newer) and Win
 - **Three themes included:** Dusk Peaks, Ruska and Glass (a clear glass dock and tall glass clock digits). You can use
   your own photo as the wallpaper and your own font for the clock.
 - **Watchlist and Moods** (optional) with titles and posters from [TMDB](https://www.themoviedb.org), using your own
-  free TMDB key. You can import your TMDB watchlist.
+  free TMDB key. You can import your TMDB watchlist. On a Mac with macOS 14 or newer, a title's character can be cut
+  out of its pictures and stand on the TV in place of the poster; phones and Windows keep those cut-outs as they are.
 - **TV Monitor:** what the TV is doing right now (the app in front, what's playing, memory). It is read-only apart from
   three actions, each asked first.
 - **Undo everything:** removes the launcher, brings back the TV's own Home, and restores any theme that was there
@@ -137,7 +138,7 @@ text is in the app under **Privacy**.
 - **Kept in your system's secret store:** the key that lets your device talk to the TV, your TMDB key and your TMDB
   sign-in (Keychain on a Mac, Credential Manager on Windows, encrypted with an Android Keystore key on a phone). These
   never go into a file, the log or the TV.
-- **Kept in TV Setup's own folder:** how each TV was before setup (for Undo everything), the watchlist and its posters,
+- **Kept in TV Setup's own folder:** how each TV was before setup (for Undo everything), the watchlist with its posters and cut-outs,
   pictures from the TV's theme and its apps, and a log with no addresses, names or keys. Android's backup leaves all of
   it out.
 - **Kept for each TV you set up,** in the same folder, so the next start is quick: its name, model and last address, its

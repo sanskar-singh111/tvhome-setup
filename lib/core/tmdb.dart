@@ -451,9 +451,56 @@ class TmdbClient {
     return out;
   }
 
+  /// The pictures a character can be cut out of, as TV Studio picks them (helper/tmdb.py title_record): posters without
+  /// words, then backdrops without words, then a few English posters, best voted first. [scene] is the best backdrop
+  /// without words; [lead] the lead actor's photo, to find them in the pictures.
+  Future<({List<({String path, String size})> pictures, String? scene, String? lead})> cutOutPictures(
+    TmdbKey key,
+    TmdbTitle t,
+  ) async {
+    final credits = t.kind == 'tv' ? 'aggregate_credits' : 'credits';
+    final j = await _call(key, '/3/${t.kind}/${t.id}', {
+      'append_to_response': 'images,$credits',
+      'include_image_language': 'xx,null,en',
+    });
+    if (j is! Map) throw TmdbProblem.odd;
+    num n(Map i, String k) => i[k] is num ? i[k] as num : 0;
+    List<String> best(String kind, bool Function(Object? lang) wanted, int most) {
+      final all = j['images'] is Map ? (j['images'] as Map)[kind] : null;
+      final list = [
+        if (all is List)
+          for (final i in all)
+            if (i is Map && i['file_path'] is String && wanted(i['iso_639_1'])) i,
+      ];
+      final order = {for (final (k, i) in list.indexed) i: k};
+      list.sort((a, b) {
+        for (final k in const ['vote_average', 'vote_count', 'width']) {
+          final c = n(b, k).compareTo(n(a, k));
+          if (c != 0) return c;
+        }
+        return order[a]!.compareTo(order[b]!);
+      });
+      return [for (final i in list.take(most)) i['file_path'] as String];
+    }
+
+    bool noWords(Object? lang) => lang == null || lang == '' || lang == 'xx';
+    final backdrops = best('backdrops', noWords, 8);
+    final cast = j[credits] is Map ? (j[credits] as Map)['cast'] : null;
+    final first = cast is List && cast.isNotEmpty ? cast.first : null;
+    return (
+      pictures: [
+        for (final p in best('posters', noWords, 8)) (path: p, size: 'w780'),
+        for (final p in backdrops) (path: p, size: 'w1280'),
+        for (final p in best('posters', (l) => l == 'en', 4)) (path: p, size: 'w780'),
+      ],
+      scene: backdrops.firstOrNull,
+      lead: first is Map && first['profile_path'] is String ? first['profile_path'] as String : null,
+    );
+  }
+
   /// A picture from image.tmdb.org at [size] ("w342", "w1280"). Needs no key.
   Future<Uint8List> picture(String path, String size) async {
-    if (!RegExp(r'^/[A-Za-z0-9_.-]+$').hasMatch(path) || !RegExp(r'^(w\d{2,4}|original)$').hasMatch(size)) {
+    if (!RegExp(r'^/[A-Za-z0-9_.-]+$').hasMatch(path) || !RegExp(r'^([wh]\d{2,4}|original)$').hasMatch(size)) {
       throw TmdbProblem.odd;
     }
     final ({int status, Uint8List body}) r;

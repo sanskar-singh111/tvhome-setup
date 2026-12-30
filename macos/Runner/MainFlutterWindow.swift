@@ -6,6 +6,7 @@ class MainFlutterWindow: NSWindow {
   private var a11yObserver: NSObjectProtocol?
   private var powerObserver: NSObjectProtocol?
   private var powerTimer: Timer?
+  private var cutOuts: CutOutChannel?
 
   /// Low Power Mode, and the internal battery's charge in percent (nil without a battery), for lib/platform/power.dart.
   private static func powerState() -> [String: Any] {
@@ -98,6 +99,8 @@ class MainFlutterWindow: NSWindow {
     powerTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
       power.invokeMethod("changed", arguments: MainFlutterWindow.powerState())
     }
+
+    cutOuts = CutOutChannel(messenger: flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }

@@ -15,20 +15,27 @@
 // The list and settings are kept in the support folder (watchlist.json), the pictures made for the TV beside it
 // (watchlist-pictures/), so they survive a restart; the posters TMDB serves are fetched once per title.
 //
+// A title's character can be cut out of its TMDB pictures on a Mac (macOS 14 or newer; platform/cut_out.dart,
+// core/cut_out.dart). The figure is kept beside the posters and made into the TV's files only when it's sent, at the
+// size its place gives it; the mini TV draws the figure itself, so a move or a new size shows at once.
+//
 // A list that came from a TV (takeFromTv, core/watchlist_tv.dart) works without a key: its titles, cards and pictures
 // are the TV's own. Only searching for new titles needs one.
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 
+import '../core/cut_out.dart';
 import '../core/secrets/secret_store.dart';
 import '../core/setup_log.dart';
 import '../core/tmdb.dart';
 import '../core/tv_theme.dart';
 import '../core/watchlist.dart';
 import '../core/watchlist_tv.dart';
+import '../platform/cut_out.dart';
 import '../platform/open_link.dart';
 
 /// Where the key stands, for the page.
@@ -37,6 +44,9 @@ enum KeyState { loading, none, saved, checking, works }
 /// Where the person's TMDB sign-in stands, for the page.
 enum SignIn { loading, out, starting, waiting, finishing, signedIn }
 
+/// Looking for a title's character: how far it is, then what was found (empty: no one) or what went wrong.
+typedef CutOutSearch = ({String key, int done, int total, List<FoundCutOut>? found, Uint8List? scene, String? problem});
+
 class WatchlistState extends ChangeNotifier {
   WatchlistState({required this.secrets, required this.folder, required this.log, this.appsOnTv}) {
     data = WatchlistData.load(_file);
@@ -44,6 +54,7 @@ class WatchlistState extends ChangeNotifier {
     _loadTvPictures();
     _loadKey();
     _loadUser();
+    _askCutOuts();
   }
 
   final SecretStore? secrets;
@@ -56,6 +67,7 @@ class WatchlistState extends ChangeNotifier {
   /// How TMDB is reached and pictures are made; tests put their own here (no network, placeholder pictures).
   static TmdbClient client = TmdbClient();
   static Future<TitlePictures> Function(TmdbClient client, TmdbTitle t) makePictures = _fromTmdb;
+  static CutOutMaker cutter = CutOutMaker();
   static String region = regionOf(Platform.localeName);
 
   /// Opens TMDB's approve page in the browser; tests put their own here.
@@ -81,19 +93,25 @@ class WatchlistState extends ChangeNotifier {
     _disposed = true;
     _searchTimer?.cancel();
     _poll?.cancel();
+    if (_adjusting?.isActive ?? false) {
+      _adjusting!.cancel();
+      _save();
+    }
     super.dispose();
   }
 
   void _changed({bool save = true}) {
     rev++;
-    if (save) {
-      try {
-        data.save(_file);
-      } catch (e) {
-        log.add('watchlist: the list couldn\'t be saved: ${e.runtimeType}');
-      }
-    }
+    if (save) _save();
     if (!_disposed) notifyListeners();
+  }
+
+  void _save() {
+    try {
+      data.save(_file);
+    } catch (e) {
+      log.add('watchlist: the list couldn\'t be saved: ${e.runtimeType}');
+    }
   }
 
   // ---- the key ----
@@ -507,7 +525,7 @@ class WatchlistState extends ChangeNotifier {
   /// the TV, to tell what was changed here since. [formerId] is what the TV was filed under before 1.0.5.
   Map<String, Object> takeFromTv(TvTheme t, String tvId, {String? formerId}) {
     final before = data.titles.length;
-    if (data.synced case final s? when s.tv == formerId) data.synced = SyncedLists(tvId, s.config);
+    if (data.synced case final s? when s.tv == formerId) data.synced = SyncedLists(tvId, s.config, cutOuts: s.cutOuts);
     data = WatchlistMerge.merge(data, t.watchConfig, tvId: tvId, sums: t.sums, removed: t.removed);
     final named = {...?data.tv?.files.keys};
     tvPictures = {
@@ -517,6 +535,7 @@ class WatchlistState extends ChangeNotifier {
         if (named.contains(e.key)) e.key: e.value,
     };
     if (picked != null && !contains(picked!)) picked = null;
+    _dropFigures();
     log.add(
       'watchlist: the TV has ${WatchlistData.fromTv(t.watchConfig, removed: t.removed).titles.length} titles and '
       '${data.tv?.deck.length ?? 0} on its mood cards; ${data.titles.length} here now, $before before, '
@@ -530,12 +549,12 @@ class WatchlistState extends ChangeNotifier {
         : WatchlistKeys.config(WatchlistData(settings: _alwaysOn(theirs.settings)), const {});
   }
 
-  /// What the TV [tvId] has from here now, after Put on TV.
-  void sentTo(String tvId, Map<String, Object?> config) {
+  /// What the TV [tvId] has from here now, after Put on TV: [config], with [cutOuts] as they were when it was sent.
+  void sentTo(String tvId, Map<String, Object?> config, {Map<String, String> cutOuts = const {}}) {
     data.synced = SyncedLists(tvId, {
       for (final e in config.entries)
         if (WatchlistKeys.configKeys.contains(e.key)) e.key: e.value,
-    });
+    }, cutOuts: cutOuts);
     _changed();
   }
 
@@ -555,6 +574,7 @@ class WatchlistState extends ChangeNotifier {
   void dropAside() {
     log.mark('watchlist: ${data.aside.length} titles put aside let go');
     data.aside.clear();
+    _dropFigures();
     _changed();
   }
 
@@ -562,6 +582,9 @@ class WatchlistState extends ChangeNotifier {
   Uint8List? pictureOf(String key) {
     final tv = data.tv;
     if (tv != null) {
+      // One cut out here again shows as it is now, not as the TV still has it.
+      final again = tv.item(key) != null && !TvLists.isPoster(tv.item(key)!) ? figures[key]?.png : null;
+      if (again != null && tv.deckTitle(key) == null) return again;
       for (final p in [tv.deckTitle(key)?['poster'], tv.item(key)?['image']]) {
         if (tvPictures[p] case final b? when titles.every((t) => t.key != key || t.tvKey != null)) return b;
       }
@@ -667,6 +690,8 @@ class WatchlistState extends ChangeNotifier {
   void remove(String key) {
     data.removeTitle(key);
     pictures.remove(key);
+    _dropFigures();
+    if (cutting?.key == key) cutting = null;
     if (picked == key) picked = null;
     for (final f in [_posterFile(key), _sceneFile(key)]) {
       try {
@@ -691,6 +716,7 @@ class WatchlistState extends ChangeNotifier {
 
   void pick(String? key) {
     picked = key;
+    if (cutting != null && cutting!.key != key) cutting = null;
     notifyListeners();
   }
 
@@ -814,14 +840,309 @@ class WatchlistState extends ChangeNotifier {
     final c = on
         ? WatchlistKeys.config(data, mine, has: tvPictures.containsKey)
         : WatchlistKeys.config(WatchlistData(settings: _alwaysOn(data.settings)), const {});
-    return _made = (rev: rev, on: on, config: c, files: WatchlistKeys.files(c, mine, onTv: tvPictures));
+    return _made = (
+      rev: rev,
+      on: on,
+      config: c,
+      files: {
+        ...WatchlistKeys.files(c, mine, onTv: tvPictures, cutOuts: _cutFiles()),
+        // A cut-out's scene is ready before its figure is made for the TV: the mini TV shows it at once.
+        for (final r in TvLists.maps(c[WatchlistKeys.items]))
+          if (r['scene'] == CutOut.sceneFile(TvLists.keyOf(r)))
+            CutOut.sceneFile(TvLists.keyOf(r)): ?figures[TvLists.keyOf(r)]?.scene,
+      },
+    );
   }
 
-  /// Waits for pictures still being fetched, so Put on TV sends every title that can have them.
+  /// Waits for pictures still being fetched, so Put on TV sends every title that can have them, and makes the
+  /// cut-outs' files for where they stand now.
   Future<void> settled() async {
     while (_inFlight.isNotEmpty) {
       await Future.wait(List.of(_inFlight));
     }
+    await _renderCutOuts();
+  }
+
+  // ---- characters cut out here ----
+
+  /// Whether this device can cut one out: a Mac with macOS 14 or newer. Null until it has answered.
+  bool? canCutOut;
+
+  Future<void> _askCutOuts() async {
+    final can = await cutter.available();
+    canCutOut = can;
+    if (!_disposed) notifyListeners();
+  }
+
+  /// The figures cut out here, by title, and their scenes.
+  final Map<String, ({Uint8List png, Uint8List? scene})> figures = {};
+
+  /// Those made for the TV: at the size and cut of the place they were made for.
+  final Map<String, ({String id, int pixels, int rows, CutOutFiles files})> _rendered = {};
+
+  /// The search open on the page.
+  CutOutSearch? cutting;
+  int _cutRun = 0;
+
+  WatchTitle? _title(String key) => data.titles.where((t) => t.key == key).firstOrNull;
+
+  /// Whether [t]'s character can be looked for: TMDB has to know it.
+  bool canFindCutOut(WatchTitle t) => (canCutOut ?? false) && t.tmdb.id > 0;
+
+  /// Whether [t] stands as a cut-out: one made here, or the TV's own.
+  bool isCutOut(WatchTitle t) {
+    if (t.cutOut != null) return true;
+    final raw = t.tvKey == null ? null : data.tv?.item(t.key);
+    return raw != null && !TvLists.isPoster(raw);
+  }
+
+  /// Looks for [key]'s character in its pictures on TMDB. Nothing changes until one is chosen ([chooseCutOut]).
+  Future<void> findCutOuts(String key) async {
+    final t = _title(key), k = _key;
+    if (t == null || k == null || !canFindCutOut(t)) return;
+    if (cutting case final c? when c.key == key && c.found == null && c.problem == null) return;
+    // Another title opened, or this search closed: what it finds is dropped.
+    final run = ++_cutRun;
+    bool over() => _disposed || run != _cutRun || cutting == null;
+    void show({int done = 0, int total = 0, List<FoundCutOut>? found, Uint8List? scene, String? problem}) {
+      cutting = (key: key, done: done, total: total, found: found, scene: scene, problem: problem);
+      notifyListeners();
+    }
+
+    show();
+    try {
+      final from = await client.cutOutPictures(k, t.tmdb);
+      if (over()) return;
+      final got = List<Uint8List?>.filled(from.pictures.length, null);
+      var next = 0;
+      Future<void> worker() async {
+        while (next < from.pictures.length && !over()) {
+          final i = next++;
+          try {
+            got[i] = await client.picture(from.pictures[i].path, from.pictures[i].size);
+          } on TmdbProblem catch (_) {} // the others will do
+        }
+      }
+
+      Future<Uint8List?> one(String? path, String size) async {
+        try {
+          return path == null ? null : await client.picture(path, size);
+        } on TmdbProblem {
+          return null;
+        }
+      }
+
+      final lead = one(from.lead, 'h632'), backdrop = one(from.scene ?? t.tmdb.backdropPath, 'w1280');
+      await Future.wait([for (var i = 0; i < 6; i++) worker(), lead, backdrop]);
+      if (over()) return;
+      final pictures = [...got.nonNulls];
+      if (pictures.isEmpty && from.pictures.isNotEmpty) throw TmdbProblem.unreachable;
+      show(total: pictures.length);
+      final found = pictures.isEmpty
+          ? const <FoundCutOut>[]
+          : await cutter.find(
+              pictures,
+              lead: await lead,
+              progress: (done) {
+                if (!over()) show(done: done, total: pictures.length);
+              },
+            );
+      final behind = await backdrop;
+      Uint8List? scene;
+      if (found.isNotEmpty && behind != null) {
+        try {
+          scene = await cutter.scene(behind);
+        } on CutOutFailed catch (e) {
+          log.add('watchlist: no scene for a cut-out: ${e.code}');
+        }
+      }
+      log.add('watchlist: cut-outs: ${found.length} found in ${pictures.length} pictures');
+      if (over()) return;
+      show(done: pictures.length, total: pictures.length, found: found, scene: scene);
+    } on TmdbProblem catch (p) {
+      log.add('watchlist: cut-outs: ${p.kind.name}');
+      if (!over()) show(problem: p.message);
+    } on CutOutFailed catch (e) {
+      log.add('watchlist: cut-outs: this Mac couldn\'t make them: ${e.code}');
+      if (!over()) show(problem: 'This Mac couldn\'t look at the pictures. Nothing changed; try again.');
+    }
+  }
+
+  void closeCutOuts() {
+    cutting = null;
+    notifyListeners();
+  }
+
+  /// Which of the search's cut-outs [key] stands as now.
+  bool isChosen(String key, FoundCutOut f) => identical(figures[key]?.png, f.png);
+
+  /// [key] stands as the search's [index]th cut-out from now on, where TV Studio's rules put it.
+  void chooseCutOut(String key, int index) {
+    final c = cutting, found = c?.found;
+    final i = data.titles.indexWhere((t) => t.key == key);
+    if (c == null || c.key != key || found == null || index < 0 || index >= found.length || i < 0) return;
+    final f = found[index];
+    if (isChosen(key, f)) return;
+    try {
+      _pictureDir.createSync(recursive: true);
+      _figureFile(key).writeAsBytesSync(f.png, flush: true);
+      final s = _figureSceneFile(key);
+      if (c.scene case final b?) {
+        s.writeAsBytesSync(b, flush: true);
+      } else if (s.existsSync()) {
+        s.deleteSync();
+      }
+    } catch (e) {
+      log.add('watchlist: a cut-out couldn\'t be kept: ${e.runtimeType}');
+      cutting = (
+        key: key,
+        done: c.done,
+        total: c.total,
+        found: found,
+        scene: c.scene,
+        problem: 'The cut-out couldn\'t be saved on this Mac.',
+      );
+      notifyListeners();
+      return;
+    }
+    figures[key] = (png: f.png, scene: c.scene);
+    data.titles[i] = data.titles[i].withCutOut(
+      CutOut(
+        id: md5.convert(f.png).toString(),
+        faceTop: f.faceTop,
+        faceHeight: f.faceHeight,
+        faceX: f.faceX,
+        color: f.color,
+        hasScene: c.scene != null,
+      ),
+    );
+    log.mark('watchlist: a character cut out');
+    _changed();
+  }
+
+  /// Moves [key]'s cut-out or changes its size; saved once it settles, as a drag does this many times a second.
+  void adjustCutOut(String key, {double? dx, double? dy, int? size}) {
+    final i = data.titles.indexWhere((t) => t.key == key), cut = i < 0 ? null : data.titles[i].cutOut;
+    if (cut == null) return;
+    double share(double v) => (v.clamp(-0.6, 0.6) * 1000).round() / 1000;
+    data.titles[i] = data.titles[i].withCutOut(
+      cut.adjust(dx: dx == null ? null : share(dx), dy: dy == null ? null : share(dy), size: size),
+    );
+    log.mark('watchlist: a cut-out moved');
+    _adjusting?.cancel();
+    _adjusting = Timer(const Duration(milliseconds: 400), _save);
+    _changed(save: false);
+  }
+
+  Timer? _adjusting;
+
+  /// Back to the poster, or to the picture the TV has.
+  void dropCutOut(String key) {
+    final i = data.titles.indexWhere((t) => t.key == key);
+    if (i < 0 || data.titles[i].cutOut == null) return;
+    data.titles[i] = data.titles[i].withCutOut(null);
+    _dropFigures();
+    log.mark('watchlist: a cut-out taken back');
+    _changed();
+  }
+
+  /// The cut-outs' marks as they are now, and as the TV has them, so a new picture in the same place still counts as a
+  /// change.
+  Map<String, String> get cutOutMarks => {for (final t in data.titles) t.key: ?t.cutOut?.mark};
+  Map<String, String> get cutOutMarksOnTv => {
+    for (final t in data.titles)
+      if (t.cutOut != null) t.key: ?data.synced?.cutOuts[t.key],
+  };
+
+  File _figureFile(String key) => File('${_pictureDir.path}/$key-cut.png');
+  File _figureSceneFile(String key) => File('${_pictureDir.path}/$key-cut-bg.jpg');
+
+  /// The figures kept from the last time; a title whose figure is gone is its poster again.
+  void _loadFigures() {
+    for (final list in [data.titles, data.aside]) {
+      for (final (i, t) in list.indexed) {
+        final cut = t.cutOut;
+        if (cut == null) continue;
+        try {
+          final png = _figureFile(t.key).readAsBytesSync();
+          if (md5.convert(png).toString() == cut.id) {
+            figures[t.key] = (png: png, scene: cut.hasScene ? _figureSceneFile(t.key).readAsBytesSync() : null);
+            continue;
+          }
+        } catch (_) {}
+        list[i] = t.withCutOut(null);
+        log.add('watchlist: a cut-out\'s picture is gone from this Mac');
+      }
+    }
+  }
+
+  /// Lets go of the figures no title stands as any more.
+  void _dropFigures() {
+    final used = {
+      for (final t in [...data.titles, ...data.aside])
+        if (t.cutOut != null) t.key,
+    };
+    for (final k in [
+      for (final k in figures.keys)
+        if (!used.contains(k)) k,
+    ]) {
+      figures.remove(k);
+      _rendered.remove(k);
+      for (final f in [_figureFile(k), _figureSceneFile(k)]) {
+        try {
+          if (f.existsSync()) f.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Each cut-out as it stands in [config]: the size to make it, and how much of it is above the screen's edge.
+  Map<String, ({String id, int pixels, int rows})> get _wanted {
+    final cuts = {for (final t in data.titles) t.key: ?t.cutOut};
+    return {
+      if (cuts.isNotEmpty)
+        for (final r in TvLists.maps(config[WatchlistKeys.items]))
+          if (cuts[TvLists.keyOf(r)] case final c?)
+            TvLists.keyOf(r): () {
+              final a = c.at(row: (r['row'] as num).toInt(), x: 0.5);
+              return (id: c.id, pixels: a.pixels, rows: a.rows);
+            }(),
+    };
+  }
+
+  /// The figures for the mini TV: drawn from the picture itself, as much of it as the TV gets.
+  Map<String, ({Uint8List png, double share})> get liveFigures => {
+    for (final e in _wanted.entries)
+      if (figures[e.key] case final f?) e.key: (png: f.png, share: e.value.rows / e.value.pixels),
+  };
+
+  static bool _fits(({String id, int pixels, int rows, CutOutFiles files})? r, ({String id, int pixels, int rows}) w) =>
+      r != null && r.id == w.id && r.pixels == w.pixels && r.rows == w.rows;
+
+  /// Whether a cut-out's files for the TV aren't made for where it stands now ([settled] makes them).
+  bool get cutOutsMissing => _wanted.entries.any((e) => !_fits(_rendered[e.key], e.value));
+
+  Map<String, CutOutFiles> _cutFiles() => {for (final e in _rendered.entries) e.key: e.value.files};
+
+  Future<void> _renderCutOuts() async {
+    for (final e in _wanted.entries) {
+      final fig = figures[e.key], w = e.value;
+      if (fig == null || _fits(_rendered[e.key], w)) continue;
+      try {
+        final r = await cutter.render(fig.png, height: w.pixels, rows: w.rows);
+        if (_disposed) return;
+        _rendered[e.key] = (
+          id: w.id,
+          pixels: w.pixels,
+          rows: w.rows,
+          files: (image: r.image, glow: r.glow, scene: fig.scene),
+        );
+        log.add('watchlist: a cut-out made for the TV, ${r.image.length ~/ 1024} KB');
+      } on CutOutFailed catch (err) {
+        log.add('watchlist: a cut-out couldn\'t be made for the TV: ${err.code}');
+      }
+    }
+    _made = null; // its files, not its config
   }
 
   // ---- pictures ----
@@ -832,6 +1153,7 @@ class WatchlistState extends ChangeNotifier {
   File _sceneFile(String key) => File('${_pictureDir.path}/$key-scene.jpg');
 
   void _loadPictures() {
+    _loadFigures();
     for (final t in [...data.titles, ...data.aside]) {
       if (t.tvKey != null) continue;
       final p = _posterFile(t.key), s = _sceneFile(t.key);
