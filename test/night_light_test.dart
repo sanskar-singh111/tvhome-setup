@@ -30,7 +30,7 @@ const launcher = LauncherInfo(
   minSdk: 26,
   activity: 'com.gathin.tvhome.MainActivity',
 );
-const helper = 'io.github.sanskar_singh111.tvhome/com.gathin.tvhome.HomeKeyService';
+const helper = 'io.github.sanskar_singh111.tvhome/com.gathin.tvhome.NightLightService';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -174,6 +174,15 @@ void main() {
       expect(tv.picture, before);
     });
 
+    test('no remote button changes: the Home button helper is neither turned on nor touched', () async {
+      await (await installer()).setNightLight(const NightSettings(schedule: NightSchedule.custom));
+      expect(tv.commands.join(), isNot(contains('HomeKeyService')));
+      const home = 'io.github.sanskar_singh111.tvhome/com.gathin.tvhome.HomeKeyService';
+      await link.run('settings put secure enabled_accessibility_services $home');
+      await (await installer()).setNightLight(const NightSettings(schedule: NightSchedule.custom, warmth: 700));
+      expect(tv.setting('enabled_accessibility_services'), '$home:$helper');
+    });
+
     test('"until tomorrow" counts by the TV\'s clock', () async {
       final n = await (await installer()).setNightLight(const NightSettings(), untilTomorrow: true);
       expect(n.settings.schedule, NightSchedule.off);
@@ -213,12 +222,15 @@ void main() {
         ..warm(9)
         ..warm(15)
         ..running = false;
+      const home = 'io.github.sanskar_singh111.tvhome/com.gathin.tvhome.HomeKeyService',
+          other = 'com.example.reader/.Service';
+      await link.run("settings put secure enabled_accessibility_services '$other:$home:$helper'");
       i = await installer();
       await expectLater(i.undoEverything(removeLauncher: true), throwsA(isA<ColoursElsewhere>()));
       expect(tv.installed, isTrue);
       expect(await i.readBackup(), isNotNull);
       expect((await i.nightNow())!.settings.asks, isFalse);
-      expect(tv.setting('enabled_accessibility_services'), helper);
+      expect(tv.setting('enabled_accessibility_services'), '$other:$home:$helper', reason: 'the remote is as it was');
 
       await i.undoEverything(removeLauncher: true, leaveOtherColours: true);
       expect(tv.installed, isTrue, reason: 'it was there before this app, so it stays');

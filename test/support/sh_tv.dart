@@ -177,7 +177,9 @@ dumpsys() { case "\$*" in
   *" tv_input") echo "  sessionStateMap: ITvInputSession"; echo "  mCallbacks:"; return ;;
 esac
 [ "\$1" = package ] && [ -f "\$R/installed" ] && { echo "    versionName=$version"; cat "\$R/granted" 2>/dev/null; }; echo "  mCurrentFocus=Window{1 u0 \$(cat "\$R/home")}"; }
-am() { case "\$*" in force-stop*) rm -f "\$R/running" ;; *start*) [ -f "\$R/installed" ] && touch "\$R/running" ;; esac
+# A force stop takes the app's accessibility services off the list, as Android does.
+am() { case "\$*" in force-stop*) rm -f "\$R/running"; l="\$R/set-enabled_accessibility_services"
+    [ -f "\$l" ] && { k=\$(tr ':' '\\n' < "\$l" | grep -v "^\$2/" | paste -sd: -); echo "\$k" > "\$l"; } ;; *start*) [ -f "\$R/installed" ] && touch "\$R/running" ;; esac
   case "\$*" in *-W*) echo "Status: ok" ;; esac; }
 pm() { case "\$1" in uninstall) rm -rf "\$R/installed" "\$R/running" "\$R/granted" "\$R/data/\$2"; echo Success ;;
   grant) echo "      \$3: granted=true" >> "\$R/granted" ;;

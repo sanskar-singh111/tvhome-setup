@@ -181,7 +181,7 @@ class _NightLightPageState extends State<NightLightPage> {
           const SizedBox(height: Space.l),
           Semantics(header: true, child: Text('On the TV', style: Type.label)),
           const SizedBox(height: Space.xs),
-          for (final line in _about(n.tint))
+          for (final line in _about(n.now != null && n.now!.picture == null))
             Padding(
               padding: const EdgeInsets.only(bottom: Space.s),
               child: Text(line, style: Type.bodySmall),
@@ -201,17 +201,17 @@ class _NightLightPageState extends State<NightLightPage> {
     NightSchedule.custom: 'Custom',
   };
 
-  static List<String> _about(bool tint) => [
+  static List<String> _about(bool onlyTint) => [
     'It fades in and out over about a minute and never interrupts what\'s playing. The TV keeps the schedule itself, '
         'so nothing else has to be on.',
-    tint
+    onlyTint
         ? 'This TV has no colour settings the launcher can use, so it lays a light warm tint over the screen. It\'s kept '
               'mild, because a tint also lifts black a little.'
         : 'It lowers the blue in the TV\'s own picture settings, so black stays black, and puts your colours back '
-              'afterwards.',
+              'afterwards. In a picture mode it hasn\'t been tried in, it lays a light warm tint over the screen instead.',
     'It leaves the picture alone while HDR, Dolby Vision, an HDMI input or Live TV is showing.',
-    'Turning it on lets the launcher change the TV\'s settings and see what kind of video is showing, and turns on its '
-        'accessibility helper, which also makes a remote\'s All apps button open Home. Undo everything takes that back.',
+    'Turning it on lets the launcher change the TV\'s settings and see what kind of video is showing, and turns on a small '
+        'accessibility service for it. No button on the remote changes. Undo everything takes that back.',
   ];
 
   List<Widget> _status(BuildContext context) {
@@ -243,17 +243,16 @@ class _NightLightPageState extends State<NightLightPage> {
   if (!n.settings.asks && n.owed(null).isEmpty) return ('Off', null, false);
   const later = 'It goes on by itself once that ends.';
   return switch (n.state) {
-    'on' => ('On now', null, false),
+    'on' => (
+      'On now',
+      n.tint && n.picture != null ? 'With the light tint: it hasn\'t been tried in this picture mode yet.' : null,
+      false,
+    ),
     'fading' => ('Changing the colours', null, false),
     'waiting' => ('Off until it\'s time', null, false),
     'owes' => (
       'Off now',
       'Another of the TV\'s picture modes gets its own colours back the next time the TV uses it.',
-      false,
-    ),
-    'mode' => (
-      'Leaving the picture alone',
-      'Night light hasn\'t been tried in the picture mode the TV is in now, so it doesn\'t touch it.',
       false,
     ),
     'hands' => (
@@ -270,8 +269,8 @@ class _NightLightPageState extends State<NightLightPage> {
       true,
     ),
     'helper' => (
-      'The launcher\'s helper is off',
-      'Turn Night light off and on again here, or turn the helper on in the TV\'s Accessibility settings.',
+      'Night light\'s service is off on the TV',
+      'Turn Night light off and on again here, or turn it on in the TV\'s Accessibility settings.',
       true,
     ),
     'stuck' || 'unsaved' || 'unreadable' => (

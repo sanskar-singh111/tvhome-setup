@@ -98,6 +98,11 @@ Future<void> _run(String what, String pem) async {
     say('set up');
     final sent = await c.sendNight(const NightSettings(warmth: 600), untilTomorrow: true);
     expect(sent.error, isNull);
+    expect(
+      await sh('settings get secure enabled_accessibility_services'),
+      '${helpers == 'null' ? '' : '$helpers:'}${launcher.componentOf(NightNow.service)}',
+      reason: 'only its own service, never the one that takes keys',
+    );
     expect(await sh('sh $fake show'), before, reason: 'the app itself changes no colour');
     await until(() async => await blue() == '600', 90, 'the picture is warm');
     expect(c.warmLeft, isNull);

@@ -3,7 +3,7 @@
 // part of the Xiaomi picture service: on, another picture mode, a crash, a force stop, an update, a TV that won't say
 // what it shows, and (with "reboot") a restart. After each, every picture mode must be exactly as it was.
 //
-//   dart run tool/emulator_night_light.dart <adb key> [colours|tint|reboot]
+//   dart run tool/emulator_night_light.dart <adb key> [colours|tint|keys|reboot]
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -12,7 +12,7 @@ import 'package:tvsetup/core/adb/tv_link.dart';
 
 import 'emulator_run.dart' show pemKey;
 
-const pkg = 'io.github.sanskar_singh111.tvhome', service = '$pkg/com.gathin.tvhome.HomeKeyService';
+const pkg = 'io.github.sanskar_singh111.tvhome', service = '$pkg/com.gathin.tvhome.NightLightService';
 const fake = '/data/local/tmp/fake_xiaomi.sh', uri = 'content://$pkg.theme';
 late TvLink tv;
 final sw = Stopwatch()..start();
@@ -42,6 +42,15 @@ Future<String> state() async =>
     RegExp(r'"state":"([^"]+)"')
         .firstMatch(await sh('content read --uri $uri/night_light_state.json 2>/dev/null'))?[1] ??
     '';
+
+Future<bool> tinted() async => (await sh('dumpsys window windows | grep -c "Window{.*Night light"')) != '0';
+
+/// How Android routes keys: whether anything filters them, and which services asked to.
+Future<String> keyRoute() async {
+  final filter = await sh("dumpsys input | grep -iE 'InputFilterEnabled|input filter' | head -3");
+  final asks = await sh("dumpsys accessibility | grep -c 'FLAG_REQUEST_FILTER_KEY_EVENTS'");
+  return '$filter / $asks';
+}
 
 Future<bool> until(Future<bool> Function() f, int seconds) async {
   final end = DateTime.now().add(Duration(seconds: seconds));
@@ -94,6 +103,8 @@ Future<void> main(List<String> a) async {
     await tv.push(File('tool/fake_xiaomi.sh').readAsBytesSync(), fake);
     if (what == 'tint') {
       await tint();
+    } else if (what == 'keys') {
+      await keys();
     } else {
       await sh('sh $fake init; setsid sh $fake run >/dev/null 2>&1 </dev/null &');
       final was = await sh('sh $fake show');
@@ -127,14 +138,25 @@ Future<void> colours(Uint8List apk, String was) async {
   check('noted on the TV', (await notes()).contains('15:2,1024,1024,1024:1024,1010,1100:'), await notes());
   await sh('settings put global picture_mode 9');
   await shows('the next picture mode keeps its own red and green', '9 0 1024 977 600');
+  // A mode it was never tried in: its colours stay, and the tint comes once the mode has settled.
   await sh('settings put global picture_mode 4');
-  await Future<void>.delayed(const Duration(seconds: 9));
+  await Future<void>.delayed(const Duration(seconds: 2));
+  check('nothing at first in an untried mode', !await tinted());
+  check('then the tint', await until(tinted, 15), await state());
   check(
-    'an untried mode is left alone',
-    await now() == '4 2 1024 1024 1024' && await state() == 'mode',
-    '${await now()} ${await state()}',
+    'and none of its colours changed or noted',
+    await now() == '4 2 1024 1024 1024' && !(await notes()).contains('|4:') && await state() == 'on',
+    '${await now()} ${await state()} ${await notes()}',
   );
+  await sh('pm revoke $pkg android.permission.DUMP'); // Android ends the app with it, as it does for any permission
+  await helper(true);
+  await Future<void>.delayed(const Duration(seconds: 14));
+  check('unsure what is showing: no tint', !await tinted() && await state() == 'skip-unknown', await state());
+  await sh('pm grant $pkg android.permission.DUMP');
+  check('sure again: the tint', await until(tinted, 20), await state());
   await sh('settings put global picture_mode 9');
+  check('gone at once in a mode it knows', await until(() async => !await tinted(), 2));
+  await shows('which is as warm as it was', '9 0 1024 977 600');
   await Future<void>.delayed(const Duration(seconds: 2));
 
   final pid = await sh('pidof $pkg');
@@ -186,6 +208,22 @@ Future<void> colours(Uint8List apk, String was) async {
   await sh('am start -n $pkg/com.gathin.tvhome.MainActivity');
   await shows('Home alone puts it back', '15 2 1024 1024 1024');
   check('exactly', await sh('sh $fake show') == was);
+}
+
+/// Night light on a TV without the Home button helper: keys go where they went. With that helper they don't, which
+/// shows that the check can tell.
+Future<void> keys() async {
+  await sh('settings delete secure enabled_accessibility_services; settings put secure accessibility_enabled 0');
+  await Future<void>.delayed(const Duration(seconds: 2));
+  final before = await keyRoute();
+  say('keys before: $before');
+  await helper(true);
+  await set(await night(600));
+  check('the tint is on', await until(tinted, 70), await state());
+  check('keys go where they went before', await keyRoute() == before, await keyRoute());
+  await sh('settings put secure enabled_accessibility_services $pkg/com.gathin.tvhome.HomeKeyService');
+  await Future<void>.delayed(const Duration(seconds: 3));
+  check('the Home button helper would change that', await keyRoute() != before, await keyRoute());
 }
 
 Future<void> reboot(String pem, String was) async {

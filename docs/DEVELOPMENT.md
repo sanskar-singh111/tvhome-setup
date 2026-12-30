@@ -519,7 +519,9 @@ the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
   restart; `night_light_state.json` is the launcher's answer: its state, and which of the two ways this TV gets.
 - **On Xiaomi TVs** with `picture_color_temperature` and the three gains, it switches the colour temperature to User and
   lowers only blue: 600 by default, 500 to 900 of 1024. Only the picture mode that is showing is ever written, and only
-  modes 9 and 15 (`NightColours.TRIED`), the two tried on a real TV. In any other mode it leaves the picture alone.
+  modes 9 and 15 (`NightColours.TRIED`), the two tried on a real TV. In any other mode its colours stay as they are and
+  the tint is used instead, once the mode has held for six seconds and nothing below says to leave the picture alone. The
+  tint writes no setting, and it goes before the colours are touched again, so the two are never on together.
 - **The originals** are noted before the first write, in the launcher's own file and in the global setting
   `tvsetup_night_light`, which outlives the launcher: one line, `v1|mode:temperature,r,g,b:User's r,g,b:flags|…`. Each
   mode is put back exactly the next time the TV shows it. A crash, a restart or a launcher update carries on from the
@@ -527,19 +529,21 @@ the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
 - **HDR, Dolby Vision, HDMI and Live TV** are left alone: before every write the launcher reads SurfaceFlinger and
   tv_input, and anything it can't make out counts as a reason not to write. Video on a sideband layer (tunnelled) is one
   of those.
-- **Other TVs** get a tint over the screen (an accessibility overlay that takes no focus or touch), kept between 12 and
+- **Other TVs,** and those Xiaomi modes, get a tint over the screen (an accessibility overlay that takes no focus or touch), kept between 12 and
   39 %, since a tint lifts black.
-- **Turning it on** grants the launcher WRITE_SECURE_SETTINGS and DUMP and turns on its accessibility helper, which
-  keeps it alive. Undo everything takes back what wasn't there before (`night_grants`).
+- **Turning it on** grants the launcher WRITE_SECURE_SETTINGS and DUMP and turns on `NightLightService`, an accessibility
+  service that keeps it alive and may lay the tint. It asks Android for no keys and no events
+  (`res/xml/night_light_service.xml`), so no remote button changes. The Home key helper (`HomeKeyService`), which does
+  take keys, is neither turned on nor touched for Night light. Undo everything takes back what wasn't there before (`night_grants`).
 - **Colours left behind.** On every connection the app reads the notes. If something is owed and the launcher is gone,
-  switched off, not running or without its helper, twice 10 s apart, it offers to put the colours back
+  switched off, not running or without that service, twice 10 s apart, it offers to put the colours back
   (`lib/setup/warm_dialog.dart`). It never switches the picture mode: for another mode it asks for a video on the TV.
 - **Undo everything** turns Night light off first and waits for the launcher to put the colours back, or does it itself.
   With another mode still warm it stops before anything else, says how to show that mode, and offers to go on anyway.
 
 `test/night_light_test.dart` runs all of that against a fake TV; `test/night_light_screens_test.dart` renders
 `39-night-light`, `39b-night-light-on` and `40-still-warm`. On tv-preview only, with `tool/fake_xiaomi.sh` as the
-picture service: `tool/emulator_night_light.dart` (the launcher: crash, force stop, update, restart, tint) and
+picture service: `tool/emulator_night_light.dart` (the launcher: crash, force stop, update, restart, tint, keys) and
 `tool/emulator_night_light_app_test.dart` (the app: launcher removed, switched off or stopped, and Undo). Not tried on a
 real TV yet: the fade, HDR, Dolby Vision, HDMI and tunnelled video.
 
@@ -882,8 +886,9 @@ macOS job also renders every screen and runs the real Keychain test; the Windows
 test. The launcher APK is fetched from a release of this repository when the `LAUNCHER_RELEASE_TAG` and
 `LAUNCHER_APK_SHA256` repository variables are set, and its SHA-256 is checked.
 
-For a draft whose launcher isn't published, the variables stay on the last published one and `tool/put_launcher_in.sh`
-puts the new launcher into the downloaded Mac and Windows apps on the Mac.
+A new launcher gets its own pre-release first (`launcher-2.11`, with the signed APK as `launcher.apk`), and the two
+variables are pointed at it, so CI builds the Mac and Windows apps with it inside. Never change an app after it was
+built: that breaks the Mac app's signature.
 
 ## The launcher
 

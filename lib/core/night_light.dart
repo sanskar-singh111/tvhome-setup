@@ -253,7 +253,8 @@ class NightNow {
   /// "Turn on until tomorrow" holds now.
   final bool manual;
 
-  /// The launcher lays a tint over the screen here, instead of changing the TV's colours.
+  /// The launcher lays a tint over the screen now, instead of changing the TV's colours: on a TV without them
+  /// ([picture] is null), or in a picture mode it was never tried in.
   final bool tint;
   final Map<int, NightNote> notes;
 
@@ -273,6 +274,9 @@ class NightNow {
 
   /// What it needs: to change the picture's settings, and to tell HDR and HDMI from an ordinary picture.
   static const permissions = ['android.permission.WRITE_SECURE_SETTINGS', 'android.permission.DUMP'];
+
+  /// The launcher's service Night light runs in. It asks for no keys, unlike HomeKeyService.
+  static const service = 'NightLightService';
 
   /// The first launcher with Night light.
   static const since = '2.11';
@@ -340,7 +344,7 @@ class NightNow {
       launcherVersion: RegExp(r'versionName=(\S+)').firstMatch(package)?[1],
       launcherOff: (s['off'] ?? '').split('\n').any((e) => e.trim() == 'package:${l.package}'),
       running: RegExp(r'^\d+', multiLine: true).hasMatch((s['pid'] ?? '').trim()),
-      helperOn: helpers.first.split(':').any((h) => h == l.componentOf('HomeKeyService')) && helpers.last == '1',
+      helperOn: helpers.first.split(':').any((h) => h == l.componentOf(service)) && helpers.last == '1',
       granted: {
         for (final p in permissions)
           if (package.contains('$p: granted=true')) p,

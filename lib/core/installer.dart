@@ -878,21 +878,27 @@ class Installer {
   }
 
   /// Adds the service without dropping anyone else's; see build-and-install.sh's enable_service for the dance.
-  Future<void> enableHomeKeyService() async {
-    final svc = launcher.componentOf('HomeKeyService');
+  Future<void> enableHomeKeyService() => _enableService('HomeKeyService', 'home key helper');
+
+  /// Night light's own service. It can't see a key, so the remote stays as it was; the Home key helper is never turned
+  /// on for it.
+  Future<void> enableNightService() => _enableService(NightNow.service, 'night light service');
+
+  Future<void> _enableService(String name, String what) async {
+    final svc = launcher.componentOf(name);
     // Uncut: the dance empties the list for a moment, which must never be where it stops.
     final out = await tv.run(
       uncut(
         'cmd appops set ${launcher.package} AUTO_START allow >/dev/null 2>&1; '
         's=\$(settings get secure enabled_accessibility_services); case "\$s" in '
-        '*HomeKeyService*) settings put secure enabled_accessibility_services \'\'; settings put secure accessibility_enabled 0; sleep 1; settings put secure enabled_accessibility_services "\$s" ;; '
+        '*$name*) settings put secure enabled_accessibility_services \'\'; settings put secure accessibility_enabled 0; sleep 1; settings put secure enabled_accessibility_services "\$s" ;; '
         "null|'') settings put secure enabled_accessibility_services $svc ;; "
         '*) settings put secure enabled_accessibility_services "\$s:$svc" ;; esac; '
         'settings put secure accessibility_enabled 1; settings get secure enabled_accessibility_services',
       ),
     );
-    log.add('home key helper: ${out.trim()}');
-    if (!out.contains('HomeKeyService')) throw StepFailed('The TV did not turn the Home key helper on.');
+    log.add('$what: ${out.trim()}');
+    if (!out.contains(name)) throw StepFailed('The TV did not turn the $what on.');
   }
 
   /// Presses Home once and checks which app came up.
@@ -1199,11 +1205,9 @@ class Installer {
     if (playing != null) {
       log.add('launcher: not checking Home after the update, $playing');
     } else {
-      final helper = await tv.run('settings get secure enabled_accessibility_services');
-      if (profile.wantsHomeKeyService && !profile.launcherOnly ||
-          helper.contains(launcher.componentOf('HomeKeyService'))) {
-        await enableHomeKeyService(); // Night light lives in it too, on any TV
-      }
+      if (profile.wantsHomeKeyService && !profile.launcherOnly) await enableHomeKeyService();
+      final helpers = await tv.run('settings get secure enabled_accessibility_services');
+      if (helpers.contains(launcher.componentOf(NightNow.service))) await enableNightService();
       if (profile.alreadyHome) await homeCheck(expect: launcher.package);
     }
     final after = await remoteSums();
@@ -1283,7 +1287,7 @@ class Installer {
       if (missing.isNotEmpty) {
         await tv.run([for (final g in missing) 'pm grant ${launcher.package} $g 2>&1'].join('; '));
       }
-      if (!n.helperOn) await enableHomeKeyService();
+      if (!n.helperOn) await enableNightService();
     }
     await _writeNight(next);
     log.add('night light: ${next.schedule.name}${next.manualAt > 0 ? ', until tomorrow' : ''}, warmth ${next.warmth}');
@@ -1357,17 +1361,23 @@ class Installer {
       await Future<void>.delayed(const Duration(seconds: 1));
       n = await nightNow() ?? n;
     }
-    final held = owedHere(n), helper = n.helperOn;
+    final held = owedHere(n);
+    var services = '';
     if (held) {
       // It can't, or didn't: from here, with the launcher held still so the two never write at the same time.
-      await tv.run('am force-stop ${launcher.package}');
+      // Android takes all its accessibility services off the list with that, the Home key helper too, so it's noted.
+      services = (await tv.run('settings get secure enabled_accessibility_services; am force-stop ${launcher.package}'))
+          .trim();
       n = await putColoursBack();
     }
     final others = n.owed(b.nightColours);
     if (others.isNotEmpty && !leaveOthers) {
       if (held && n.launcherVersion != null && !n.launcherOff) {
-        // Running again with its helper, so it can put the others back as they show.
-        if (helper) await enableHomeKeyService();
+        // Running again with the services it had, so it can put the others back as they show and the remote stays as it
+        // was. The restart below reads the list and turns them back on.
+        if (services != 'null' && RegExp(r'^[\w.$/:]+$').hasMatch(services)) {
+          await tv.run("settings put secure enabled_accessibility_services '$services'");
+        }
         await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
       }
       log.add('undo: stopped, picture modes ${others.keys.join(', ')} are still warm');

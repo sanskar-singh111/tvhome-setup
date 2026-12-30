@@ -31,8 +31,8 @@ It runs on Android phones (Android 8 or newer), Macs (macOS 12 or newer) and Win
   out of its pictures and stand on the TV in place of the poster; phones and Windows keep those cut-outs as they are.
 - **Night light** (off until you turn it on): a warmer picture in the evening, from sunset to sunrise, at hours you
   choose, or just until tomorrow. The TV keeps the schedule itself and fades over about a minute. On the Xiaomi TVs it
-  knows, it lowers the blue in the TV's own picture settings and puts your colours back afterwards; other TVs get a
-  light warm tint.
+  knows, it lowers the blue in the TV's own picture settings and puts your colours back afterwards; other TVs, and
+  picture modes it doesn't know, get a light warm tint. No button on the remote changes.
 - **TV Monitor:** what the TV is doing right now (the app in front, what's playing, memory). It is read-only apart from
   three actions, each asked first.
 - **Undo everything:** removes the launcher, brings back the TV's own Home, and restores any theme that was there
