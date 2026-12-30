@@ -64,6 +64,11 @@ abstract final class Palette {
   /// knob sits.
   static const switchOn = Color(0xFF4C86FF);
 
+  /// A meter's fill when it's nearly full: above 80 % and above 90 %. Bright enough to stand out on glass, which
+  /// [danger] (a fill behind white text) isn't.
+  static const meterAmber = Color(0xFFFFB020);
+  static const meterRed = Color(0xFFFF5247);
+
   /// Undo everything's confirm button.
   static const danger = Color(0xFFB3261E);
   static const dangerHover = Color(0xFFC4352C);

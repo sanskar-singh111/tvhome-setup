@@ -298,8 +298,8 @@ class _MonitorBody extends StatelessWidget {
         if (s.hidden.contains(MonitorPart.memory))
           const _Hidden('This TV doesn\'t share its memory.')
         else if (mem != null) ...[
-          _Row('In use', '${_size(mem.usedMB)} of ${_size(mem.totalMB)}'),
-          _Meter(mem.usedMB / mem.totalMB),
+          _Row('Memory', '${_size(mem.usedMB)} used of ${_size(mem.totalMB)}'),
+          Meter(mem.usedMB / mem.totalMB),
           const SizedBox(height: Space.xs),
           _Row('Free', _size(mem.freeMB)),
           const _Line('Free counts cache Android can hand back.'),
@@ -418,8 +418,8 @@ class _MonitorBody extends StatelessWidget {
         if (s.hidden.contains(MonitorPart.storage))
           const _Hidden('This TV doesn\'t share its storage.')
         else if (free != null && total != null) ...[
-          _Row('Storage free', '${_size(free / 1024)} of ${_size(total / 1024)}'),
-          _Meter(1 - free / total),
+          _Row('Storage', '${_size(free / 1024)} free of ${_size(total / 1024)}'),
+          Meter((total - free) / total),
           const SizedBox(height: Space.xs),
         ],
         if (s.hidden.contains(MonitorPart.wifi))
@@ -603,37 +603,47 @@ class _Hidden extends StatelessWidget {
   Widget build(BuildContext context) => _Line(text, icon: AppIcons.info);
 }
 
-/// How full something is: a thin track with the used part in white.
-class _Meter extends StatelessWidget {
-  const _Meter(this.fraction);
-  final double fraction;
+/// How full something is: a track with the used part filled from the left, white, amber above 80 % and red above 90 %.
+/// The row above says the same in numbers, so the colour is never the only sign.
+class Meter extends StatelessWidget {
+  const Meter(this.used, {super.key});
+
+  /// The used part, 0 to 1.
+  final double used;
+
+  static const fillKey = ValueKey('meter fill');
+  static const _height = 8.0;
+
+  static Color colorFor(double used) => used > 0.9
+      ? Palette.meterRed
+      : used > 0.8
+      ? Palette.meterAmber
+      : Palette.white;
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.xs),
-      child: SizedBox(
-        height: 6,
-        child: LayoutBuilder(
-          builder: (context, box) => Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(color: Palette.switchTrack, borderRadius: BorderRadius.circular(2)),
-                ),
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(_height / 2);
+    return ExcludeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.xs),
+        child: SizedBox(
+          height: _height,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: Palette.switchTrack, borderRadius: radius),
+            child: FractionallySizedBox(
+              key: fillKey,
+              alignment: Alignment.centerLeft,
+              widthFactor: used.clamp(0.0, 1.0),
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: colorFor(used), borderRadius: radius),
               ),
-              SizedBox(
-                width: box.maxWidth * fraction.clamp(0.0, 1.0),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(color: Palette.white, borderRadius: BorderRadius.circular(2)),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The TV's screen, decoded off the UI thread at no more than 1280 pixels across, kept only while the dialog is open

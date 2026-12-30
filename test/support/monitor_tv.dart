@@ -54,6 +54,9 @@ class MonitorTv implements TvShell {
   bool cacheOnly = false, sharedCache = true;
   String? launcherVersion = '2.6';
 
+  /// What the memory and storage bars are drawn from, in KB.
+  int cachedKB = 781828, diskTotalKB = 10167132, diskFreeKB = 8666320;
+
   /// The screen as a PNG; null and screencap fails.
   Uint8List? screen;
 
@@ -122,7 +125,7 @@ class MonitorTv implements TvShell {
         _tx += 21000;
         return '${_uptime.toStringAsFixed(2)} 16084.87\n'
             'MemTotal:        2015580 kB\nMemFree:          $_freeKB kB\nBuffers:           36896 kB\n'
-            'Cached:           781828 kB\nMapped:           354516 kB\nSReclaimable:      65992 kB\n'
+            'Cached:           $cachedKB kB\nMapped:           354516 kB\nSReclaimable:      65992 kB\n'
             'cpu  $_busy 32688 110632 $_idle 608 4310 1257 0 0 0\n'
             'cpu0 31942 7269 20549 425538 211 1733 932 0 0 0\n'
             '    lo:    6887      65    0    0    0     0          0         0     6887      65    0    0    0     0       0          0\n'
@@ -143,7 +146,7 @@ class MonitorTv implements TvShell {
         if (!ps) return '';
         return '${[for (final p in processes) '${p.mb * 1024} ${p.user.padRight(12)} ${p.package}'].join('\n')}\n';
       case 'df':
-        return '/dev/block/dm-4  10167132 1353356   8666320  14% /data\n';
+        return '/dev/block/dm-4  $diskTotalKB ${diskTotalKB - diskFreeKB}   $diskFreeKB  14% /data\n';
       case 'wifi':
         return '${wifi ? 'RSSI: -58\n' : ''}eth=${wired ? 'up' : ''}\n';
       case 'temp':

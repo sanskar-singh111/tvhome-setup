@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:tvsetup/app.dart';
+import 'package:tvsetup/editor/monitor_page.dart';
 import 'package:tvsetup/editor/privacy.dart';
 import 'package:tvsetup/core/glass.dart';
 import 'package:tvsetup/core/adb/tv_link.dart';
@@ -1923,6 +1924,22 @@ void main() {
     expect(tv.screencaps, 1);
     expect(find.text('The TV\'s screen'), findsWidgets);
     await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/23d-tv-monitor-screen.png'));
+  });
+
+  testWidgets('23e the Memory and Storage bars nearly full: amber above 80 %, red above 90 %', (t) async {
+    final (c, _) = await monitorTv(
+      t,
+      tv: MonitorTv()
+        ..cachedKB = 200000
+        ..diskFreeKB = 600000,
+    );
+    await shoot(t, c, 'editor before TV Monitor', compare: false);
+    await settle(t);
+    await t.tap(find.text('TV Monitor'));
+    await readings(t);
+    final meters = t.widgetList<Meter>(find.byType(Meter)).toList();
+    expect(meters.map((m) => Meter.colorFor(m.used)), [Palette.meterAmber, Palette.meterRed]);
+    await expectLater(find.byType(TvSetupApp), matchesGoldenFile('goldens/23e-tv-monitor-nearly-full.png'));
   });
 
   testWidgets('p23 TV Monitor on a phone, opened from More, closed by Back', (t) async {
