@@ -63,9 +63,10 @@ Use the `arm64` APK. Only a 32-bit phone from before about 2017 needs the `armv7
 The app isn't notarized by Apple, so macOS blocks it the first time.
 
 1. Unzip `TV-Setup-<version>-macos.zip` and drag **TV Setup** into Applications.
-2. On macOS 14 or older: right-click (or Control-click) TV Setup, choose **Open**, then **Open** again.
-3. On macOS 15 or newer: open TV Setup once and close the warning. Then go to **System Settings > Privacy & Security**,
-   scroll down to "TV Setup was blocked", click **Open Anyway**, enter your password and click **Open**.
+2. Open TV Setup. macOS says Apple could not verify it: click **Done**.
+3. Go to **System Settings > Privacy & Security** (macOS 12: System Preferences > Security & Privacy), scroll down to
+   the line about TV Setup, click **Open Anyway** and enter your password.
+4. Open TV Setup again. macOS asks this only once.
 
 If it asks to let TV Setup find devices on your local network, click **Allow**.
 
