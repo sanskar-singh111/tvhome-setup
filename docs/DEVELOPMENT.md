@@ -123,6 +123,11 @@ TV and only saved the prompt.
   made from the version, never taken from the answer, and only this repository's release pages open (`mayOpen`, and the
   same rule in `TvSetupPlugin.kt` and `MainFlutterWindow.swift`).
 
+A photo of the person's own isn't kept here, so the editor first shows the theme without it. The mini TV bakes its
+wallpaper once per picture, and never bakes the picture before it under the new one's name (`_WallpaperPainter.imageFrom`):
+until 1.1.0 it did, and the photo stayed black. `test/own_photo_reopen_test.dart` measures the mini TV after a reopen on a
+fake TV, `tool/emulator_own_photo_test.dart` on tv-preview.
+
 Measured on 2026-12-27 against tv-preview with `tool/emulator_launch_test.dart` (the wizard with no scan and no taps, so
 its real time was longer). The TV's files are listed many to one `md5sum` since 1.0.5 (`Installer.sumsCommand`), which
 alone takes the wizard's way from 3.2 to 1.8 s:

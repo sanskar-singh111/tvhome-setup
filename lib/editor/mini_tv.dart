@@ -151,6 +151,9 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
   bool _weather = false;
   ClockRoom? _room;
   ui.Image? _wallpaper;
+
+  /// Whose picture [_wallpaper] is: while a new one is decoded, still the one before it.
+  ImageProvider? _wallpaperFrom;
   ImageStream? _stream;
   ImageStreamListener? _listener;
   Timer? _minute;
@@ -361,7 +364,10 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     _stream?.removeListener(_listener!);
     _listener = ImageStreamListener((info, _) {
       if (!mounted) return;
-      setState(() => _wallpaper = info.image);
+      setState(() {
+        _wallpaper = info.image;
+        _wallpaperFrom = provider;
+      });
     });
     _stream = stream..addListener(_listener!);
   }
@@ -551,6 +557,7 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
                   _bakery,
                   widget.photo?.image ?? _wallpaper,
                   widget.photo?.image ?? widget.wallpaper,
+                  widget.photo?.image ?? _wallpaperFrom,
                   look.wallpaper,
                   look.background,
                   dpr,
@@ -767,6 +774,7 @@ class _WallpaperPainter extends CustomPainter {
     this.bakery,
     this.image,
     this.source,
+    this.imageFrom,
     this.on,
     this.background,
     this.dpr, {
@@ -777,8 +785,12 @@ class _WallpaperPainter extends CustomPainter {
   final _Bakery bakery;
   final ui.Image? image;
 
-  /// Which picture [image] is (its provider), so a theme's bake is found again after a switch.
+  /// The picture to show (its provider), so a theme's bake is found again after a switch.
   final Object? source;
+
+  /// Which picture [image] is. For the frames until [source] is decoded that's still the one before it, which must
+  /// never be baked as [source]: it would stay in its place.
+  final Object? imageFrom;
   final bool on;
   final Color background;
   final double dpr;
@@ -828,6 +840,7 @@ class _WallpaperPainter extends CustomPainter {
     }
     _counted('wallpaper unbaked');
     drawInto(canvas, img, background, size, src: src, dim: dim);
+    if (img != null && imageFrom != source) return; // the picture before: [source] is still being decoded
     bakery.bake('wall', '$w:$h', v, w, h, (c) {
       drawInto(c, img, background, Size(w.toDouble(), h.toDouble()), src: src, dim: dim);
     }, keep: _keepWalls);
@@ -847,6 +860,7 @@ class _WallpaperPainter extends CustomPainter {
   bool shouldRepaint(_WallpaperPainter o) =>
       o.image != image ||
       o.source != source ||
+      o.imageFrom != imageFrom ||
       o.on != on ||
       o.background != background ||
       o.dpr != dpr ||

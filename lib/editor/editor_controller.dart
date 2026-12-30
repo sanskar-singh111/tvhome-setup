@@ -193,6 +193,17 @@ abstract final class DockKeys {
   static Map<String, List<String>> linesOf(Object? v) => HomeLook.fromConfig({lines: v}).dockTaglines;
 }
 
+/// Whether the TV's own theme has the person's own photo as its wallpaper ([EditorController.ownWallpaper]).
+enum OwnWallpaper {
+  none,
+
+  /// It's on the TV and shown here.
+  here,
+
+  /// It's on the TV, which isn't read yet: own photos are never kept on this device.
+  notHere,
+}
+
 /// A photo in place of a theme's wallpaper: the photo as opened, its crop, and the picture made for the TV from it.
 class ThemePhoto {
   ThemePhoto(this.id, this.source);
@@ -445,6 +456,18 @@ class EditorController extends ChangeNotifier {
   TvTheme? _shown;
   Set<String> _missing = const {};
   bool get missingOwn => tvLoad == TvLoad.saved && _missing.any(TvThemeReader.personal);
+
+  /// The person's own photo as the wallpaper of the TV's theme shown here: a wallpaper file none of this app's themes
+  /// has, with no scene in front of it. A photo chosen since the app started is [photo] instead.
+  OwnWallpaper get ownWallpaper {
+    final tv = tvLoad == TvLoad.saved ? _shown : _base;
+    if (!theme.fromTv || photo != null || tv == null) return OwnWallpaper.none;
+    final shown = config;
+    if (ThemePicture.layers(shown).isNotEmpty) return OwnWallpaper.none;
+    final sum = tv.sums[ThemePicture.file(shown, tv.themeSums.keys)];
+    if (sum == null || setup.env.themes.any((t) => t.sums.containsValue(sum))) return OwnWallpaper.none;
+    return ThemePicture.file(shown, theme.files.keys) == null ? OwnWallpaper.notHere : OwnWallpaper.here;
+  }
 
   bool _refreshing = false;
   int _refreshedFor = 0;
@@ -1419,6 +1442,9 @@ class EditorController extends ChangeNotifier {
   final Map<String, Uint8List> _themeClock = {};
   final Set<String> _measuring = {};
 
+  /// [t] is the TV's own theme as it was before it was read again.
+  bool _replaced(ThemePack t) => t.fromTv && !identical(setup.tvTheme, t);
+
   /// The pixels behind the clock in the wallpaper shown: the photo's, or the theme's own (measured once, off a
   /// small decode). Null until known.
   Uint8List? get clockSamples {
@@ -1434,9 +1460,12 @@ class EditorController extends ChangeNotifier {
         final codec = await ui.instantiateImageCodec(bytes, targetWidth: 960);
         final frame = await codec.getNextFrame();
         codec.dispose();
-        _themeClock[id] = await clockSamplesOf(frame.image);
+        final samples = await clockSamplesOf(frame.image);
         frame.image.dispose();
+        if (_replaced(t)) return; // the TV's theme was read again meanwhile
+        _themeClock[id] = samples;
       } catch (_) {
+        if (_replaced(t)) return;
         _themeClock[id] = Uint8List(0);
       }
       if (!_disposed) notifyListeners();

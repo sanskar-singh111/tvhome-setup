@@ -104,12 +104,21 @@ class WallpaperPage extends StatelessWidget {
   }
 
   List<Widget> _ownPicture(BuildContext context) => [
-    Text('The theme\'s own picture is on the TV.', style: Type.body),
+    Text(switch (e.ownWallpaper) {
+      OwnWallpaper.none => 'The theme\'s own picture is on the TV.',
+      OwnWallpaper.here => 'Your own photo is on the TV.',
+      OwnWallpaper.notHere => 'Your own photo is on the TV. It shows here once the TV is connected.',
+    }, style: Type.body),
     const SizedBox(height: Space.m),
     if (e.openingPhoto && e.openingSlot == PhotoSlot.wallpaper)
       const PageBusy('Opening the photo')
     else
-      AppButton(label: 'Use my own photo', icon: AppIcons.image, expand: true, onPressed: () => _choose()),
+      AppButton(
+        label: e.ownWallpaper == OwnWallpaper.none ? 'Use my own photo' : 'Choose another photo',
+        icon: AppIcons.image,
+        expand: true,
+        onPressed: () => _choose(),
+      ),
     const SizedBox(height: Space.s),
     Text(
       'It\'s cropped to the TV\'s shape and sent as a 1920 x 1080 picture, without its location or camera details.',
