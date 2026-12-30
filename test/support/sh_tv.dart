@@ -58,6 +58,74 @@ class ShTv {
       : null;
   String get home => File('${root.path}/home').readAsStringSync().trim();
 
+  /// Makes this a Xiaomi TV's picture: each mode's colour temperature now, "User" (0) and every preset neutral but Warm
+  /// (3), and [mode] showing. Also a launcher whose provider takes files, as a real one's does.
+  void pictures(Map<int, int> temps, {required int mode}) {
+    final d = Directory('${root.path}/pic')..createSync();
+    void put(String name, Object v) => File('${d.path}/$name').writeAsStringSync('$v\n');
+    for (final e in temps.entries) {
+      put('${e.key}.temp', e.value);
+      for (var t = 0; t < 4; t++) {
+        final g = t == 3
+            ? [1024, 977, 816]
+            : t == 0
+            ? [1024, 1010, 1100]
+            : [1024, 1024, 1024];
+        for (final (i, k) in ['red', 'green', 'blue'].indexed) {
+          put('${e.key}.$t.picture_${k}_gain', g[i]);
+        }
+      }
+    }
+    put('mode', mode);
+    File('${root.path}/provider').writeAsStringSync('1');
+    folder(launcher.package).createSync(recursive: true);
+  }
+
+  /// Every picture mode as the TV keeps it, to compare before and after.
+  Map<String, String> get picture => {
+    for (final f in Directory('${root.path}/pic').listSync().whereType<File>())
+      if (!f.path.endsWith('/writes') && !f.path.endsWith('/mode')) f.path.split('/').last: f.readAsStringSync().trim(),
+  };
+
+  /// What was written to the picture settings: "mode setting value", in order.
+  List<String> get pictureWrites {
+    final f = File('${root.path}/pic/writes');
+    return f.existsSync() ? f.readAsLinesSync() : const [];
+  }
+
+  void showMode(int mode) => File('${root.path}/pic/mode').writeAsStringSync('$mode\n');
+
+  /// A setting, by its key alone.
+  String? setting(String key) {
+    final f = File('${root.path}/set-$key');
+    return f.existsSync() ? f.readAsStringSync().trim() : null;
+  }
+
+  set layers(String v) => File('${root.path}/layers').writeAsStringSync(v);
+
+  /// What the launcher leaves when Night light has warmed [mode] to [blue], and notes first (NightColours.open, move).
+  void warm(int mode, {int blue = 600}) {
+    String at(String name) => File('${root.path}/pic/$mode.$name').readAsStringSync().trim();
+    void put(String name, Object v) => File('${root.path}/pic/$mode.$name').writeAsStringSync('$v\n');
+    final t = at('temp');
+    List<String> gains(String t) => [
+      for (final k in ['red', 'green', 'blue']) at('$t.picture_${k}_gain'),
+    ];
+    final was = gains(t), key = File('${root.path}/set-tvsetup_night_light');
+    final before = key.existsSync() ? key.readAsStringSync().trim() : 'v1';
+    key.writeAsStringSync('$before|$mode:$t,${was.join(',')}:${gains('0').join(',')}:0\n');
+    put('temp', 0);
+    put('0.picture_red_gain', was[0]);
+    put('0.picture_green_gain', was[1]);
+    put('0.picture_blue_gain', blue);
+  }
+
+  set running(bool v) => v
+      ? File('${root.path}/running').writeAsStringSync('1')
+      : File('${root.path}/running').existsSync()
+      ? File('${root.path}/running').deleteSync()
+      : null;
+
   Directory folder(String package) => Directory(_moved(Installer.themeDirOf(package)));
 
   void put(String package, Map<String, List<int>> files) {
@@ -92,20 +160,34 @@ wc() { command wc "\$@" | tr -d ' '; }
 sync() { :; }
 sleep() { :; }
 input() { :; }
-settings() { f="\$R/set-\$3"; case "\$1" in
+pic() { M=\$(cat "\$R/pic/mode"); T=\$(cat "\$R/pic/\$M.temp"); case "\$1" in
+  get) case "\$2" in picture_mode) echo "\$M" ;; picture_color_temperature) echo "\$T" ;; *) cat "\$R/pic/\$M.\$T.\$2" ;; esac ;;
+  put) echo "\$M \$2 \$3" >> "\$R/pic/writes"; case "\$2" in picture_mode) echo "\$3" > "\$R/pic/mode" ;;
+    picture_color_temperature) echo "\$3" > "\$R/pic/\$M.temp" ;; *) echo "\$3" > "\$R/pic/\$M.\$T.\$2" ;; esac ;;
+esac; }
+settings() { case "\$3" in picture_*) if [ -d "\$R/pic" ]; then pic "\$1" "\$3" "\$4"; return; fi ;; esac
+  f="\$R/set-\$3"; case "\$1" in
   get) if [ -f "\$f" ]; then cat "\$f"; else echo null; fi ;;
   put) echo "\$4" > "\$f" ;;
   delete) rm -f "\$f" ;;
 esac; }
-dumpsys() { [ "\$1" = package ] && [ -f "\$R/installed" ] && echo "    versionName=$version"; echo "  mCurrentFocus=Window{1 u0 \$(cat "\$R/home")}"; }
-am() { case "\$*" in *-W*) echo "Status: ok" ;; esac; }
-pm() { case "\$1" in uninstall) rm -rf "\$R/installed" "\$R/data/\$2"; echo Success ;; esac; }
+pidof() { [ -f "\$R/running" ] && echo 4242; }
+dumpsys() { case "\$*" in
+  *SurfaceFlinger) cat "\$R/layers" 2>/dev/null || echo "  dataspace=V0_SRGB (142671872)"; return ;;
+  *" tv_input") echo "  sessionStateMap: ITvInputSession"; echo "  mCallbacks:"; return ;;
+esac
+[ "\$1" = package ] && [ -f "\$R/installed" ] && { echo "    versionName=$version"; cat "\$R/granted" 2>/dev/null; }; echo "  mCurrentFocus=Window{1 u0 \$(cat "\$R/home")}"; }
+am() { case "\$*" in force-stop*) rm -f "\$R/running" ;; *start*) [ -f "\$R/installed" ] && touch "\$R/running" ;; esac
+  case "\$*" in *-W*) echo "Status: ok" ;; esac; }
+pm() { case "\$1" in uninstall) rm -rf "\$R/installed" "\$R/running" "\$R/granted" "\$R/data/\$2"; echo Success ;;
+  grant) echo "      \$3: granted=true" >> "\$R/granted" ;;
+  revoke) [ -f "\$R/granted" ] && grep -v "\$3:" "\$R/granted" > "\$R/granted.new"; mv "\$R/granted.new" "\$R/granted" ;; esac 2>/dev/null; }
 cmd() { case "\$*" in
   *resolve-activity*) cat "\$R/home" ;;
   *set-home-activity*) for a in "\$@"; do :; done; echo "\$a" > "\$R/home" ;;
 esac; }
 content() { u=\$(echo "\$*" | sed -n 's|.*--uri content://\\([^ ]*\\)\\.theme/\\([^ ]*\\).*|\\1/files/\\2|p')
-  case "\$1" in read) cat "\$R/data/\$u" ;; delete) rm -f "\$R/data/\$u" ;; write) return 1 ;; esac; }
+  case "\$1" in read) cat "\$R/data/\$u" ;; delete) rm -f "\$R/data/\$u" ;; write) [ -f "\$R/provider" ] || return 1; cat > "\$R/data/\$u" ;; esac; }
 ''';
 
   Future<Uint8List> run(String command) async {

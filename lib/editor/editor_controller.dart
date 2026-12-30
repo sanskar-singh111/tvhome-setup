@@ -63,6 +63,7 @@ import 'font_look.dart';
 import 'glass_maker.dart';
 import 'home_look.dart';
 import 'mini_apps.dart';
+import 'night_controller.dart';
 import 'tv_picture.dart';
 import 'wallpaper_photo.dart';
 import 'watchlist_state.dart';
@@ -150,7 +151,8 @@ enum SendState { idle, sending, sent, failed }
 enum TvLoad { none, opening, reading, saved, ready, failed }
 
 /// The editor's pages: the theme and its Adjust controls, the dock's apps, the wallpaper, the clock and the screensaver.
-enum EditorPage { theme, dock, wallpaper, clock, fonts, screensaver, weather, watchlist, moods }
+/// Night light belongs to the TV, not the theme, and goes to it at once.
+enum EditorPage { theme, dock, wallpaper, clock, fonts, screensaver, weather, night, watchlist, moods }
 
 /// Where a photo of the person's own goes: in place of the wallpaper, or on the screensaver.
 enum PhotoSlot { wallpaper, screensaver }
@@ -315,6 +317,7 @@ class EditorController extends ChangeNotifier {
     loadState.dispose();
     watch.removeListener(_watchChanged);
     watch.dispose();
+    night.dispose();
     super.dispose();
   }
 
@@ -322,6 +325,9 @@ class EditorController extends ChangeNotifier {
 
   /// The watchlist, the mood cards and Keep watching: the person's own, the same on every theme.
   final WatchlistState watch;
+
+  /// Night light on this TV. Its changes aren't the theme's, so they only repaint.
+  late final night = NightController(this)..addListener(super.notifyListeners);
 
   int _watchRev = -1;
 
@@ -2178,6 +2184,10 @@ class EditorController extends ChangeNotifier {
     previewProblem = await setup.previewScreensaver();
     if (!_disposed) notifyListeners();
   }
+
+  /// How warm the mini TV is drawn, on the Night light page: as warm as Night light gets, and whether as a tint.
+  ({int warmth, bool tint})? get miniTvNight =>
+      page == EditorPage.night && !monitorOpen ? (warmth: night.settings.warmth, tint: night.tint) : null;
 
   /// Whether the mini TV shows the screensaver: on the Screensaver page, while there is one to show.
   bool get miniTvIdle => page == EditorPage.screensaver && (saverLook.on || saverLook.idleKey);

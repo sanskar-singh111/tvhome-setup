@@ -23,6 +23,7 @@ import 'core/secrets/secret_store.dart';
 import 'core/theme_pack.dart';
 import 'setup/setup_controller.dart';
 import 'setup/setup_flow.dart';
+import 'setup/warm_dialog.dart';
 import 'ui/a11y.dart';
 import 'ui/backdrop.dart';
 import 'ui/buttons.dart';
@@ -439,6 +440,23 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
     },
   );
 
+  /// What was last offered, so each connection asks once.
+  Object? _warmOffered;
+
+  /// Night light left its colours on the TV: offer to put them back, over whatever is showing.
+  void _offerColours() {
+    final left = c.warmLeft;
+    if (left == null) {
+      _warmOffered = null;
+      return;
+    }
+    if (_warmOffered != null || c.fixingColours || c.undoing) return;
+    _warmOffered = left;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && c.warmLeft != null) unawaited(showWarmDialog(context, c));
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     _noteActions(); // again for a new setup's controller
@@ -447,6 +465,7 @@ class _HomeState extends State<_Home> with WidgetsBindingObserver {
       listenable: c,
       builder: (context, _) {
         final editor = _editorFor(c);
+        _offerColours();
         // Setup runs over the Night Wave; the editor over the chosen theme's wallpaper, which its theme picks change.
         return _withMenus(
           AnimatedSwitcher(

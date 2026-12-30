@@ -763,6 +763,7 @@ void main() {
           ('null', 'settings delete system time_12_24'),
         ]) {
           final tv = FakeTv({
+            '@@notes': '@@notes\nnull\n@@end\n',
             'enabled_accessibility_services': '@@a11y\nnull\n@@a11yon\n0\n@@time\n$was\n',
             'dumpsys window displays': free,
           });

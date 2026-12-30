@@ -17,6 +17,7 @@ import 'package:crypto/crypto.dart';
 import 'device_profile.dart';
 import 'font_file.dart';
 import 'launcher_info.dart';
+import 'night_light.dart';
 import 'playback_guard.dart';
 import 'safe_write.dart';
 import 'setup_log.dart';
@@ -67,6 +68,8 @@ class Backup {
     this.themeReadable = true,
     this.themeMissing = false,
     this.timeFormat,
+    this.nightColours,
+    this.nightGrants,
   });
 
   final String tvId;
@@ -93,8 +96,15 @@ class Backup {
   /// the record is older than the Clock page and the app hasn't changed it since (see Installer.rememberTimeFormat).
   final String? timeFormat;
 
-  /// The record with [format] as the time setting it had, for a record that didn't say.
-  Backup withTimeFormat(String format) => Backup(
+  /// How each picture mode was before Night light touched it, as one line (NightNotes): a copy of the TV's own notes,
+  /// kept up to date whenever this app connects. Null until Night light was ever turned on.
+  final String? nightColours;
+
+  /// The permissions this app gave the launcher for Night light, which Undo everything takes back. Null as above.
+  final List<String>? nightGrants;
+
+  /// The record with [timeFormat] as the time setting it had, for a record that didn't say, or with Night light's part.
+  Backup amended({String? timeFormat, String? nightColours, List<String>? nightGrants}) => Backup(
     tvId: tvId,
     takenAt: takenAt,
     homeComponent: homeComponent,
@@ -107,7 +117,9 @@ class Backup {
     themeFiles: themeFiles,
     themeReadable: themeReadable,
     themeMissing: themeMissing,
-    timeFormat: format,
+    timeFormat: timeFormat ?? this.timeFormat,
+    nightColours: nightColours ?? this.nightColours,
+    nightGrants: nightGrants ?? this.nightGrants,
   );
 
   /// 'settings get system time_12_24' as a record value: '12', '24', else 'null' (not set).
@@ -135,6 +147,8 @@ class Backup {
     'theme_readable': themeReadable,
     'theme_missing': themeMissing,
     'time_12_24': ?timeFormat,
+    'night_colours': ?nightColours,
+    'night_grants': ?nightGrants,
   };
 
   factory Backup.fromJson(Map<String, dynamic> m) => Backup(
@@ -151,6 +165,8 @@ class Backup {
     themeReadable: (m['theme_readable'] as bool?) ?? true,
     themeMissing: (m['theme_missing'] as bool?) ?? false,
     timeFormat: m['time_12_24'] as String?,
+    nightColours: m['night_colours'] as String?,
+    nightGrants: (m['night_grants'] as List?)?.cast<String>(),
   );
 }
 
@@ -158,6 +174,12 @@ class Backup {
 class PlannedChange {
   const PlannedChange(this.id, this.title, this.detail);
   final String id, title, detail;
+}
+
+/// Undo everything stopped before changing anything but Night light: a picture mode the TV isn't showing now still has
+/// its warm colours, and only the launcher can put those back, when that mode shows.
+class ColoursElsewhere implements Exception {
+  const ColoursElsewhere();
 }
 
 class Installer {
@@ -436,7 +458,7 @@ class Installer {
   Future<Backup> rememberTimeFormat(Backup b) async {
     if (b.timeFormat != null) return b;
     final now = Backup.timeFormatValue(await tv.run('settings get system time_12_24'));
-    final amended = b.withTimeFormat(now);
+    final amended = b.amended(timeFormat: now);
     await _saveRecord(amended, replace: true);
     log.add('backup: added the TV\'s time format as it was ($now)');
     return amended;
@@ -1177,7 +1199,11 @@ class Installer {
     if (playing != null) {
       log.add('launcher: not checking Home after the update, $playing');
     } else {
-      if (profile.wantsHomeKeyService && !profile.launcherOnly) await enableHomeKeyService();
+      final helper = await tv.run('settings get secure enabled_accessibility_services');
+      if (profile.wantsHomeKeyService && !profile.launcherOnly ||
+          helper.contains(launcher.componentOf('HomeKeyService'))) {
+        await enableHomeKeyService(); // Night light lives in it too, on any TV
+      }
       if (profile.alreadyHome) await homeCheck(expect: launcher.package);
     }
     final after = await remoteSums();
@@ -1189,6 +1215,165 @@ class Installer {
     log.add(
       'launcher: updated from ${info.installedLauncherVersion} to $now, theme ${before == null ? 'not readable' : 'unchanged'}',
     );
+  }
+
+  // ---- Night light ----
+
+  /// Night light as the TV has it now, or null when the answer wasn't whole.
+  Future<NightNow?> nightNow() async => NightNow.parse(await tv.run(NightNow.command(launcher)), launcher);
+
+  /// The backup's copy of how the picture modes were, brought up to date with the TV's own notes in [n]. Only on this
+  /// device ([local]) while nothing on the TV may change yet; nothing at all without a backup of this TV.
+  Future<Backup?> keepNightColours(NightNow n, {bool local = false}) async {
+    if (!_localBackup.existsSync()) return null;
+    final b = Backup.fromJson(jsonDecode(_localBackup.readAsStringSync()) as Map<String, dynamic>);
+    final copy = NightNotes.merge(b.nightColours, n.notes.values);
+    if (copy == null || copy == b.nightColours) return b;
+    final amended = b.amended(nightColours: copy);
+    if (local) {
+      _writeLocal(_localBackup, utf8.encode(const JsonEncoder.withIndent('  ').convert(amended.toJson())));
+    } else {
+      await _saveRecord(amended, replace: true);
+    }
+    log.add('backup: kept how ${NightNotes.parse(copy).length} picture modes were');
+    return amended;
+  }
+
+  /// Gives the TV [s], which the launcher takes up at once, with no restart. The first time it's turned on: how the
+  /// picture is now goes into the backup, then the launcher gets its two permissions and its helper is turned on.
+  /// Returns the TV as it is afterwards.
+  Future<NightNow> setNightLight(NightSettings s, {bool untilTomorrow = false}) async {
+    var n = await nightNow();
+    if (n == null) throw const LinkDropped('Night light\'s state didn\'t arrive whole');
+    if (!NightNow.inLauncher(n.launcherVersion)) {
+      throw StepFailed('Night light needs launcher ${NightNow.since} on the TV. Update the launcher first.');
+    }
+    var next = s;
+    if (untilTomorrow) {
+      if (n.clock == 0) throw StepFailed('The TV didn\'t say what time it is. Try again.');
+      next = s.copyWith(manualAt: n.clock);
+    }
+    if (next.asks) {
+      var b = (await keepNightColours(n)) ?? await backup();
+      final p = n.picture;
+      final copy = NightNotes.parse(b.nightColours);
+      final missing = [
+        for (final g in NightNow.permissions)
+          if (!n.granted.contains(g)) g,
+      ];
+      // How it is now, unless Night light has already changed it: then the TV's note, merged above, is the original.
+      final fresh = p != null && !n.notes.containsKey(p.mode) && n.owed(b.nightColours).isEmpty
+          ? NightNote(
+              p.mode,
+              p.temp,
+              p.red,
+              p.green,
+              p.blue,
+              p.temp == 0 ? (red: p.red, green: p.green, blue: p.blue) : null,
+              0,
+            )
+          : null;
+      if (fresh != null) copy[fresh.mode] = fresh;
+      final colours = copy.isEmpty ? '' : NightNotes.format(copy.values);
+      final grants = {...?b.nightGrants, ...missing}.toList();
+      if (colours != (b.nightColours ?? '') || grants.length != (b.nightGrants ?? const []).length) {
+        b = b.amended(nightColours: colours, nightGrants: grants);
+        await _saveRecord(b, replace: true);
+      }
+      if (missing.isNotEmpty) {
+        await tv.run([for (final g in missing) 'pm grant ${launcher.package} $g 2>&1'].join('; '));
+      }
+      if (!n.helperOn) await enableHomeKeyService();
+    }
+    await _writeNight(next);
+    log.add('night light: ${next.schedule.name}${next.manualAt > 0 ? ', until tomorrow' : ''}, warmth ${next.warmth}');
+    n = await nightNow();
+    if (n == null) throw const LinkDropped('Night light\'s state didn\'t arrive whole');
+    if (n.settings != next) {
+      throw StepFailed('The TV didn\'t take the Night light settings. Try again.');
+    }
+    if (next.asks && n.granted.length < NightNow.permissions.length) {
+      throw StepFailed('The TV doesn\'t let the launcher change its picture, so Night light can\'t work on it.');
+    }
+    return n;
+  }
+
+  /// Always through the launcher's provider: that is what takes the change up at once.
+  Future<void> _writeNight(NightSettings s) => tv.run(
+    'echo ${base64.encode(utf8.encode(jsonEncode(s.toJson())))} | base64 -d | '
+    'content write --uri ${launcher.themeUri}/${NightSettings.file} 2>&1',
+  );
+
+  /// Puts the picture mode the TV is showing back as it was, from this device, for when the launcher can't. Nothing
+  /// is written while HDR, Dolby Vision or an HDMI input shows, nor in any other mode. Returns the TV afterwards.
+  Future<NightNow> putColoursBack() async {
+    final n = await nightNow();
+    if (n == null) throw const LinkDropped('the picture settings didn\'t arrive whole');
+    final b = await keepNightColours(n, local: true) ?? await readBackup();
+    final p = n.picture, note = p == null ? null : n.owed(b?.nightColours)[p.mode];
+    if (note == null) return n;
+    final skip = NightVideo.skip(await tv.run(NightVideo.command));
+    log.add('night light: putting picture mode ${note.mode} back${skip == null ? '' : ', not now: $skip'}');
+    if (skip != null) {
+      throw StepFailed(
+        'Nothing was changed, because ${NightVideo.words(skip)}. Go to Home on the TV, or play an '
+        'ordinary video, then try again.',
+      );
+    }
+    final after = NightNow.pictureIn(await tv.run(nightRestoreCommand(note), timeout: const Duration(seconds: 30)));
+    if (after == null) throw const LinkDropped('the picture settings didn\'t arrive whole');
+    if (after.mode != note.mode) {
+      throw StepFailed('The TV changed to another picture mode meanwhile. Leave it on one thing, then try again.');
+    }
+    if (!(note.user == null ? note : note.marked()).settledIn(after)) {
+      throw StepFailed('The TV didn\'t take its colours back. Try again.', detail: 'wanted $note, got $after');
+    }
+    final notes = nightNotesAfter(n.notes, note.mode, launcher: n.launcherVersion != null);
+    await tv.run(
+      notes.isEmpty ? 'settings delete global ${NightNotes.key}' : "settings put global ${NightNotes.key} '$notes'",
+    );
+    log.add('night light: picture mode ${note.mode} is as it was');
+    final now = await nightNow();
+    if (now == null) throw const LinkDropped('the picture settings didn\'t arrive whole');
+    return now;
+  }
+
+  /// How long Undo waits for the launcher to put the colours back itself.
+  static Duration nightOffWait = const Duration(seconds: 20);
+
+  /// Before Undo everything changes anything else: Night light off, and the picture mode being shown back as it was, by
+  /// the launcher, else from here. A mode the TV isn't showing can't be put back now; unless [leaveOthers], this stops
+  /// there, with nothing else undone.
+  Future<void> _undoNight(Backup b, {required bool leaveOthers}) async {
+    var n = await nightNow();
+    if (n == null) throw const LinkDropped('Night light\'s state didn\'t arrive whole');
+    if (!n.hasSettings && n.notes.isEmpty && n.owed(b.nightColours).isEmpty) return;
+    if (n.settings.asks) {
+      await _writeNight(n.settings.copyWith(schedule: NightSchedule.off, manualAt: 0));
+    }
+    bool owedHere(NightNow n) => n.owed(b.nightColours).containsKey(n.picture?.mode);
+    final wait = Stopwatch()..start();
+    while (n!.lookedAfter && owedHere(n) && wait.elapsed < nightOffWait) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      n = await nightNow() ?? n;
+    }
+    final held = owedHere(n), helper = n.helperOn;
+    if (held) {
+      // It can't, or didn't: from here, with the launcher held still so the two never write at the same time.
+      await tv.run('am force-stop ${launcher.package}');
+      n = await putColoursBack();
+    }
+    final others = n.owed(b.nightColours);
+    if (others.isNotEmpty && !leaveOthers) {
+      if (held && n.launcherVersion != null && !n.launcherOff) {
+        // Running again with its helper, so it can put the others back as they show.
+        if (helper) await enableHomeKeyService();
+        await tv.run(restartCommand(launcher.package, launcher.component), timeout: const Duration(seconds: 40));
+      }
+      log.add('undo: stopped, picture modes ${others.keys.join(', ')} are still warm');
+      throw const ColoursElsewhere();
+    }
+    log.add('undo: night light off${others.isEmpty ? '' : ', left modes ${others.keys.join(', ')}'}');
   }
 
   // ---- Undo everything ----
@@ -1220,7 +1405,7 @@ class Installer {
   /// What Undo everything will do, one line each. With [now] (the TV's settings as they are), the accessibility and
   /// 12/24-hour lines are there only when the TV's value differs from the backup's; without it they're always listed.
   /// Undo everything puts every saved setting back either way, which changes nothing where nothing changed.
-  List<String> undoPlan(Backup b, {required bool removeLauncher, SettingsNow? now}) {
+  List<String> undoPlan(Backup b, {required bool removeLauncher, SettingsNow? now, NightNow? night}) {
     String plain(String v) => v == 'null' ? '' : v;
     final a11y =
         now == null ||
@@ -1228,6 +1413,8 @@ class Installer {
         (RegExp(r'^[01]$').hasMatch(b.a11yEnabled) && plain(now.a11yEnabled) != b.a11yEnabled);
     final time = b.timeFormat != null && (now == null || plain(now.timeFormat) != plain(b.timeFormat!));
     return [
+      if (night != null && (night.settings.asks || night.owed(b.nightColours).isNotEmpty))
+        night.tint ? 'Turn Night light off.' : 'Turn Night light off and put the picture\'s colours back as they were.',
       if (previousHomeOf(b) != null) 'Make your current launcher Home again. It was never switched off or removed.',
       if (b.stockLauncher != null) 'Turn ${DeviceProfile.homeName(b.stockLauncher)} back on and make it Home again.',
       if (a11y && time)
@@ -1258,11 +1445,15 @@ class Installer {
   /// Whether the "Also remove the launcher" choice means anything on this TV.
   static bool canRemoveLauncher(Backup b) => b.launcherVersionBefore == null;
 
-  Future<void> undoEverything({required bool removeLauncher}) async {
+  /// [leaveOtherColours]: go on although Night light's colours are still in a picture mode the TV isn't showing
+  /// ([ColoursElsewhere]); how that mode was stays noted on the TV, and connecting again offers to put it back.
+  Future<void> undoEverything({required bool removeLauncher, bool leaveOtherColours = false}) async {
     await guard('undo');
     final b = await readBackup();
     if (b == null) throw StepFailed('No backup was found for this TV, so there is nothing to put back.');
     log.add('undo: from the backup taken ${b.takenAt.toUtc().toIso8601String()}');
+    // First, while the launcher that keeps the notes is still there.
+    await _undoNight(b, leaveOthers: leaveOtherColours);
     final stock = b.stockLauncher;
     if (stock != null && packageRe.hasMatch(stock)) {
       final home = componentRe.hasMatch(b.homeComponent) && b.homeComponent.startsWith('$stock/')
@@ -1302,8 +1493,17 @@ class Installer {
     } else {
       await tv.run(
         'pm revoke ${launcher.package} android.permission.READ_TV_LISTINGS 2>/dev/null; '
-        'pm revoke ${launcher.package} android.permission.ACCESS_FINE_LOCATION 2>/dev/null; true',
+        'pm revoke ${launcher.package} android.permission.ACCESS_FINE_LOCATION 2>/dev/null; '
+        '${[for (final g in b.nightGrants ?? const <String>[])
+          if (NightNow.permissions.contains(g)) 'pm revoke ${launcher.package} $g 2>/dev/null; '].join()}'
+        '${[
+          for (final f in const [NightSettings.file, NightSettings.stateFile]) 'content delete --uri ${launcher.themeUri}/$f >/dev/null 2>&1; ',
+        ].join()}true',
       );
+    }
+    // The notes go only when nothing is owed any more.
+    if (NightNotes.parse(await tv.run('settings get global ${NightNotes.key}')).values.every((n) => n.back)) {
+      await tv.run('settings delete global ${NightNotes.key}');
     }
     if (stock != null) await homeCheck(expect: stock);
     if (previous != null) await homeCheck(expect: previous.split('/').first);

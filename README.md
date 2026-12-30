@@ -22,13 +22,17 @@ It runs on Android phones (Android 8 or newer), Macs (macOS 12 or newer) and Win
   only when it needs to: Allow isn't remembered on the TV, the TV can't be found, or its firmware or launcher changed.
   With several TVs you choose from a list, and a newer launcher is offered as an update of its own.
 - **A live preview of your TV.** The editor shows a mini TV drawn by the launcher's own rules, with your TV's real app
-  names, order and pictures. Nine pages to adjust: Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather,
-  Watchlist and Moods. **Put on TV** sends only what changed.
+  names, order and pictures. Ten pages to adjust: Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather,
+  Night light, Watchlist and Moods. **Put on TV** sends only what changed.
 - **Three themes included:** Dusk Peaks, Ruska and Glass (a clear glass dock and tall glass clock digits). You can use
   your own photo as the wallpaper and your own font for the clock.
 - **Watchlist and Moods** (optional) with titles and posters from [TMDB](https://www.themoviedb.org), using your own
   free TMDB key. You can import your TMDB watchlist. On a Mac with macOS 14 or newer, a title's character can be cut
   out of its pictures and stand on the TV in place of the poster; phones and Windows keep those cut-outs as they are.
+- **Night light** (off until you turn it on): a warmer picture in the evening, from sunset to sunrise, at hours you
+  choose, or just until tomorrow. The TV keeps the schedule itself and fades over about a minute. On the Xiaomi TVs it
+  knows, it lowers the blue in the TV's own picture settings and puts your colours back afterwards; other TVs get a
+  light warm tint.
 - **TV Monitor:** what the TV is doing right now (the app in front, what's playing, memory). It is read-only apart from
   three actions, each asked first.
 - **Undo everything:** removes the launcher, brings back the TV's own Home, and restores any theme that was there
@@ -139,7 +143,8 @@ text is in the app under **Privacy**.
 - **Kept in your system's secret store:** the key that lets your device talk to the TV, your TMDB key and your TMDB
   sign-in (Keychain on a Mac, Credential Manager on Windows, encrypted with an Android Keystore key on a phone). These
   never go into a file, the log or the TV.
-- **Kept in TV Setup's own folder:** how each TV was before setup (for Undo everything), the watchlist with its posters and cut-outs,
+- **Kept in TV Setup's own folder:** how each TV was before setup (for Undo everything), its picture colours if
+  you use Night light, the watchlist with its posters and cut-outs,
   pictures from the TV's theme and its apps, and a log with no addresses, names or keys. Android's backup leaves all of
   it out.
 - **Kept for each TV you set up,** in the same folder, so the next start is quick: its name, model and last address, its
@@ -147,10 +152,11 @@ text is in the app under **Privacy**.
   number and Android ID with a random key that stays on your device; the numbers themselves are never kept, and none of
   it is shown, logged or sent. **Forget this TV**, under Your TVs, removes it.
 - **Sent only to the TV:** your own photos and fonts. Photos go as a fresh JPEG with no location, camera details or
-  date.
+  date. For Night light from sunset to sunrise, also the place you chose and where it is, to about a kilometre.
 - **The only servers it talks to:** your TV on the home network; TMDB (`api.themoviedb.org`, `api.tmdb.org`,
   `image.tmdb.org`, `www.themoviedb.org`), only if you use the Watchlist or Moods; Open-Meteo's place search
-  (`geocoding-api.open-meteo.com`), with only the place name you type on the Weather page; and GitHub
+  (`geocoding-api.open-meteo.com`), with only the place name you type on the Weather page
+  or use for Night light's sunset; and GitHub
   (`api.github.com`), only when you press **Check for updates**, with nothing about you or your TV. A new version's page
   opens in your browser. The TV itself asks Open-Meteo for the weather. The launcher never calls TMDB.
 

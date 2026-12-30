@@ -23,7 +23,7 @@ class _UndoDialogState extends State<_UndoDialog> {
   List<String>? _plan;
   bool _canRemove = false;
   String? _error;
-  bool _done = false;
+  bool _done = false, _leaveColours = false;
 
   @override
   void initState() {
@@ -47,7 +47,7 @@ class _UndoDialogState extends State<_UndoDialog> {
 
   Future<void> _undo() async {
     setState(() => _error = null);
-    final error = await widget.c.undoEverything(removeLauncher: _removeLauncher);
+    final error = await widget.c.undoEverything(removeLauncher: _removeLauncher, leaveOtherColours: _leaveColours);
     if (!mounted) return;
     setState(() {
       _error = error;
@@ -99,6 +99,12 @@ class _UndoDialogState extends State<_UndoDialog> {
           if (_error != null) ...[
             const SizedBox(height: Space.s),
             MarkLine(mark: const Mark.problem(), title: _error!),
+            if (c.coloursElsewhere)
+              GlassCheck(
+                value: _leaveColours,
+                label: 'Undo the rest anyway. That picture mode stays warm until you connect again and put it back.',
+                onChanged: (v) => setState(() => _leaveColours = v),
+              ),
           ],
         ],
       ),

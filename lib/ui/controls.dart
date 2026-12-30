@@ -164,6 +164,7 @@ class GlassSlider extends StatefulWidget {
     this.step = 5,
     this.format,
     this.width = 132,
+    this.valueWidth = 44,
     this.allowedMin,
     this.allowedMax,
   });
@@ -178,6 +179,9 @@ class GlassSlider extends StatefulWidget {
 
   /// The track's width; the value is shown to its right.
   final double width;
+
+  /// The room the value gets.
+  final double valueWidth;
 
   @override
   State<GlassSlider> createState() => _GlassSliderState();
@@ -285,7 +289,7 @@ class _GlassSliderState extends State<GlassSlider> {
             ),
             const SizedBox(width: Space.m),
             SizedBox(
-              width: 44,
+              width: widget.valueWidth,
               child: Text(text, style: Type.label, textAlign: TextAlign.right),
             ),
           ],

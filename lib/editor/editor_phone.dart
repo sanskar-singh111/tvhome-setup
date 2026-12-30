@@ -36,6 +36,7 @@ import 'mini_tv_shelf.dart';
 import 'monitor_page.dart';
 import 'privacy.dart';
 import 'moods_page.dart';
+import 'night_page.dart';
 import 'saved_tv_ui.dart';
 import 'update_ui.dart';
 import 'screensaver_page.dart';
@@ -532,6 +533,7 @@ class _Content extends StatelessWidget {
               now: c.env.fixedTime,
               photo: e.miniTvPhoto,
               idle: e.miniTvIdle,
+              night: e.miniTvNight,
               saverPhoto: e.miniTvSaverPhoto,
               wakeShown: e.wakeShown,
               use24h: e.use24h,
@@ -721,6 +723,12 @@ class _Sheet extends StatelessWidget {
                     ],
                     bottom: tail + MediaQuery.paddingOf(context).bottom,
                   ),
+                  EditorPage.night => NightLightPage(
+                    e: e,
+                    width: width - 2 * Space.xl,
+                    padding: pad,
+                    bottom: tail + MediaQuery.paddingOf(context).bottom,
+                  ),
                   EditorPage.watchlist => WatchlistPage(
                     e: e,
                     width: width - 2 * Space.xl,
@@ -756,7 +764,7 @@ class _Sheet extends StatelessWidget {
 }
 
 /// The pages' names, in two rows across the sheet's header: what changes the theme's own look first, then what is the
-/// same on every theme or comes and goes (the screensaver, the weather, the watchlist and the moods). The page showing
+/// same on every theme or comes and goes (the screensaver, the weather, Night light, the watchlist and the moods). The page showing
 /// is underlined.
 class _PagePicker extends StatelessWidget {
   const _PagePicker({required this.page, required this.onTap});
@@ -774,6 +782,7 @@ class _PagePicker extends StatelessWidget {
     [
       ('Screensaver', EditorPage.screensaver),
       ('Weather', EditorPage.weather),
+      ('Night light', EditorPage.night),
       ('Watchlist', EditorPage.watchlist),
       ('Moods', EditorPage.moods),
     ],

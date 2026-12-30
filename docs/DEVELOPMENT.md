@@ -507,6 +507,42 @@ Where both are set already (a theme with both, or Big chosen after the screensav
 and Weather pages show that line with Use the wallpaper instead (screenshots `17d-editor-screensaver-two-clocks`
 and `17e-editor-screensaver-big-home-clock`).
 
+## The Night light page
+
+The eighth page, laid out as macOS lays out Night Shift: Schedule (Off, Sunset to sunrise, Custom), Turn on until
+tomorrow, and Warmth. It belongs to the TV, not the theme: `lib/editor/night_controller.dart` sends each change at once
+(`Installer.setNightLight`), and Put on TV has nothing to do with it. It needs launcher 2.11, which does all the work on
+the TV (`NightLight.java`; the schedule in `NightPlan`, the colours in `NightColours`, what is showing in `NightVideo`,
+the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
+
+- **Files.** `night_light.json` (the settings) goes through the launcher's provider, which takes it up without a
+  restart; `night_light_state.json` is the launcher's answer: its state, and which of the two ways this TV gets.
+- **On Xiaomi TVs** with `picture_color_temperature` and the three gains, it switches the colour temperature to User and
+  lowers only blue: 600 by default, 500 to 900 of 1024. Only the picture mode that is showing is ever written, and only
+  modes 9 and 15 (`NightColours.TRIED`), the two tried on a real TV. In any other mode it leaves the picture alone.
+- **The originals** are noted before the first write, in the launcher's own file and in the global setting
+  `tvsetup_night_light`, which outlives the launcher: one line, `v1|mode:temperature,r,g,b:User's r,g,b:flags|…`. Each
+  mode is put back exactly the next time the TV shows it. A crash, a restart or a launcher update carries on from the
+  notes. The backup keeps a copy (`night_colours`), brought up to date on every connection.
+- **HDR, Dolby Vision, HDMI and Live TV** are left alone: before every write the launcher reads SurfaceFlinger and
+  tv_input, and anything it can't make out counts as a reason not to write. Video on a sideband layer (tunnelled) is one
+  of those.
+- **Other TVs** get a tint over the screen (an accessibility overlay that takes no focus or touch), kept between 12 and
+  39 %, since a tint lifts black.
+- **Turning it on** grants the launcher WRITE_SECURE_SETTINGS and DUMP and turns on its accessibility helper, which
+  keeps it alive. Undo everything takes back what wasn't there before (`night_grants`).
+- **Colours left behind.** On every connection the app reads the notes. If something is owed and the launcher is gone,
+  switched off, not running or without its helper, twice 10 s apart, it offers to put the colours back
+  (`lib/setup/warm_dialog.dart`). It never switches the picture mode: for another mode it asks for a video on the TV.
+- **Undo everything** turns Night light off first and waits for the launcher to put the colours back, or does it itself.
+  With another mode still warm it stops before anything else, says how to show that mode, and offers to go on anyway.
+
+`test/night_light_test.dart` runs all of that against a fake TV; `test/night_light_screens_test.dart` renders
+`39-night-light`, `39b-night-light-on` and `40-still-warm`. On tv-preview only, with `tool/fake_xiaomi.sh` as the
+picture service: `tool/emulator_night_light.dart` (the launcher: crash, force stop, update, restart, tint) and
+`tool/emulator_night_light_app_test.dart` (the app: launcher removed, switched off or stopped, and Undo). Not tried on a
+real TV yet: the fade, HDR, Dolby Vision, HDMI and tunnelled video.
+
 ## The Watchlist and Moods pages
 
 The eighth and ninth pages, ported from TV Studio's Watchlist and Moods. Each title stands in the lineup as its poster,
@@ -808,8 +844,8 @@ lib/
              reads and rules, the unfinished-setup note, and the interfaces the Android app fills in:
              host_services.dart)
   setup/     the six setup steps and their controller
-  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather, Watchlist and Moods pages,
-             TV Monitor, the credits, Privacy, the photo preparation, the room the big clock has under the top bar, and the mini TV
+  editor/    the editor screen, its Theme, Dock, Wallpaper, Clock, Fonts, Screensaver, Weather, Night light, Watchlist
+             and Moods pages, TV Monitor, the credits, Privacy, the photo preparation, the room the big clock has under the top bar, and the mini TV
   ui/        the design system: tokens, motion, glass, buttons, backdrop, dialog, dotted path, form factor
   platform/  the OS around the app: power, frame times, Save dialog, photo and font pickers, and Android (android.dart)
 android/     the Android app: MainActivity (the engine outlives it), TvSetupPlugin, SetupWorkService, SecretBox
@@ -845,6 +881,9 @@ macOS app (ad hoc signed, as Flutter's template does) and a Windows app, each ke
 macOS job also renders every screen and runs the real Keychain test; the Windows job runs the real Credential Manager
 test. The launcher APK is fetched from a release of this repository when the `LAUNCHER_RELEASE_TAG` and
 `LAUNCHER_APK_SHA256` repository variables are set, and its SHA-256 is checked.
+
+For a draft whose launcher isn't published, the variables stay on the last published one and `tool/put_launcher_in.sh`
+puts the new launcher into the downloaded Mac and Windows apps on the Mac.
 
 ## The launcher
 

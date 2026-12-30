@@ -19,6 +19,7 @@ import '../core/discovery.dart';
 import '../core/host_services.dart';
 import '../core/installer.dart';
 import '../core/launcher_info.dart';
+import '../core/night_light.dart';
 import '../core/playback_guard.dart';
 import '../core/saved_tvs.dart';
 import '../core/secrets/secret_store.dart';
@@ -82,7 +83,7 @@ final appClock = Stopwatch();
 
 /// What the app needs from its surroundings: where to keep files, and the launcher it installs.
 /// This app's version, as in pubspec.yaml (a test checks they match); the exported log starts with it.
-const tvSetupVersion = '1.1.1';
+const tvSetupVersion = '1.2.0';
 
 class SetupEnvironment {
   const SetupEnvironment({
@@ -304,6 +305,7 @@ class SetupController extends ChangeNotifier {
     _installer = null;
     _tvTimeKnown = false;
     reconnectError = checkError = failure = null;
+    warmLeft = null;
     themeChoice = null;
     existingPictures = null;
     foundTheme = null;
@@ -565,6 +567,7 @@ class SetupController extends ChangeNotifier {
     savedReady++;
     _setSaved(SavedLink.ready);
     unawaited(refreshAppArt());
+    unawaited(_lookForWarmColours(link));
   }
 
   /// Remembers the TV setup has just finished on, as it is now.
@@ -1118,6 +1121,7 @@ class SetupController extends ChangeNotifier {
       playback = Playback.parse(await link.run(Playback.command));
       log.add('playback: ${playback!.block ?? 'clear'}');
       unawaited(refreshAppArt());
+      unawaited(_lookForWarmColours(link));
     } catch (e) {
       checkError = 'The TV stopped answering. Check it is on and try again.';
       log.add('model: failed $e');
@@ -1574,18 +1578,35 @@ class SetupController extends ChangeNotifier {
     } catch (e) {
       log.add('undo: could not read the settings as they are now ($e); listing them all');
     }
-    return (lines: i.undoPlan(b, removeLauncher: removeLauncher, now: now), canRemove: Installer.canRemoveLauncher(b));
+    NightNow? night;
+    try {
+      night = await i.nightNow();
+    } catch (e) {
+      log.add('undo: could not read Night light ($e)');
+    }
+    return (
+      lines: i.undoPlan(b, removeLauncher: removeLauncher, now: now, night: night),
+      canRemove: Installer.canRemoveLauncher(b),
+    );
   }
 
+  /// Undo everything stopped because Night light's colours are still in a picture mode the TV isn't showing: the dialog
+  /// offers to undo the rest anyway.
+  bool coloursElsewhere = false;
+
   /// Null on success, or what went wrong.
-  Future<String?> undoEverything({required bool removeLauncher}) async {
+  Future<String?> undoEverything({required bool removeLauncher, bool leaveOtherColours = false}) async {
     await reconnectIfLost();
     final i = _installer ?? (_link != null && profile != null ? _makeInstaller() : null);
     if (i == null) return 'Connect to the TV first.';
     undoing = true;
+    coloursElsewhere = false;
     _changed();
     try {
-      await _guarded('undo', () => i.undoEverything(removeLauncher: removeLauncher));
+      await _guarded(
+        'undo',
+        () => i.undoEverything(removeLauncher: removeLauncher, leaveOtherColours: leaveOtherColours),
+      );
       _journal.clear();
       unfinished = null;
       // The TV isn't set up any more: the next launch starts from the beginning.
@@ -1594,6 +1615,11 @@ class SetupController extends ChangeNotifier {
         forget(tv);
       }
       return null;
+    } on ColoursElsewhere {
+      coloursElsewhere = true;
+      return 'Night light is off, but its warm colours are still in another of the TV\'s picture modes, often the one '
+          'for video. Play a video on the TV for ten seconds, stop it, then choose Undo everything again. Nothing '
+          'else has been undone yet.';
     } catch (e) {
       log.add('undo failed: $e');
       return e is StepFailed
@@ -1602,6 +1628,99 @@ class SetupController extends ChangeNotifier {
     } finally {
       undoing = false;
       _changed();
+    }
+  }
+
+  // ---- Night light ----
+
+  /// Night light left its colours on the TV and the launcher isn't there to put them back: [here] in the picture mode
+  /// the TV shows now, else only in another one. [gone] says the launcher was removed or switched off. Null otherwise.
+  ({bool here, bool gone})? warmLeft;
+
+  /// While the colours are being put back or looked at again.
+  bool fixingColours = false;
+
+  /// How long a launcher that has just started gets before its colours count as left behind. Not const, for tests.
+  static Duration warmSecondLook = const Duration(seconds: 10);
+
+  /// Looks, on every connection, whether Night light's colours were left on the TV, and keeps the backup's copy of how
+  /// each picture mode was up to date. Reads only: the TV isn't changed until the person says so.
+  Future<void> _lookForWarmColours(TvLink link) async {
+    warmLeft = null;
+    try {
+      var left = await _warmNow();
+      if (left != null) {
+        await Future<void>.delayed(warmSecondLook);
+        if (!identical(link, _link) || !connected) return;
+        left = await _warmNow();
+      }
+      if (!identical(link, _link) || left == null) return;
+      log.add('night light: warm colours were left on the TV (${left.here ? 'showing now' : 'in another mode'})');
+      warmLeft = left;
+      _changed();
+    } catch (e) {
+      log.add('night light: not looked at (${e.runtimeType})');
+    }
+  }
+
+  Future<({bool here, bool gone})?> _warmNow() async {
+    final i = _editorInstaller(selectedTheme);
+    final n = await i?.nightNow();
+    if (i == null || n == null) return null;
+    final b = await i.keepNightColours(n, local: true);
+    final owed = n.owed(b?.nightColours);
+    if (n.lookedAfter || owed.isEmpty) return null;
+    return (here: owed.containsKey(n.picture?.mode), gone: n.launcherVersion == null || n.launcherOff);
+  }
+
+  /// Puts back the colours the TV shows now. Null when that's done, or what went wrong; [warmLeft] then says whether
+  /// another picture mode still has them.
+  Future<String?> putColoursBack() => _fixColours((i) async {
+    await _guarded('night light', i.putColoursBack);
+    warmLeft = await _warmNow();
+  });
+
+  /// Reads the TV again: it may show the other picture mode by now.
+  Future<String?> lookAgainForColours() => _fixColours((_) async => warmLeft = await _warmNow());
+
+  Future<String?> _fixColours(Future<void> Function(Installer i) body) async {
+    await reconnectIfLost();
+    final i = _editorInstaller(selectedTheme);
+    if (i == null) return 'The TV isn\'t connected. Try again once it is.';
+    fixingColours = true;
+    _changed();
+    try {
+      await body(i);
+      return null;
+    } catch (e) {
+      log.add('night light: colours not put back: $e');
+      return e is StepFailed ? e.message : 'The TV stopped answering before the end. Try again.';
+    } finally {
+      fixingColours = false;
+      _changed();
+    }
+  }
+
+  /// Night light as the TV has it; null without a TV, or when its answer didn't arrive whole.
+  Future<NightNow?> readNight() async => _editorInstaller(selectedTheme)?.nightNow();
+
+  /// Gives the TV [s] at once. Returns the TV as it is then, or what went wrong in words.
+  Future<({NightNow? now, String? error})> sendNight(NightSettings s, {bool untilTomorrow = false}) async {
+    await reconnectIfLost();
+    final i = _editorInstaller(selectedTheme);
+    if (i == null || tvChanges.isNotEmpty) {
+      return (
+        now: null,
+        error: i == null
+            ? 'The TV isn\'t connected. Try again once it is.'
+            : 'The TV changed since it was last checked. Check it first.',
+      );
+    }
+    try {
+      return (now: await _guarded('night light', () => i.setNightLight(s, untilTomorrow: untilTomorrow)), error: null);
+    } catch (e) {
+      log.add('night light: not set: $e');
+      return (now: null, error: e is StepFailed ? e.message : 'The TV stopped answering before the end. Try again.');
     }
   }
 

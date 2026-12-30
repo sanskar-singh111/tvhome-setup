@@ -63,6 +63,7 @@ class MiniTv extends StatefulWidget {
     this.focus = 0,
     this.photo,
     this.idle = false,
+    this.night,
     this.saverPhoto,
     this.wakeShown = 0,
     this.clockLimit = false,
@@ -125,6 +126,10 @@ class MiniTv extends StatefulWidget {
 
   /// Home faded into its screensaver, as after idle_fade_minutes.
   final bool idle;
+
+  /// Night light as warm as it gets: the picture with less blue (500 to 900 of 1024), or with the tint a TV without
+  /// colour settings gets. Null: the picture as it is.
+  final ({int warmth, bool tint})? night;
 
   /// The screensaver's own photo, cropped, when it shows one.
   final MiniTvPhoto? saverPhoto;
@@ -649,7 +654,10 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
           ),
         );
         final still = widget.still;
-        return still == null ? clipped : StillPicture(use: still, child: clipped);
+        return _NightWarmth(
+          night: widget.night,
+          child: still == null ? clipped : StillPicture(use: still, child: clipped),
+        );
       },
     );
     final labelled = Semantics(
@@ -667,6 +675,30 @@ class MiniTvState extends State<MiniTv> with TickerProviderStateMixin {
     );
     if (!widget.frame || (profiling && Knobs.miniNoFrame)) return labelled;
     return miniTvFramed(labelled);
+  }
+}
+
+/// Night light over the mini TV's screen, roughly: the blue gain as a factor on blue light (so on the coded value, its
+/// 2.2nd root); the tint is the launcher's own (NightOverlay: its colour, and 12 to 39 % of it).
+class _NightWarmth extends StatelessWidget {
+  const _NightWarmth({required this.night, required this.child});
+  final ({int warmth, bool tint})? night;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = night;
+    if (n == null) return child;
+    final filter = n.tint
+        ? ColorFilter.mode(
+            const Color(0xFF401F00).withValues(alpha: 0.12 + 0.27 * (900 - n.warmth) / 400),
+            BlendMode.srcATop,
+          )
+        : ColorFilter.mode(
+            Color.from(alpha: 1, red: 1, green: 1, blue: math.pow(n.warmth / 1024, 1 / 2.2).toDouble()),
+            BlendMode.modulate,
+          );
+    return ColorFiltered(colorFilter: filter, child: child);
   }
 }
 

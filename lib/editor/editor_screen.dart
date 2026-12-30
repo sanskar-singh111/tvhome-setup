@@ -30,6 +30,7 @@ import 'mini_tv.dart';
 import 'mini_tv_shelf.dart';
 import 'monitor_page.dart';
 import 'moods_page.dart';
+import 'night_page.dart';
 import 'screensaver_page.dart';
 import 'wallpaper_page.dart';
 import 'saved_tv_ui.dart';
@@ -104,6 +105,12 @@ class EditorScreen extends StatelessWidget {
                     EditorPage.fonts => _PagePanel(e: e, title: 'Fonts', page: FontsPage.new),
                     EditorPage.screensaver => _PagePanel(e: e, title: 'Screensaver', page: ScreensaverPage.new),
                     EditorPage.weather => _PagePanel(e: e, title: 'Weather', page: WeatherPage.new),
+                    EditorPage.night => _PagePanel(
+                      e: e,
+                      title: 'Night light',
+                      page: NightLightPage.new,
+                      everyTheme: true,
+                    ),
                     EditorPage.watchlist => _PagePanel(
                       e: e,
                       title: 'Watchlist',
@@ -155,7 +162,7 @@ class _Sidebar extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: Space.xl),
+          const SizedBox(height: Space.m),
           // The pages; on a short window they scroll, so the buttons below always have their room.
           Expanded(
             child: SingleChildScrollView(
@@ -203,6 +210,12 @@ class _Sidebar extends StatelessWidget {
                     label: 'Weather',
                     selected: !e.monitorOpen && e.page == EditorPage.weather,
                     onTap: () => e.showPage(EditorPage.weather),
+                  ),
+                  _NavItem(
+                    icon: AppIcons.nightLight,
+                    label: 'Night light',
+                    selected: !e.monitorOpen && e.page == EditorPage.night,
+                    onTap: () => e.showPage(EditorPage.night),
                   ),
                   _NavItem(
                     icon: AppIcons.watchlist,
@@ -319,7 +332,7 @@ class _NavItemState extends State<_NavItem> {
       );
     }
     return Padding(
-      padding: const EdgeInsets.only(bottom: Space.xs),
+      padding: const EdgeInsets.only(bottom: 2),
       child: Semantics(
         button: enabled,
         selected: w.selected,
@@ -515,6 +528,7 @@ class _Centre extends StatelessWidget {
                       now: c.env.fixedTime,
                       photo: e.miniTvPhoto,
                       idle: e.miniTvIdle,
+                      night: e.miniTvNight,
                       saverPhoto: e.miniTvSaverPhoto,
                       wakeShown: e.wakeShown,
                       use24h: e.use24h,
@@ -641,7 +655,7 @@ class _PagePanel extends StatelessWidget {
   final String title;
   final _Page page;
 
-  /// The page is the same on every theme (the watchlist and moods): no theme to reset to.
+  /// The page is the same on every theme (Night light, the watchlist and moods): no theme to reset to.
   final bool everyTheme;
 
   @override
