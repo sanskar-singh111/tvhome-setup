@@ -121,6 +121,20 @@ void main() {
     }
   });
 
+  test('what a Mstar Xiaomi TV says on Home, with an ordinary video, and with HDR10', () {
+    const inputs = '@@tv\n  sessionStateMap: ITvInputSession -> SessionState\n  mCallbacks:\n@@end\n';
+    const home =
+        '      sideband stream=0x0 \n      isOpaque=true dataspace=UNKNOWN (0) hdr metadata types=0 colorTransform=[[1.000]]\n'
+        '  FramebufferSurface: dataspace: Default(0)\n  SidebandStream\n';
+    String video(String space, int hdr) =>
+        '      sideband stream=0x0 \n      isOpaque=true dataspace=$space hdr metadata types=$hdr\n$home$inputs';
+    expect(NightVideo.skip('$home$inputs'), isNull);
+    expect(NightVideo.skip(video('V0_BT709 (281083904)', 0)), isNull);
+    expect(NightVideo.skip(video('BT2020_ITU_PQ (298188800)', 3)), 'hdr');
+    expect(NightVideo.skip('$home      sideband stream=0xaa3bd0f0 \n$inputs'), 'unknown');
+    expect(NightVideo.skip('$home      hwc: composition=SIDEBAND (5)\n$inputs'), 'unknown');
+  });
+
   group('on a TV', () {
     late ShTv tv;
     late Directory folder;

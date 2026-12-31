@@ -80,7 +80,7 @@ class _WarmDialogState extends State<_WarmDialog> {
               MarkLine(
                 mark: busy ? const Spinner() : const Mark.info(),
                 title: 'The TV isn\'t using that picture mode now',
-                detail: 'It\'s often the one for video. Play a video on the TV, then choose Look again while it plays.',
+                detail: 'It\'s often the one for Home and ordinary video. Open Home on the TV, then choose Look again.',
               ),
             if (_error != null) MarkLine(mark: const Mark.problem(), title: _error!),
           ],

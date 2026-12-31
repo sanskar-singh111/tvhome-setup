@@ -1618,8 +1618,8 @@ class SetupController extends ChangeNotifier {
     } on ColoursElsewhere {
       coloursElsewhere = true;
       return 'Night light is off, but its warm colours are still in another of the TV\'s picture modes, often the one '
-          'for video. Play a video on the TV for ten seconds, stop it, then choose Undo everything again. Nothing '
-          'else has been undone yet.';
+          'for Home and ordinary video. Open Home on the TV, wait ten seconds, then choose Undo everything again. '
+          'Nothing else has been undone yet.';
     } catch (e) {
       log.add('undo failed: $e');
       return e is StepFailed

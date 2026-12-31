@@ -106,32 +106,20 @@ Future<void> _run(String what, String pem) async {
     expect(await sh('sh $fake show'), before, reason: 'the app itself changes no colour');
     await until(() async => await blue() == '600', 90, 'the picture is warm');
     expect(c.warmLeft, isNull);
-    await sh('settings put global picture_mode 9');
-    // Its own blue, 816, comes down in proportion or to the same value: either way it's noted first, then lowered.
-    await until(
-      () async {
-        final n = await sh('settings get global ${NightNotes.key}; settings get global picture_blue_gain');
-        return n.contains('|9:') && int.parse(n.split('\n').last) <= 600;
-      },
-      30,
-      'the other mode too',
-    );
-
     if (what == 'undo') {
-      // Mode 15 is owed too: Undo stops there, the launcher puts it back when it shows, then all of it is undone.
+      // The TV is in its HDR mode: Undo stops there, the launcher puts mode 9 back when it shows, then all is undone.
+      await sh('settings put global picture_mode 15');
+      await Future<void>.delayed(const Duration(seconds: 3));
       final first = await c.undoEverything(removeLauncher: true);
       expect(c.coloursElsewhere, isTrue, reason: first);
-      await sh('settings put global picture_mode 15');
-      await until(
-        () async => await blue() == '1024' && await sh('settings get global picture_color_temperature') == '2',
-        40,
-        'the launcher put the video\'s mode back',
-      );
       await sh('settings put global picture_mode 9');
+      await until(
+        () async => await blue() == '816' && await sh('settings get global picture_color_temperature') == '3',
+        40,
+        'the launcher put the mode for Home back',
+      );
       await Future<void>.delayed(const Duration(seconds: 4));
       expect(await c.undoEverything(removeLauncher: true), isNull, reason: c.log.lines.reversed.take(12).join('\n'));
-      await sh('settings put global picture_mode 15');
-      await Future<void>.delayed(const Duration(seconds: 1));
       expect(await sh('pm path $pkg'), isEmpty);
     } else {
       c.dispose();
@@ -141,15 +129,19 @@ Future<void> _run(String what, String pem) async {
         _ => 'am force-stop $pkg',
       });
       expect(await blue(), isNot('816'), reason: 'still warm');
+      // Once connecting while the HDR mode shows, and twice with the warm mode on the screen.
+      final elsewhere = what == 'disabled';
+      if (elsewhere) await sh('settings put global picture_mode 15');
       final next = c = controller()..openAtLaunch();
       await until(() => next.warmLeft != null, 60, 'seen on connecting');
-      expect(next.warmLeft!.here, isTrue);
+      expect(next.warmLeft!.here, !elsewhere);
       expect(next.warmLeft!.gone, what != 'stopped');
-      expect(await next.putColoursBack(), isNull);
-      expect(next.warmLeft!.here, isFalse);
-      await sh('settings put global picture_mode 15');
-      await Future<void>.delayed(const Duration(seconds: 1));
-      expect(await next.lookAgainForColours(), isNull);
+      if (elsewhere) {
+        await sh('settings put global picture_mode 9');
+        await Future<void>.delayed(const Duration(seconds: 1));
+        expect(await next.lookAgainForColours(), isNull);
+        expect(next.warmLeft!.here, isTrue);
+      }
       expect(await next.putColoursBack(), isNull);
       expect(next.warmLeft, isNull);
     }

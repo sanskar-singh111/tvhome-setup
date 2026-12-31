@@ -3,7 +3,7 @@
 // part of the Xiaomi picture service: on, another picture mode, a crash, a force stop, an update, a TV that won't say
 // what it shows, and (with "reboot") a restart. After each, every picture mode must be exactly as it was.
 //
-//   dart run tool/emulator_night_light.dart <adb key> [colours|tint|keys|reboot]
+//   dart run tool/emulator_night_light.dart <adb key> [colours|tint|keys|fade|reboot]
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -108,7 +108,11 @@ Future<void> main(List<String> a) async {
     } else {
       await sh('sh $fake init; setsid sh $fake run >/dev/null 2>&1 </dev/null &');
       final was = await sh('sh $fake show');
-      await (what == 'reboot' ? reboot(a[0], was) : colours(apk, was));
+      await switch (what) {
+        'reboot' => reboot(a[0], was),
+        'fade' => fade(was),
+        _ => colours(apk, was),
+      };
     }
   } catch (e) {
     check('no error', false, e);
@@ -134,10 +138,17 @@ Future<void> colours(Uint8List apk, String was) async {
   await Future<void>.delayed(const Duration(seconds: 3));
   check('off by default: nothing noted, nothing changed', await notes() == 'null' && await sh('sh $fake show') == was);
   await set(await night(600));
-  await shows('on: only blue is lowered', '15 0 1024 1024 600');
-  check('noted on the TV', (await notes()).contains('15:2,1024,1024,1024:1024,1010,1100:'), await notes());
-  await sh('settings put global picture_mode 9');
-  await shows('the next picture mode keeps its own red and green', '9 0 1024 977 600');
+  await shows('on: only blue is lowered', '9 0 1024 977 600');
+  check('noted on the TV', (await notes()).contains('9:3,1024,977,816:1024,1010,1100:'), await notes());
+  // The real TV's HDR mode: neither its colours nor a tint, although nothing on the screen says HDR.
+  await sh('settings put global picture_mode 15');
+  check('paused in the HDR mode', await until(() async => await state() == 'skip-hdr', 10), await state());
+  var clear = true;
+  for (var i = 0; i < 6; i++) {
+    clear = clear && !await tinted() && await now() == '15 2 1024 1024 1024';
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
+  check('neither changed nor tinted, nothing noted', clear && !(await notes()).contains('|15:'), await notes());
   // A mode it was never tried in: its colours stay, and the tint comes once the mode has settled.
   await sh('settings put global picture_mode 4');
   await Future<void>.delayed(const Duration(seconds: 2));
@@ -181,9 +192,17 @@ Future<void> colours(Uint8List apk, String was) async {
   await set({...await night(600), 'schedule': 'off'});
   await shows('off after an update: this mode is back', '9 3 1024 977 816');
   await Future<void>.delayed(const Duration(seconds: 4)); // it checks that it took before forgetting the note
-  await sh('settings put global picture_mode 15');
-  await shows('and the other one when it shows', '15 2 1024 1024 1024');
   check('every mode exactly as it was', await sh('sh $fake show') == was, '\n${await sh('sh $fake show')}\nwas\n$was');
+  await set(await night(600));
+  await shows('on again', '9 0 1024 977 600');
+  await sh('settings put global picture_mode 15');
+  await Future<void>.delayed(const Duration(seconds: 2));
+  await set({...await night(600), 'schedule': 'off'});
+  check('turned off during HDR: still owed', await until(() async => await state() == 'owes', 10), await state());
+  await sh('settings put global picture_mode 9');
+  await shows('and back once that mode shows', '9 3 1024 977 816');
+  await Future<void>.delayed(const Duration(seconds: 4));
+  check('exactly', await sh('sh $fake show') == was);
   check('nothing owed', await until(() async => const {'', 'null'}.contains(await notes()), 10), await notes());
 
   // Can't tell what's on the screen (no DUMP): nothing may change.
@@ -199,14 +218,14 @@ Future<void> colours(Uint8List apk, String was) async {
     await state(),
   );
   await sh('pm grant $pkg android.permission.DUMP');
-  await shows('and goes on once it can tell', '15 0 1024 1024 700', 40);
+  await shows('and goes on once it can tell', '9 0 1024 977 700', 40);
 
   // A force stop takes the helper away with the picture warm; Home opening puts it back.
   await sh('am force-stop $pkg');
   await Future<void>.delayed(const Duration(seconds: 3));
-  check('stopped with the picture warm', await now() == '15 0 1024 1024 700');
+  check('stopped with the picture warm', await now() == '9 0 1024 977 700');
   await sh('am start -n $pkg/com.gathin.tvhome.MainActivity');
-  await shows('Home alone puts it back', '15 2 1024 1024 1024');
+  await shows('Home alone puts it back', '9 3 1024 977 816');
   check('exactly', await sh('sh $fake show') == was);
 }
 
@@ -226,11 +245,28 @@ Future<void> keys() async {
   check('the Home button helper would change that', await keyRoute() != before, await keyRoute());
 }
 
+/// The start of a schedule takes about a minute, although every change wakes the launcher again.
+Future<void> fade(String was) async {
+  await helper(true);
+  final t = (await sh('date +%H:%M:%S')).split(':').map(int.parse).toList(), m = t[0] * 60 + t[1];
+  final lead = t[2] > 45 ? 2 : 1; // time for the first turn, which is quick, to be over
+  await set({'schedule': 'custom', 'from': (m + lead) % 1440, 'to': (m + lead + 60) % 1440, 'warmth': 600});
+  Future<int> blue() async => int.parse((await now()).split(' ').last);
+  check('waits for its time', await until(() async => await state() == 'fading', 125), await state());
+  final took = Stopwatch()..start();
+  await until(() async => await blue() == 600, 100);
+  final s = took.elapsed.inSeconds;
+  check('fades over about a minute ($s s)', s >= 45 && s <= 90, await now());
+  await set({'schedule': 'off'});
+  await shows('off: back as it was', '9 3 1024 977 816');
+  check('exactly', await sh('sh $fake show') == was);
+}
+
 Future<void> reboot(String pem, String was) async {
   await helper(true);
   await Future<void>.delayed(const Duration(seconds: 2));
   await set(await night(500));
-  await shows('on', '15 0 1024 1024 500');
+  await shows('on', '9 0 1024 977 500');
   await sh('sync');
   await tv.run('reboot').catchError((_) => '');
   await tv.close();
@@ -248,10 +284,10 @@ Future<void> reboot(String pem, String was) async {
   say('restarted');
   await sh('setsid sh $fake run >/dev/null 2>&1 </dev/null &');
   check('it runs again by itself', await until(() async => (await sh('pidof $pkg')).isNotEmpty, 40));
-  check('notes survived', (await notes()).contains('15:2,1024,1024,1024:1024,1010,1100:'), await notes());
+  check('notes survived', (await notes()).contains('9:3,1024,977,816:1024,1010,1100:'), await notes());
   await Future<void>.delayed(const Duration(seconds: 5));
   await set({'schedule': 'off'});
-  await shows('off: back as it was', '15 2 1024 1024 1024', 60);
+  await shows('off: back as it was', '9 3 1024 977 816', 60);
   check('exactly', await sh('sh $fake show') == was, await sh('sh $fake show'));
 }
 

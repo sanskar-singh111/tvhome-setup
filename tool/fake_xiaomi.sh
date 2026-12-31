@@ -2,7 +2,7 @@
 # For the tv-preview emulator only: plays the part of a Xiaomi TV's picture service for the Night light tests. The five
 # settings always show the values of the picture mode in picture_mode; each mode keeps its own temperature, the gains
 # of its presets and those under "User" (temperature 0), in /data/local/tmp/fake-xiaomi.
-#   sh fake_xiaomi.sh init    writes the two modes the real TV showed (15 and 9) and one more (4), and shows mode 15
+#   sh fake_xiaomi.sh init    writes the two modes the real TV showed (9: Home and video, 15: HDR) and one more (4), and shows mode 9
 #   sh fake_xiaomi.sh run     follows picture_mode and the values written, until the folder is gone
 #   sh fake_xiaomi.sh show    prints every mode as it is kept
 #   sh fake_xiaomi.sh end     removes the settings and the folder
@@ -16,7 +16,7 @@ case "$1" in
     rm -rf $D; mkdir -p $D
     for m in 15 9 4; do echo "1024 1010 1100" > $D/$m.0; echo "1024 1000 1200" > $D/$m.1; echo "1024 1024 1024" > $D/$m.2; echo "1024 977 816" > $D/$m.3; done
     echo 2 > $D/15.temp; echo 3 > $D/9.temp; echo 2 > $D/4.temp
-    p picture_mode 15; p picture_color_temperature 2; load 15 2; echo 15 > $D/now ;;
+    p picture_mode 9; p picture_color_temperature 3; load 9 3; echo 9 > $D/now ;;
   run)
     while [ -d $D ]; do
       now=$(cat $D/now); m=$(g picture_mode)

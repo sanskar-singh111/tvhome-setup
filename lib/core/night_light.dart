@@ -202,6 +202,9 @@ abstract final class NightVideo {
   );
   static final _sideband = RegExp(r'sideband(?: stream=(\S+))?', caseSensitive: false);
 
+  /// A Mstar TV's list of what its display chip can do, there on every screen. It says nothing about a layer.
+  static final _canSideband = RegExp(r'^[ \t]*SidebandStream[ \t]*$', multiLine: true);
+
   static String? skip(String text) {
     final tv = text.indexOf('@@tv'), end = text.indexOf('@@end');
     if (tv < 0 || end < tv) return 'unknown';
@@ -212,7 +215,7 @@ abstract final class NightVideo {
         inputs.contains('sessionStateMap') && inputs.contains('mCallbacks') || inputs.contains("Can't find service");
     if (!listed || text.contains('DUMP TIMEOUT') || layers.contains('Permission Denial')) return 'unknown';
     if (!layers.toLowerCase().contains('dataspace')) return 'unknown';
-    for (final m in _sideband.allMatches(layers)) {
+    for (final m in _sideband.allMatches(layers.replaceAll(_canSideband, ''))) {
       if (m[1] == null || !RegExp(r'^(0x0+|0|null|\(nil\))$').hasMatch(m[1]!)) return 'unknown';
     }
     return null;
