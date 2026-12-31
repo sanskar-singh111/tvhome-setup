@@ -1243,21 +1243,62 @@ class Installer {
     return amended;
   }
 
+  String? _localNightColours() => _localBackup.existsSync()
+      ? Backup.fromJson(jsonDecode(_localBackup.readAsStringSync()) as Map<String, dynamic>).nightColours
+      : null;
+
   /// Gives the TV [s], which the launcher takes up at once, with no restart. The first time it's turned on: how the
   /// picture is now goes into the backup, then the launcher gets its two permissions and its helper is turned on.
+  /// With [preview] the warmth is shown for a moment, whatever the schedule says; the TV ends that by itself. With
+  /// [ready] nothing shows yet, but all that a first preview needs is done.
+  ///
+  /// [seen] is the TV as last read, a few seconds ago at most. When only the warmth differs from it and the launcher has
+  /// the picture in hand ([NightNow.inHand]), the change goes out before anything is read, so that the TV follows the
+  /// slider; what the reading afterwards says is kept as always.
   /// Returns the TV as it is afterwards.
-  Future<NightNow> setNightLight(NightSettings s, {bool untilTomorrow = false}) async {
+  Future<NightNow> setNightLight(
+    NightSettings s, {
+    bool untilTomorrow = false,
+    bool preview = false,
+    bool ready = false,
+    NightNow? seen,
+  }) async {
+    if (seen != null &&
+        !untilTomorrow &&
+        !ready &&
+        (!preview || seen.canPreview && seen.clock > 0) &&
+        seen.inHand(_localNightColours())) {
+      final next = s.copyWith(previewAt: preview ? seen.clockNow : 0);
+      if (next.copyWith(warmth: seen.settings.warmth, previewAt: seen.settings.previewAt) == seen.settings) {
+        await _writeNight(next);
+        final n = await nightNow();
+        if (n != null && n.settings == next && n.lookedAfter) {
+          await keepNightColours(n);
+          log.add('night light: warmth ${next.warmth}${preview ? ', shown for a moment' : ''}');
+          return n;
+        }
+        // Something isn't as it was: from the start.
+      }
+    }
     var n = await nightNow();
     if (n == null) throw const LinkDropped('Night light\'s state didn\'t arrive whole');
     if (!NightNow.inLauncher(n.launcherVersion)) {
       throw StepFailed('Night light needs launcher ${NightNow.since} on the TV. Update the launcher first.');
     }
-    var next = s;
-    if (untilTomorrow) {
-      if (n.clock == 0) throw StepFailed('The TV didn\'t say what time it is. Try again.');
-      next = s.copyWith(manualAt: n.clock);
+    if ((preview || ready) && !n.canPreview) {
+      throw StepFailed('The preview needs launcher ${NightNow.previewSince} on the TV. Update the launcher first.');
     }
-    if (next.asks) {
+    if ((untilTomorrow || preview || ready) && n.clock == 0) {
+      throw StepFailed('The TV didn\'t say what time it is. Try again.');
+    }
+    // By the TV's clock when it's sent: what comes first here can take seconds.
+    NightSettings stamped() => s.copyWith(
+      manualAt: untilTomorrow ? n!.clock : null,
+      previewAt: preview ? n!.clockNow : 0,
+      readyAt: ready ? n!.clock : null,
+    );
+    var next = stamped();
+    if (next.asks || preview || ready) {
       var b = (await keepNightColours(n)) ?? await backup();
       final p = n.picture;
       final copy = NightNotes.parse(b.nightColours);
@@ -1289,14 +1330,18 @@ class Installer {
       }
       if (!n.helperOn) await enableNightService();
     }
+    next = stamped();
     await _writeNight(next);
-    log.add('night light: ${next.schedule.name}${next.manualAt > 0 ? ', until tomorrow' : ''}, warmth ${next.warmth}');
+    log.add(
+      'night light: ${next.schedule.name}${next.manualAt > 0 ? ', until tomorrow' : ''}, warmth ${next.warmth}'
+      '${preview ? ', shown for a moment' : ''}',
+    );
     n = await nightNow();
     if (n == null) throw const LinkDropped('Night light\'s state didn\'t arrive whole');
     if (n.settings != next) {
       throw StepFailed('The TV didn\'t take the Night light settings. Try again.');
     }
-    if (next.asks && n.granted.length < NightNow.permissions.length) {
+    if ((next.asks || preview || ready) && n.granted.length < NightNow.permissions.length) {
       throw StepFailed('The TV doesn\'t let the launcher change its picture, so Night light can\'t work on it.');
     }
     return n;
@@ -1352,8 +1397,8 @@ class Installer {
     var n = await nightNow();
     if (n == null) throw const LinkDropped('Night light\'s state didn\'t arrive whole');
     if (!n.hasSettings && n.notes.isEmpty && n.owed(b.nightColours).isEmpty) return;
-    if (n.settings.asks) {
-      await _writeNight(n.settings.copyWith(schedule: NightSchedule.off, manualAt: 0));
+    if (n.settings.asks || n.settings.previewAt > 0 || n.settings.readyAt > 0) {
+      await _writeNight(n.settings.copyWith(schedule: NightSchedule.off, manualAt: 0, previewAt: 0, readyAt: 0));
     }
     bool owedHere(NightNow n) => n.owed(b.nightColours).containsKey(n.picture?.mode);
     final wait = Stopwatch()..start();

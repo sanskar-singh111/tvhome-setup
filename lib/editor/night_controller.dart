@@ -15,8 +15,8 @@ class NightController extends ChangeNotifier {
 
   static const interval = Duration(seconds: 4);
 
-  /// A slider being dragged sends once it rests.
-  static const rest = Duration(milliseconds: 400);
+  /// A slider being dragged sends once it rests, whether the finger is still on it or not.
+  static const rest = Duration(milliseconds: 300);
 
   NightSettings settings = const NightSettings();
 
@@ -27,11 +27,18 @@ class NightController extends ChangeNotifier {
   /// Sunset to sunrise was chosen and there is no place yet.
   bool needsPlace = false;
 
+  /// "Preview on TV": a warmth chosen with the slider shows on the TV for a moment, also while Night light is off.
+  /// Kept here only, so it's off again the next time.
+  bool preview = false;
+
   /// What went wrong, in words.
   String? problem;
 
   bool _open = false, _reading = false, _disposed = false, _untilTomorrow = false;
   Timer? _poll, _send;
+
+  /// The change on its way is one to show, or the TV is to get ready for one.
+  bool _show = false, _ready = false;
 
   /// Counts the changes made here, so an answer to an older one never moves the controls back.
   int _rev = 0;
@@ -46,6 +53,9 @@ class NightController extends ChangeNotifier {
 
   /// The controls can be used: looking around, or a TV that's been read.
   bool get ready => demo || (e.setup.connected && now != null && !needsUpdate);
+
+  /// The TV's launcher can show the warmth for a moment.
+  bool get canPreview => demo || (ready && now!.canPreview);
 
   /// "Turn on until tomorrow" is on.
   bool get untilTomorrow => demo || _pending ? settings.manualAt > 0 || _untilTomorrow : now?.manual ?? false;
@@ -87,7 +97,18 @@ class NightController extends ChangeNotifier {
     }
   }
 
-  void setWarmth(int v) => _change(settings.copyWith(warmth: v.clamp(NightSettings.warmest, NightSettings.mildest)));
+  void setWarmth(int v) => _change(
+    settings.copyWith(warmth: v.clamp(NightSettings.warmest, NightSettings.mildest)),
+    show: preview && canPreview,
+  );
+
+  /// Turned on, the TV gets ready for one, and nothing shows before the slider moves. Turned off while the TV shows one,
+  /// that ends at once.
+  void setPreview(bool on) {
+    preview = on;
+    _change(settings.copyWith(readyAt: 0), at: Duration.zero, ready: on);
+  }
+
   void setFrom(int v) => _change(settings.copyWith(from: v % 1440));
   void setTo(int v) => _change(settings.copyWith(to: v % 1440));
 
@@ -140,8 +161,11 @@ class NightController extends ChangeNotifier {
     }
   }
 
-  void _change(NightSettings next, {Duration at = rest}) {
+  void _change(NightSettings next, {Duration at = rest, bool show = false, bool ready = false}) {
     settings = next;
+    _show = show;
+    // One that hasn't been sent yet goes with the next change.
+    _ready = preview && canPreview && (ready || _ready);
     problem = null;
     _rev++;
     _send?.cancel();
@@ -151,13 +175,20 @@ class NightController extends ChangeNotifier {
 
   Future<void> _sendNow() async {
     if (sending) {
-      _send = Timer(rest, () => unawaited(_sendNow()));
+      _send = Timer(const Duration(milliseconds: 50), () => unawaited(_sendNow()));
       return;
     }
     sending = true;
     _changed();
-    final rev = _rev, press = _untilTomorrow;
-    final r = await e.setup.sendNight(settings, untilTomorrow: press && settings.manualAt == 0);
+    final rev = _rev, press = _untilTomorrow, show = _show, ready = _ready;
+    _ready = false;
+    final r = await e.setup.sendNight(
+      settings,
+      untilTomorrow: press && settings.manualAt == 0,
+      preview: show,
+      ready: ready,
+      seen: now,
+    );
     sending = false;
     if (_disposed) return;
     if (r.now case final n?) {

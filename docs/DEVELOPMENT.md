@@ -511,7 +511,7 @@ and `17e-editor-screensaver-big-home-clock`).
 
 The eighth page, laid out as macOS lays out Night Shift: Schedule (Off, Sunset to sunrise, Custom), Turn on until
 tomorrow, and Warmth. It belongs to the TV, not the theme: `lib/editor/night_controller.dart` sends each change at once
-(`Installer.setNightLight`), and Put on TV has nothing to do with it. It needs launcher 2.12, which does all the work on
+(`Installer.setNightLight`), and Put on TV has nothing to do with it. It needs launcher 2.12 (2.13 for the preview), which does all the work on
 the TV (`NightLight.java`; the schedule in `NightPlan`, the colours in `NightColours`, what is showing in `NightVideo`,
 the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
 
@@ -544,14 +544,45 @@ the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
   With another mode still warm it stops before anything else, says how to show that mode, and offers to go on anyway.
 
 `test/night_light_test.dart` runs all of that against a fake TV; `test/night_light_screens_test.dart` renders
-`39-night-light`, `39b-night-light-on` and `40-still-warm`. On tv-preview only, with `tool/fake_xiaomi.sh` as the
-picture service: `tool/emulator_night_light.dart` (the launcher: crash, force stop, update, restart, tint, keys) and
-`tool/emulator_night_light_app_test.dart` (the app: launcher removed, switched off or stopped, and Undo). On a real TV
+`39-night-light`, `39b-night-light-on`, `39c-night-light-preview` and `40-still-warm`. On tv-preview only, with `tool/fake_xiaomi.sh` as the
+picture service: `tool/emulator_night_light.dart` (the launcher: crash, force stop, update, restart, tint, keys, fades, preview, a picture service that doesn't answer) and
+`tool/emulator_night_light_app_test.dart` (the app: launcher removed, switched off or stopped, Undo, and the slider timed). On a real TV
 (Xiaomi, Android 11, YouTube): the fade, HDR10 left alone, and every setting back exactly. Not tried on one yet: Dolby
-Vision, HDMI, tunnelled video and other apps.
+Vision, HDMI, tunnelled video and other apps. Launcher 2.13 on the same TV (2026-12-31): updated from 2.12 with Night light
+on, a change by hand there after 2.3 to 2.5 s, User's own gains seen for about 0.1 s before warming, the first preview
+after 5.1 s and the next after 2.2 s, the schedule's fade in 58 s, HDR10 left alone, and switched off with colours still
+to put back: they were back 12 s after it woke. That TV's own Warm has blue at 816, so a warmth of 816 to 900 changes
+nothing there. Its gains follow a change of temperature within about 0.1 s, also at the end, where 2.5 s are waited.
 
-**For 1.2.1:** for 2 to 3 seconds before the first warming the picture turns slightly bluer. `NightColours.open` switches
-to User and waits for the TV to settle, to note User's own gains before it writes its own, and those gains show meanwhile.
+**When the TV doesn't answer (launcher 2.13).** While its picture service is away, as when the TV is going down, the
+settings keep what is written but nothing takes it up. Up to 2.12 the launcher could then forget its notes with the
+colours still warm. Now a mode is forgotten only once the preset shows its own gains again; until then the note has flag 8
+(put back, not seen to arrive), and once the TV answers, "User" is looked at and put back once more. The app counts a mode
+with flag 8 as still warm. Left open: a picture service that goes and comes back within about six seconds in the middle
+of putting back, with the launcher running on, can't be told from one that is slow.
+
+**How fast (1.2.1, launcher 2.13).** The schedule's start and end take their minute (30 steps, two seconds apart). A
+change made in the app takes 1.5 s, in steps every 0.3 s that go by the clock, since asking what is on the screen can
+take a slow TV as long as a step. The slider sends 0.3 s after its last movement, and when the launcher already has the
+picture in hand (`NightNow.inHand`) the app writes first and reads afterwards. On tv-preview the TV is there about 1.7 s
+after the finger stops.
+
+**Preview on TV** (off each time the app starts) writes `preview_at`, the TV's time, with the warmth. The launcher shows
+it for 20 s from then and fades back in 1.5 s by itself, whatever becomes of the app; HDR, Dolby Vision, inputs and
+anything unclear are left alone as always. Turning the switch on writes `preview_ready`: the picture is only watched, for
+ten minutes, so that the six seconds a mode must hold before it is noted are over when the first preview comes. That one
+still takes 4 to 5 s, because User's gains are noted first. It needs the same permissions, service and backup as turning
+Night light on.
+
+**The flash before the first warming.** User's own gains, often bluer, show from the moment the TV switches to User until
+the gains from before are written over them. `NightColours.borrow` looks every 25 ms, notes them once they hold for 0.1 s
+and writes the earlier ones back: about 0.15 s on tv-preview, where it was 2.8 s. A gain is only ever written after its
+User value was seen, or after the 2.5 s everything waits. Until that time is over the note is marked (flag 4), also for a
+launcher that starts again, and a gain that arrives late is noted then (`sure`). Nothing fades before that.
+
+**Still there: a bluer moment at the end.** Putting a mode back writes User's own gains, waits 2.5 s for the TV to keep
+them, then switches to the preset. The TV doesn't say when it has kept them, and switching too early could leave User
+with the warm gains, so the wait stays until it has been measured on a real TV. It shows after a preview too.
 
 ## The Watchlist and Moods pages
 
@@ -892,7 +923,7 @@ macOS job also renders every screen and runs the real Keychain test; the Windows
 test. The launcher APK is fetched from a release of this repository when the `LAUNCHER_RELEASE_TAG` and
 `LAUNCHER_APK_SHA256` repository variables are set, and its SHA-256 is checked.
 
-A new launcher gets its own pre-release first (`launcher-2.12`, with the signed APK as `launcher.apk`), and the two
+A new launcher gets its own pre-release first (`launcher-2.13`, with the signed APK as `launcher.apk`), and the two
 variables are pointed at it, so CI builds the Mac and Windows apps with it inside. Never change an app after it was
 built: that breaks the Mac app's signature.
 

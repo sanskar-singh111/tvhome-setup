@@ -178,6 +178,23 @@ class _NightLightPageState extends State<NightLightPage> {
               ],
             ),
           ),
+          const SizedBox(height: Space.s),
+          ControlRow(
+            label: 'Preview on TV',
+            detail: n.ready && !n.canPreview
+                ? 'Needs the newer launcher'
+                : 'Shows the warmth for a few seconds when you stop dragging',
+            control: GlassSwitch(
+              value: n.preview,
+              label: 'Preview on TV',
+              onChanged: n.canPreview ? n.setPreview : null,
+            ),
+          ),
+          if (n.ready && !n.canPreview && e.setup.canUpdateLauncher)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextLink(label: 'Update launcher', onPressed: () => showLauncherUpdate(context, e.setup)),
+            ),
           const SizedBox(height: Space.l),
           Semantics(header: true, child: Text('On the TV', style: Type.label)),
           const SizedBox(height: Space.xs),
@@ -202,15 +219,15 @@ class _NightLightPageState extends State<NightLightPage> {
   };
 
   static List<String> _about(bool onlyTint) => [
-    'It fades in and out over about a minute and never interrupts what\'s playing. The TV keeps the schedule itself, '
-        'so nothing else has to be on.',
+    'On its schedule it fades in and out over about a minute; a warmth you choose here shows in two or three seconds. It '
+        'never interrupts what\'s playing. The TV keeps the schedule itself, so nothing else has to be on.',
     onlyTint
         ? 'This TV has no colour settings the launcher can use, so it lays a light warm tint over the screen. It\'s kept '
               'mild, because a tint also lifts black a little.'
         : 'It lowers the blue in the TV\'s own picture settings, so black stays black, and puts your colours back '
               'afterwards. In a picture mode it hasn\'t been tried in, it lays a light warm tint over the screen instead.',
     'It leaves the picture alone while HDR, Dolby Vision, an HDMI input or Live TV is showing.',
-    'Turning it on lets the launcher change the TV\'s settings and see what kind of video is showing, and turns on a small '
+    'Turning it on, or a preview, lets the launcher change the TV\'s settings and see what kind of video is showing, and turns on a small '
         'accessibility service for it. No button on the remote changes. Undo everything takes that back.',
   ];
 
@@ -240,7 +257,13 @@ class _NightLightPageState extends State<NightLightPage> {
 
 /// What Night light is doing on the TV, in words: a title, more about it, and whether something is wrong.
 (String, String?, bool) nightWords(NightNow n) {
-  if (!n.settings.asks && n.owed(null).isEmpty) return ('Off', null, false);
+  if (n.preview) {
+    if (n.state == 'on' || n.state == 'fading') return ('Showing the preview', 'It ends by itself.', false);
+    if (n.state.startsWith('skip-')) {
+      return ('No preview now', 'The picture is left alone, because ${NightVideo.words(n.state.substring(5))}.', false);
+    }
+  }
+  if (!n.preview && !n.settings.asks && n.owed(null).isEmpty) return ('Off', null, false);
   const later = 'It goes on by itself once that ends.';
   return switch (n.state) {
     'on' => (

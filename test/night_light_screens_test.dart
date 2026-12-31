@@ -29,7 +29,7 @@ void main() {
   const host = '192.168.1.50';
   const launcher = LauncherInfo(
     package: 'io.github.sanskar_singh111.tvhome',
-    versionName: '2.12',
+    versionName: '2.13',
     minSdk: 26,
     activity: 'com.gathin.tvhome.MainActivity',
   );
@@ -137,6 +137,28 @@ void main() {
       await until(t, () => e.night.now!.state == 'on');
       await settle(t);
       await golden(t, '${prefix}39b-night-light-on');
+
+      // Night light off, and a preview showing.
+      e.night.setSchedule(NightSchedule.off);
+      await until(t, () => e.night.now!.settings.schedule == NightSchedule.off && !e.night.sending);
+      e.night.setPreview(true);
+      e.night.setWarmth(520);
+      File('${tv.folder(launcher.package).path}/${NightSettings.stateFile}')
+          .writeAsStringSync(jsonEncode({'state': 'on', 'at': 0, 'way': 'colours', 'manual': false, 'preview': true}));
+      await until(t, () => e.night.now!.preview && e.night.now!.settings.warmth == 520 && !e.night.sending);
+      expect(e.night.now!.settings.previewAt, greaterThan(0));
+      expect(find.text('Showing the preview'), findsOneWidget);
+      if (prefix.isNotEmpty) await t.ensureVisible(find.text('Turn on until tomorrow'));
+      await settle(t);
+      await golden(t, '${prefix}39c-night-light-preview');
+
+      // A TV that still has launcher 2.12: Night light works, the preview asks for the update.
+      tv.version = '2.12';
+      await until(t, () => !e.night.canPreview);
+      await settle(t);
+      expect(e.night.ready, isTrue);
+      expect(find.text('Needs the newer launcher'), findsOneWidget);
+      tv.version = '2.13';
 
       // The launcher is removed with the picture warm.
       await t.runAsync(() => tv.run('pm uninstall ${launcher.package}'));

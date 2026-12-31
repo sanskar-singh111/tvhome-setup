@@ -1,8 +1,9 @@
 // Night light through the app, on the tv-preview emulator only (never a real TV), with tool/fake_xiaomi.sh in the part
 // of the Xiaomi picture service: set the TV up, turn it on, then remove, switch off or stop the launcher with the
-// picture warm; the app must see it on the next connection and put it back exactly; and Undo everything with it on.
+// picture warm; the app must see it on the next connection and put it back exactly; Undo everything with it on; and the
+// Warmth slider itself, with Night light on and with Preview on TV, timed from the last movement to the TV's picture.
 //
-//   EMU_PEM=<adb key the emulator trusts> [NIGHT=removed|disabled|stopped|undo|clean] flutter test tool/emulator_night_light_app_test.dart
+//   EMU_PEM=<adb key the emulator trusts> [NIGHT=removed|disabled|stopped|undo|slider|clean] flutter test tool/emulator_night_light_app_test.dart
 //
 // It refuses anything but tv-preview, and a TV that already has this app's backup or launcher; it ends as it began. NIGHT=clean puts
 // it back after a run that was cut off.
@@ -20,6 +21,7 @@ import 'package:tvsetup/core/installer.dart';
 import 'package:tvsetup/core/launcher_info.dart';
 import 'package:tvsetup/core/night_light.dart';
 import 'package:tvsetup/core/secrets/secret_store.dart';
+import 'package:tvsetup/editor/editor_controller.dart';
 import 'package:tvsetup/setup/setup_controller.dart';
 
 import 'emulator_run.dart' show pemKey;
@@ -29,7 +31,7 @@ const fake = '/data/local/tmp/fake_xiaomi.sh';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final env0 = Platform.environment, only = env0['NIGHT'];
-  for (final what in ['removed', 'disabled', 'stopped', 'undo', 'clean']) {
+  for (final what in ['removed', 'disabled', 'stopped', 'undo', 'slider', 'clean']) {
     if (only == null ? what == 'clean' : only != what) continue;
     test(
       'Night light, then the launcher is $what',
@@ -100,6 +102,13 @@ Future<void> _run(String what, String pem) async {
     await c.makeChanges();
     expect(c.failure, isNull);
     say('set up');
+    if (what == 'slider') {
+      await _slider(c, sh, until, say);
+      await Future<void>.delayed(const Duration(seconds: 5));
+      expect(await sh('sh $fake show'), before);
+      say('ok: every picture mode exactly as before');
+      return;
+    }
     final sent = await c.sendNight(const NightSettings(warmth: 600), untilTomorrow: true);
     expect(sent.error, isNull);
     expect(
@@ -172,5 +181,61 @@ Future<void> _run(String what, String pem) async {
     service?.close();
     tv.close();
     support.deleteSync(recursive: true);
+  }
+}
+
+/// The Night light page's own controller, as the slider drives it.
+Future<void> _slider(
+  SetupController c,
+  Future<String> Function(String) sh,
+  Future<void> Function(FutureOr<bool> Function() done, int seconds, String why) until,
+  void Function(String) say,
+) async {
+  c.openEditor();
+  final e = EditorController(c), n = e.night;
+  Future<int> blue() async => int.parse(await sh('settings get global picture_blue_gain'));
+  // The finger moves for half a second and stays on the last value; the time runs from there.
+  Future<void> drag(int to, {required int within}) async {
+    final from = n.settings.warmth;
+    for (var i = 1; i <= 8; i++) {
+      n.setWarmth(from + (to - from) * i ~/ 8);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+    final t = Stopwatch()..start();
+    while (await blue() != to && t.elapsedMilliseconds < 20000) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+    }
+    say('$from to $to: ${t.elapsedMilliseconds} ms after the finger stopped');
+    expect(await blue(), to);
+    expect(t.elapsedMilliseconds, lessThan(within));
+    expect(n.problem, isNull);
+  }
+
+  try {
+    n.open();
+    await until(() => n.ready && !n.sending, 20, 'the page read the TV');
+    // Night light off: the first preview also turns the service on and notes the picture.
+    n.setPreview(true);
+    await until(() => !n.sending && n.now!.settings.readyAt > 0, 20, 'ready for a preview');
+    expect(await blue(), 816, reason: 'nothing shows before the slider moves');
+    await Future<void>.delayed(const Duration(seconds: 6)); // as long as it takes to reach for the slider
+    await drag(640, within: 7000);
+    await drag(520, within: 3500);
+    await until(() => n.now!.preview, 10, 'the page says it is a preview');
+    await until(() async => await blue() == 816, 30, 'it ended by itself');
+    n.setPreview(false);
+    await until(() => !n.sending && n.now!.notes.isEmpty, 20, 'nothing is owed');
+
+    n.setUntilTomorrow(true);
+    await until(() async => await blue() == 520, 30, 'on until tomorrow');
+    await until(() => !n.sending && n.now!.notes.isNotEmpty, 20, 'and the page knows');
+    await drag(700, within: 3500);
+    await drag(560, within: 3500);
+    await drag(800, within: 3500);
+    n.setUntilTomorrow(false);
+    await until(() async => await sh('settings get global picture_color_temperature') == '3', 30, 'off again');
+  } finally {
+    n.close();
+    e.dispose();
   }
 }

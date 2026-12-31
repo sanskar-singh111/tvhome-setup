@@ -1,9 +1,10 @@
 // ignore_for_file: avoid_print
-// Night light's engine (launcher 2.12) on the tv-preview emulator, never a real TV, with tool/fake_xiaomi.sh in the
+// Night light's engine (launcher 2.13) on the tv-preview emulator, never a real TV, with tool/fake_xiaomi.sh in the
 // part of the Xiaomi picture service: on, another picture mode, a crash, a force stop, an update, a TV that won't say
-// what it shows, and (with "reboot") a restart. After each, every picture mode must be exactly as it was.
+// what it shows, a warmth changed by hand, a preview, a picture service that doesn't answer, and (with "reboot") a restart. After
+// each, every picture mode must be exactly as it was.
 //
-//   dart run tool/emulator_night_light.dart <adb key> [colours|tint|keys|fade|reboot]
+//   dart run tool/emulator_night_light.dart <adb key> [colours|tint|keys|fade|warmth|preview|deaf|reboot]
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -111,6 +112,9 @@ Future<void> main(List<String> a) async {
       await switch (what) {
         'reboot' => reboot(a[0], was),
         'fade' => fade(was),
+        'warmth' => warmth(was),
+        'deaf' => deaf(was),
+        'preview' => preview(apk, was),
         _ => colours(apk, was),
       };
     }
@@ -268,11 +272,140 @@ Future<void> fade(String was) async {
   check('exactly', await sh('sh $fake show') == was);
 }
 
+/// The picture every few milliseconds while [settings] arrive, sampled on the TV itself: when, and what it showed.
+Future<List<(int ms, List<int> picture)>> film(Map<String, Object> settings, int seconds) async {
+  final text = base64.encode(utf8.encode(jsonEncode(settings)));
+  final out = await tv.run(
+    't0=\$(date +%s%3N); end=\$((\$(date +%s)+$seconds)); '
+    '(echo $text | base64 -d | content write --uri $uri/night_light.json) & '
+    'while [ \$(date +%s) -lt \$end ]; do t=\$((\$(date +%s%3N)-t0)); echo "\$t" \$(settings list global '
+    '| grep -E "^picture_(mode|color_temperature|red_gain|green_gain|blue_gain)=" | sort | cut -d= -f2); done; wait',
+    timeout: Duration(seconds: seconds + 15),
+  );
+  return [
+    for (final l in const LineSplitter().convert(out))
+      // By name: blue, temperature, green, mode, red.
+      if (RegExp(r'^\d+( \d+){5}$').hasMatch(l.trim()))
+        (int.parse(l.split(' ').first), [for (final v in l.trim().split(' ').skip(1)) int.parse(v)]),
+  ];
+}
+
+/// A warmth changed by hand is there in two or three seconds, in small steps, and borrowing "User" hardly shows.
+Future<void> warmth(String was) async {
+  await helper(true);
+  await Future<void>.delayed(const Duration(seconds: 3));
+  final on = await film(await night(600), 12);
+  final bluer = [
+    for (final (ms, p) in on)
+      if (p[0] > 816) ms,
+  ];
+  final showed = bluer.isEmpty ? 0 : on.firstWhere((s) => s.$1 > bluer.last).$1 - bluer.first;
+  check(
+    'User\'s own bluer picture shows for a moment only ($showed ms)',
+    on.length > 50 && bluer.isNotEmpty && showed < 500,
+  );
+  await shows('on', '9 0 1024 977 600');
+  check('User\'s gains are noted all the same', await notes() == 'v1|9:3,1024,977,816:1024,1010,1100:0', await notes());
+  for (final (from, to) in [(600, 800), (800, 500), (500, 560)]) {
+    await until(() async => await state() == 'on', 10);
+    final seen = await film(await night(to), 4);
+    final blues = [for (final (_, p) in seen) p[0]];
+    final at = seen.where((s) => s.$2[0] == to).firstOrNull?.$1;
+    check('$from to $to by hand: there after ${at ?? '-'} ms', at != null && at <= 3000);
+    check(
+      '  in small steps, always that way',
+      blues.toSet().length >= 4 && _oneWay(blues, up: to > from),
+      blues.toSet(),
+    );
+  }
+  await set({'schedule': 'off'});
+  await shows('off: back as it was', '9 3 1024 977 816');
+  await Future<void>.delayed(const Duration(seconds: 4));
+  check('exactly', await sh('sh $fake show') == was);
+}
+
+bool _oneWay(List<int> v, {required bool up}) {
+  for (var i = 1; i < v.length; i++) {
+    if (up ? v[i] < v[i - 1] : v[i] > v[i - 1]) return false;
+  }
+  return true;
+}
+
+/// The warmth shown for a moment from the app: it ends by itself, and leaves alone what Night light leaves alone.
+Future<void> preview(Uint8List apk, String was) async {
+  await helper(true);
+  await Future<void>.delayed(const Duration(seconds: 3));
+  Future<Map<String, Object>> show(int warmth, [Map<String, Object>? on]) async => {
+    'schedule': 'off',
+    ...?on,
+    'warmth': warmth,
+    'preview_at': int.parse(await sh('date +%s')) * 1000,
+  };
+  Future<bool> says() async => (await sh('content read --uri $uri/night_light_state.json')).contains('"preview":true');
+  Future<void> over(String what, [int seconds = 30]) async {
+    await shows(what, '9 3 1024 977 816', seconds);
+    await until(() async => const {'', 'null'}.contains(await notes()), 10);
+    check(
+      '  exactly, nothing owed',
+      await sh('sh $fake show') == was && !(await notes()).contains('v1'),
+      await notes(),
+    );
+  }
+
+  // Preview on TV was turned on: the picture is only watched, so the first preview needn't wait for that.
+  final ready = {'preview_ready': int.parse(await sh('date +%s')) * 1000};
+  await set({'schedule': 'off', 'warmth': 600, ...ready});
+  await Future<void>.delayed(const Duration(seconds: 7));
+  check('ready for one: nothing changed or noted', await sh('sh $fake show') == was && !(await notes()).contains('v1'));
+  await set(await show(600, ready));
+  await shows('shown with Night light off', '9 0 1024 977 600', 7);
+  check('it says that it is a preview', await says());
+  await set(await show(700));
+  await shows('another warmth', '9 0 1024 977 700', 5);
+  await over('it ends by itself');
+  check('and says so', await until(() async => await state() == 'off' && !await says(), 10), await state());
+
+  // HDR: nothing at all, also not once it's over.
+  await sh('settings put global picture_mode 15');
+  await Future<void>.delayed(const Duration(seconds: 3));
+  await set(await show(500));
+  check('left alone in the HDR mode', await until(() async => await state() == 'skip-hdr', 10), await state());
+  await Future<void>.delayed(const Duration(seconds: 21));
+  check('neither changed nor tinted', await now() == '15 2 1024 1024 1024' && !await tinted());
+  await sh('settings put global picture_mode 9');
+  await Future<void>.delayed(const Duration(seconds: 6));
+  check('and nothing comes late', await sh('sh $fake show') == was && await now() == '9 3 1024 977 816', await now());
+
+  // It crashes with the preview showing; then it is stopped, which only Home opening mends.
+  await set(await show(600));
+  await shows('shown again', '9 0 1024 977 600', 12);
+  await sh('am crash $pkg');
+  await over('back after a crash in the middle', 40);
+  await set(await show(600));
+  await shows('and again', '9 0 1024 977 600', 12);
+  await sh('am force-stop $pkg');
+  await Future<void>.delayed(const Duration(seconds: 2));
+  check('stopped while it shows: noted', (await notes()).contains('9:3,1024,977,816:1024,1010,1100:'), await notes());
+  await Future<void>.delayed(const Duration(seconds: 19));
+  await sh('am start -n $pkg/com.gathin.tvhome.MainActivity');
+  await over('Home puts it back');
+
+  // With Night light on, a preview is simply its new warmth, and stays.
+  await helper(true);
+  await set(await show(560, await night(600)));
+  await shows('with Night light on', '9 0 1024 977 560', 15);
+  await Future<void>.delayed(const Duration(seconds: 22));
+  check('it stays after the preview\'s time', await now() == '9 0 1024 977 560' && !await says(), await now());
+  await set({'schedule': 'off'});
+  await over('off');
+}
+
 Future<void> reboot(String pem, String was) async {
   await helper(true);
   await Future<void>.delayed(const Duration(seconds: 2));
   await set(await night(500));
   await shows('on', '9 0 1024 977 500');
+  say('the TV\'s clock before: ${await sh('date')}');
   await sh('sync');
   await tv.run('reboot').catchError((_) => '');
   await tv.close();
@@ -287,7 +420,7 @@ Future<void> reboot(String pem, String was) async {
     if (i > 40) throw StateError('it did not come back');
     await Future<void>.delayed(const Duration(seconds: 2));
   }
-  say('restarted');
+  say('restarted, the TV\'s clock now: ${await sh('date')}');
   await sh('setsid sh $fake run >/dev/null 2>&1 </dev/null &');
   check('it runs again by itself', await until(() async => (await sh('pidof $pkg')).isNotEmpty, 40));
   check('notes survived', (await notes()).contains('9:3,1024,977,816:1024,1010,1100:'), await notes());
@@ -295,6 +428,37 @@ Future<void> reboot(String pem, String was) async {
   await set({'schedule': 'off'});
   await shows('off: back as it was', '9 3 1024 977 816', 60);
   check('exactly', await sh('sh $fake show') == was, await sh('sh $fake show'));
+  say('its log since the restart:\n${await sh("logcat -d -v time | grep -E 'NightLight|am_crash'")}');
+  say('the fake TV runs: ${await sh("ps -A -o PID,ETIME,ARGS | grep '[f]ake_xiaomi.sh run'")}');
+}
+
+/// The helper is taken away while the TV's picture service isn't answering, as in a slow shutdown: what is written then
+/// reaches only the settings. Nothing may be forgotten before the TV has really taken it, also when it is cut off there.
+Future<void> deaf(String was) async {
+  const noted = '9:3,1024,977,816:1024,1010,1100:';
+  for (final cutOff in [false, true]) {
+    await helper(true);
+    await Future<void>.delayed(const Duration(seconds: 2));
+    await set(await night(500));
+    await shows('on', '9 0 1024 977 500');
+    await sh("pkill -f 'fake_xiaomi.sh run'");
+    await helper(false);
+    check('the temperature is written', await until(() async => (await now()).startsWith('9 3 '), 15), await now());
+    if (cutOff) {
+      await sh('am force-stop $pkg');
+    } else {
+      await Future<void>.delayed(const Duration(seconds: 12));
+    }
+    check('still noted', (await notes()).contains(noted), await notes());
+    await sh('setsid sh $fake run >/dev/null 2>&1 </dev/null &');
+    await set({'schedule': 'off'});
+    final back = await until(
+      () async =>
+          await now() == '9 3 1024 977 816' && !(await notes()).contains('v1') && await sh('sh $fake show') == was,
+      90,
+    );
+    check(cutOff ? 'exactly, also when cut off' : 'exactly', back, '${await now()}, ${await sh('sh $fake show')}');
+  }
 }
 
 Future<void> tint() async {

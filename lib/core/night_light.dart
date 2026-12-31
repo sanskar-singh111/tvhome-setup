@@ -1,4 +1,4 @@
-// Night light on the TV (launcher 2.12): a warmer picture in the evening, off unless it's turned on here.
+// Night light on the TV (launcher 2.12; the preview, 2.13): a warmer picture in the evening, off unless it's turned on here.
 //
 // The launcher does the work and keeps the schedule; this app only writes night_light.json (taken up at once, no
 // restart), and reads how it's going. On Xiaomi TVs the launcher lowers the picture's blue gain, for the picture mode
@@ -27,6 +27,8 @@ class NightSettings {
     this.to = 7 * 60,
     this.warmth = defaultWarmth,
     this.manualAt = 0,
+    this.previewAt = 0,
+    this.readyAt = 0,
     this.city = '',
     this.lat,
     this.lon,
@@ -46,6 +48,14 @@ class NightSettings {
   /// When "Turn on until tomorrow" was pressed, in milliseconds by the TV's clock; 0 when it wasn't.
   final int manualAt;
 
+  /// When the warmth was last asked to be shown for a moment, in milliseconds by the TV's clock, or 0. The TV ends that
+  /// by itself after 20 seconds (NightPlan.PREVIEW_MS), whatever becomes of this app.
+  final int previewAt;
+
+  /// When Preview on TV was turned on, likewise, or 0: the launcher watches the picture for the next ten minutes, so the
+  /// first preview comes sooner. Nothing shows by that alone.
+  final int readyAt;
+
   /// The place whose sunset and sunrise count: the Weather page's, with where it is.
   final String city;
   final double? lat, lon;
@@ -53,12 +63,22 @@ class NightSettings {
   /// Whether this ever turns it on.
   bool get asks => schedule != NightSchedule.off || manualAt > 0;
 
-  NightSettings copyWith({NightSchedule? schedule, int? from, int? to, int? warmth, int? manualAt}) => NightSettings(
+  NightSettings copyWith({
+    NightSchedule? schedule,
+    int? from,
+    int? to,
+    int? warmth,
+    int? manualAt,
+    int? previewAt,
+    int? readyAt,
+  }) => NightSettings(
     schedule: schedule ?? this.schedule,
     from: from ?? this.from,
     to: to ?? this.to,
     warmth: warmth ?? this.warmth,
     manualAt: manualAt ?? this.manualAt,
+    previewAt: previewAt ?? this.previewAt,
+    readyAt: readyAt ?? this.readyAt,
     city: city,
     lat: lat,
     lon: lon,
@@ -70,6 +90,8 @@ class NightSettings {
     to: to,
     warmth: warmth,
     manualAt: manualAt,
+    previewAt: previewAt,
+    readyAt: readyAt,
     city: city,
     // About a kilometre: plenty for a sunset.
     lat: lat == null ? null : (lat * 100).round() / 100,
@@ -82,6 +104,8 @@ class NightSettings {
     'to': to,
     'warmth': warmth,
     if (manualAt > 0) 'manual_at': manualAt,
+    if (previewAt > 0) 'preview_at': previewAt,
+    if (readyAt > 0) 'preview_ready': readyAt,
     if (city.isNotEmpty) 'city': city,
     'lat': ?lat,
     'lon': ?lon,
@@ -105,6 +129,8 @@ class NightSettings {
       to: n('to', 7 * 60) % 1440,
       warmth: n('warmth', defaultWarmth).clamp(warmest, mildest),
       manualAt: n('manual_at', 0),
+      previewAt: n('preview_at', 0),
+      readyAt: n('preview_ready', 0),
       city: j['city'] is String ? j['city'] as String : '',
       lat: d('lat'),
       lon: d('lon'),
@@ -128,11 +154,14 @@ class NightNote {
   /// The gains under "User" before Night light borrowed them; null while that isn't known.
   final ({int red, int green, int blue})? user;
 
-  /// 1: someone chose other colours meanwhile, which are then the ones here. 2: being put back, or put back.
+  /// 1: someone chose other colours meanwhile, which are then the ones here. 2: being put back, or put back. 4: for the
+  /// first few seconds, when a gain of [user] may still be on its way (only the launcher minds). 8: with 2, the launcher
+  /// hasn't seen yet that the TV took it, so it may have to be done again.
   final int flags;
-  bool get back => flags & 2 != 0;
+  bool get back => flags & 2 != 0 && flags & 8 == 0;
 
-  NightNote marked() => NightNote(mode, temp, red, green, blue, user, flags | 2);
+  /// Put back from here, with the TV answering.
+  NightNote marked() => NightNote(mode, temp, red, green, blue, user, (flags | 2) & ~8);
 
   /// Whether [p], in this mode, is as it was, with nothing left to put back (NightColours.putBack and opened).
   bool settledIn(Picture p) {
@@ -231,11 +260,12 @@ abstract final class NightVideo {
 
 /// Night light as the TV has it now.
 class NightNow {
-  const NightNow({
+  NightNow({
     required this.settings,
     required this.hasSettings,
     required this.state,
     required this.manual,
+    this.preview = false,
     required this.tint,
     required this.notes,
     required this.picture,
@@ -256,6 +286,9 @@ class NightNow {
   /// "Turn on until tomorrow" holds now.
   final bool manual;
 
+  /// The picture is warm only because this app asked to see it.
+  final bool preview;
+
   /// The launcher lays a tint over the screen now, instead of changing the TV's colours: on a TV without them
   /// ([picture] is null), or in a picture mode it was never tried in.
   final bool tint;
@@ -275,6 +308,23 @@ class NightNow {
   /// The TV's clock, in milliseconds; 0 when it didn't say.
   final int clock;
 
+  /// Since this was read. Not a reading's own time: the TV's clock can be days off.
+  final Stopwatch _age = Stopwatch()..start();
+
+  /// The TV's clock by now, in milliseconds; 0 when it didn't say.
+  int get clockNow => clock == 0 ? 0 : clock + _age.elapsedMilliseconds;
+
+  /// Whether a change of warmth can go to the TV as it is, with nothing to look at or keep first: the launcher has all it
+  /// needs, and how the picture mode being shown was is noted on the TV, or is in the backup's [copy] just as it is now.
+  bool inHand(String? copy) {
+    if (!lookedAfter || !inLauncher(launcherVersion)) return false;
+    final p = picture;
+    if (p == null) return tint && state == 'on';
+    if (notes.containsKey(p.mode)) return true;
+    final c = NightNotes.parse(copy)[p.mode];
+    return c != null && c.temp == p.temp && c.red == p.red && c.green == p.green && c.blue == p.blue;
+  }
+
   /// What it needs: to change the picture's settings, and to tell HDR and HDMI from an ordinary picture.
   static const permissions = ['android.permission.WRITE_SECURE_SETTINGS', 'android.permission.DUMP'];
 
@@ -283,6 +333,10 @@ class NightNow {
 
   /// The first launcher whose Night light works on a real TV: 2.11's never came on there.
   static const since = '2.12';
+
+  /// The first that can show the warmth for a moment.
+  static const previewSince = '2.13';
+  bool get canPreview => (compareVersions(launcherVersion, previewSince) ?? -1) >= 0;
   static bool inLauncher(String? version) => (compareVersions(version, since) ?? -1) >= 0;
 
   /// Whether the launcher is there to look after the colours itself.
@@ -341,6 +395,7 @@ class NightNow {
       hasSettings: settings.startsWith('{'),
       state: st['state'] is String ? st['state'] as String : '',
       manual: st['manual'] == true,
+      preview: st['preview'] == true,
       tint: st['way'] == 'tint',
       notes: NightNotes.parse(s['notes']),
       picture: pictureIn(s['picture'] ?? ''),

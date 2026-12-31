@@ -83,7 +83,7 @@ final appClock = Stopwatch();
 
 /// What the app needs from its surroundings: where to keep files, and the launcher it installs.
 /// This app's version, as in pubspec.yaml (a test checks they match); the exported log starts with it.
-const tvSetupVersion = '1.2.0';
+const tvSetupVersion = '1.2.1';
 
 class SetupEnvironment {
   const SetupEnvironment({
@@ -1705,7 +1705,13 @@ class SetupController extends ChangeNotifier {
   Future<NightNow?> readNight() async => _editorInstaller(selectedTheme)?.nightNow();
 
   /// Gives the TV [s] at once. Returns the TV as it is then, or what went wrong in words.
-  Future<({NightNow? now, String? error})> sendNight(NightSettings s, {bool untilTomorrow = false}) async {
+  Future<({NightNow? now, String? error})> sendNight(
+    NightSettings s, {
+    bool untilTomorrow = false,
+    bool preview = false,
+    bool ready = false,
+    NightNow? seen,
+  }) async {
     await reconnectIfLost();
     final i = _editorInstaller(selectedTheme);
     if (i == null || tvChanges.isNotEmpty) {
@@ -1717,7 +1723,11 @@ class SetupController extends ChangeNotifier {
       );
     }
     try {
-      return (now: await _guarded('night light', () => i.setNightLight(s, untilTomorrow: untilTomorrow)), error: null);
+      final n = await _guarded(
+        'night light',
+        () => i.setNightLight(s, untilTomorrow: untilTomorrow, preview: preview, ready: ready, seen: seen),
+      );
+      return (now: n, error: null);
     } catch (e) {
       log.add('night light: not set: $e');
       return (now: null, error: e is StepFailed ? e.message : 'The TV stopped answering before the end. Try again.');

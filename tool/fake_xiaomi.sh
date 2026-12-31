@@ -24,8 +24,9 @@ case "$1" in
         t=$(cat $D/$m.temp); p picture_color_temperature $t; load $m $t; echo $m > $D/now
       else
         t=$(g picture_color_temperature); k=$(cat $D/$now.temp)
+        case "$t" in [0-3]) ;; *) sleep 0.2; continue ;; esac   # Android is going down: that is an error, not a temperature
         if [ "$t" != "$k" ]; then load $now $t; echo $t > $D/$now.temp
-        else v=$(gains); [ "$(g picture_mode)" = "$now" ] && [ "$(g picture_color_temperature)" = "$k" ] && echo "$v" > $D/$now.$k; fi
+        else v=$(gains); [ "$(g picture_mode)" = "$now" ] && [ "$(g picture_color_temperature)" = "$k" ] && case "$v" in *[!0-9\ ]*|\ *|*\ |*\ \ *) ;; *) echo "$v" > $D/$now.$k ;; esac; fi
       fi
       sleep 0.2
     done ;;
