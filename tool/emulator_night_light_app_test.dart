@@ -72,7 +72,11 @@ Future<void> _run(String what, String pem) async {
   Future<void> until(FutureOr<bool> Function() done, int seconds, String why) async {
     final end = DateTime.now().add(Duration(seconds: seconds));
     while (!await done()) {
-      if (DateTime.now().isAfter(end)) fail('$why; notes ${await sh('settings get global ${NightNotes.key}')}');
+      if (DateTime.now().isAfter(end)) {
+        final shown = await sh('settings list global | grep picture_'), kept = await sh('sh $fake show');
+        final said = await sh('logcat -d -v time | grep -i "night" | tail -40');
+        fail('$why; notes ${await sh('settings get global ${NightNotes.key}')}\nshown\n$shown\nkept\n$kept\n$said');
+      }
       await Future<void>.delayed(const Duration(milliseconds: 500));
     }
     say('ok: $why');

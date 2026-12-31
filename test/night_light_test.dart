@@ -1,4 +1,4 @@
-// Night light from the app's side (launcher 2.11): what it writes, how it reads the launcher's notes, and that the
+// Night light from the app's side (launcher 2.12): what it writes, how it reads the launcher's notes, and that the
 // colours always come back exactly: by Undo everything, and by itself when the launcher was removed, switched off or
 // stopped with the picture warm. The app's real commands run on a fake TV with a picture like a Xiaomi's
 // (support/sh_tv.dart). The launcher's half has its own tests (NightColoursTest and tool/emulator_night_light.dart).
@@ -26,7 +26,7 @@ import 'support/sh_tv.dart';
 
 const launcher = LauncherInfo(
   package: 'io.github.sanskar_singh111.tvhome',
-  versionName: '2.11',
+  versionName: '2.12',
   minSdk: 26,
   activity: 'com.gathin.tvhome.MainActivity',
 );
@@ -145,7 +145,7 @@ void main() {
       folder = Directory.systemTemp.createTempSync('tvsetup-night');
       tv = ShTv(launcher: launcher)
         ..installed = true
-        ..version = '2.11'
+        ..version = '2.12'
         ..running = true
         ..pictures({9: 3, 15: 2, 4: 2}, mode: 9);
       link = ShLink(tv, 'tv', 5555, AdbCrypto());

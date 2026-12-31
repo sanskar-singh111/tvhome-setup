@@ -511,7 +511,7 @@ and `17e-editor-screensaver-big-home-clock`).
 
 The eighth page, laid out as macOS lays out Night Shift: Schedule (Off, Sunset to sunrise, Custom), Turn on until
 tomorrow, and Warmth. It belongs to the TV, not the theme: `lib/editor/night_controller.dart` sends each change at once
-(`Installer.setNightLight`), and Put on TV has nothing to do with it. It needs launcher 2.11, which does all the work on
+(`Installer.setNightLight`), and Put on TV has nothing to do with it. It needs launcher 2.12, which does all the work on
 the TV (`NightLight.java`; the schedule in `NightPlan`, the colours in `NightColours`, what is showing in `NightVideo`,
 the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
 
@@ -519,8 +519,9 @@ the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
   restart; `night_light_state.json` is the launcher's answer: its state, and which of the two ways this TV gets.
 - **On Xiaomi TVs** with `picture_color_temperature` and the three gains, it switches the colour temperature to User and
   lowers only blue: 600 by default, 500 to 900 of 1024. Only the picture mode that is showing is ever written, and only
-  modes 9 and 15 (`NightColours.TRIED`), the two tried on a real TV. In any other mode its colours stay as they are and
-  the tint is used instead, once the mode has held for six seconds and nothing below says to leave the picture alone. The
+  mode 9 (`NightColours.TRIED`), which a real TV uses for Home and ordinary video. Its mode 15 is for HDR
+  (`NightColours.HDR`): the TV can be in it some seconds before Android's layers say so, so the mode alone means no
+  colours and no tint. In any other mode the colours stay as they are and the tint is used instead, once the mode has held for six seconds and nothing below says to leave the picture alone. The
   tint writes no setting, and it goes before the colours are touched again, so the two are never on together.
 - **The originals** are noted before the first write, in the launcher's own file and in the global setting
   `tvsetup_night_light`, which outlives the launcher: one line, `v1|mode:temperature,r,g,b:User's r,g,b:flags|…`. Each
@@ -528,7 +529,8 @@ the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
   notes. The backup keeps a copy (`night_colours`), brought up to date on every connection.
 - **HDR, Dolby Vision, HDMI and Live TV** are left alone: before every write the launcher reads SurfaceFlinger and
   tv_input, and anything it can't make out counts as a reason not to write. Video on a sideband layer (tunnelled) is one
-  of those.
+  of those. A bare `SidebandStream` line isn't: Mstar TVs list it on every screen, as something their display chip can
+  do.
 - **Other TVs,** and those Xiaomi modes, get a tint over the screen (an accessibility overlay that takes no focus or touch), kept between 12 and
   39 %, since a tint lifts black.
 - **Turning it on** grants the launcher WRITE_SECURE_SETTINGS and DUMP and turns on `NightLightService`, an accessibility
@@ -537,15 +539,19 @@ the tint in `NightOverlay`). `lib/core/night_light.dart` is the app's half.
   take keys, is neither turned on nor touched for Night light. Undo everything takes back what wasn't there before (`night_grants`).
 - **Colours left behind.** On every connection the app reads the notes. If something is owed and the launcher is gone,
   switched off, not running or without that service, twice 10 s apart, it offers to put the colours back
-  (`lib/setup/warm_dialog.dart`). It never switches the picture mode: for another mode it asks for a video on the TV.
+  (`lib/setup/warm_dialog.dart`). It never switches the picture mode: for another mode it asks for Home on the TV.
 - **Undo everything** turns Night light off first and waits for the launcher to put the colours back, or does it itself.
   With another mode still warm it stops before anything else, says how to show that mode, and offers to go on anyway.
 
 `test/night_light_test.dart` runs all of that against a fake TV; `test/night_light_screens_test.dart` renders
 `39-night-light`, `39b-night-light-on` and `40-still-warm`. On tv-preview only, with `tool/fake_xiaomi.sh` as the
 picture service: `tool/emulator_night_light.dart` (the launcher: crash, force stop, update, restart, tint, keys) and
-`tool/emulator_night_light_app_test.dart` (the app: launcher removed, switched off or stopped, and Undo). Not tried on a
-real TV yet: the fade, HDR, Dolby Vision, HDMI and tunnelled video.
+`tool/emulator_night_light_app_test.dart` (the app: launcher removed, switched off or stopped, and Undo). On a real TV
+(Xiaomi, Android 11, YouTube): the fade, HDR10 left alone, and every setting back exactly. Not tried on one yet: Dolby
+Vision, HDMI, tunnelled video and other apps.
+
+**For 1.2.1:** for 2 to 3 seconds before the first warming the picture turns slightly bluer. `NightColours.open` switches
+to User and waits for the TV to settle, to note User's own gains before it writes its own, and those gains show meanwhile.
 
 ## The Watchlist and Moods pages
 
@@ -886,7 +892,7 @@ macOS job also renders every screen and runs the real Keychain test; the Windows
 test. The launcher APK is fetched from a release of this repository when the `LAUNCHER_RELEASE_TAG` and
 `LAUNCHER_APK_SHA256` repository variables are set, and its SHA-256 is checked.
 
-A new launcher gets its own pre-release first (`launcher-2.11`, with the signed APK as `launcher.apk`), and the two
+A new launcher gets its own pre-release first (`launcher-2.12`, with the signed APK as `launcher.apk`), and the two
 variables are pointed at it, so CI builds the Mac and Windows apps with it inside. Never change an app after it was
 built: that breaks the Mac app's signature.
 

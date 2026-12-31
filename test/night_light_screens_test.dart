@@ -29,7 +29,7 @@ void main() {
   const host = '192.168.1.50';
   const launcher = LauncherInfo(
     package: 'io.github.sanskar_singh111.tvhome',
-    versionName: '2.11',
+    versionName: '2.12',
     minSdk: 26,
     activity: 'com.gathin.tvhome.MainActivity',
   );

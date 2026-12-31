@@ -1,4 +1,4 @@
-// Night light on the TV (launcher 2.11): a warmer picture in the evening, off unless it's turned on here.
+// Night light on the TV (launcher 2.12): a warmer picture in the evening, off unless it's turned on here.
 //
 // The launcher does the work and keeps the schedule; this app only writes night_light.json (taken up at once, no
 // restart), and reads how it's going. On Xiaomi TVs the launcher lowers the picture's blue gain, for the picture mode
@@ -281,8 +281,8 @@ class NightNow {
   /// The launcher's service Night light runs in. It asks for no keys, unlike HomeKeyService.
   static const service = 'NightLightService';
 
-  /// The first launcher with Night light.
-  static const since = '2.11';
+  /// The first launcher whose Night light works on a real TV: 2.11's never came on there.
+  static const since = '2.12';
   static bool inLauncher(String? version) => (compareVersions(version, since) ?? -1) >= 0;
 
   /// Whether the launcher is there to look after the colours itself.

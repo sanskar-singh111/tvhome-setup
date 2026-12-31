@@ -1,5 +1,5 @@
 // ignore_for_file: avoid_print
-// Night light's engine (launcher 2.11) on the tv-preview emulator, never a real TV, with tool/fake_xiaomi.sh in the
+// Night light's engine (launcher 2.12) on the tv-preview emulator, never a real TV, with tool/fake_xiaomi.sh in the
 // part of the Xiaomi picture service: on, another picture mode, a crash, a force stop, an update, a TV that won't say
 // what it shows, and (with "reboot") a restart. After each, every picture mode must be exactly as it was.
 //
@@ -149,6 +149,12 @@ Future<void> colours(Uint8List apk, String was) async {
     await Future<void>.delayed(const Duration(seconds: 2));
   }
   check('neither changed nor tinted, nothing noted', clear && !(await notes()).contains('|15:'), await notes());
+  // HDR can start before the TV has kept the last change: back in mode 9 it then shows an older blue, which isn't
+  // someone's own choice.
+  await sh('echo "1024 977 640" > /data/local/tmp/fake-xiaomi/9.0');
+  await sh('settings put global picture_mode 9');
+  await shows('an older blue after HDR: taken up again', '9 0 1024 977 600', 20);
+  check('and still noted', (await notes()).contains('9:3,1024,977,816'), await notes());
   // A mode it was never tried in: its colours stay, and the tint comes once the mode has settled.
   await sh('settings put global picture_mode 4');
   await Future<void>.delayed(const Duration(seconds: 2));
